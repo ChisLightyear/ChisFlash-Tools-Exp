@@ -8,6 +8,25 @@ Windows tools for managing ChisFlash cartridges and building multicarts.
 
 [Release notes](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r33)
 
+## Latest update
+
+**Water Client 2.046 r33 · November 30, 2026**
+
+- Double-click an existing game or menu row to rename it. Enter saves the name and Esc cancels.
+- GBA and GBC multicart menu rows use the same **Replace Menu** context-menu action. Menu renames apply to the workspace display title.
+- Bundles NS and NS Lite R6 with distinct ROM header titles, `NS MULTIMENU` and `NS LITE MENU`. Older synced NS menus receive the same titles when loaded.
+
+<details>
+<summary>中文</summary>
+
+**水线上位机 2.046 r33 · 2026 年 11 月 30 日**
+
+- 双击已有游戏或菜单行即可改名。Enter 保存，Esc 取消。
+- GBA 和 GBC 合卡菜单行统一使用右键「替换菜单」。菜单改名应用于工作区显示标题。
+- 内置 NS 和 NS 精简版 R6，ROM 头标题分别为 `NS MULTIMENU` 和 `NS LITE MENU`。旧版已同步的 NS 菜单在载入时更新标题。
+
+</details>
+
 <details>
 <summary>Previous versions / 历史版本</summary>
 
