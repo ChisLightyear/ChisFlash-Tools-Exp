@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using ChisFlashWaterClient.Services;
+using GbaMultiMenuBuilder.Services;
 
 namespace ChisFlashWaterClient;
 
@@ -24,6 +25,7 @@ public static class GbaMenuRomService
 
             byte[] menuRomBytes = File.ReadAllBytes(candidate);
             ValidateUniversalMenuRom(menuRomBytes);
+            RenameLegacyNsHeader(menuRomBytes, "NS MULTIMENU"u8);
             sourcePath = candidate;
             return PrepareCoverMenuRom(menuRomBytes);
         }
@@ -64,6 +66,7 @@ public static class GbaMenuRomService
                         "The selected menu ROM is not a Simplified NS Menu build."));
             }
 
+            RenameLegacyNsHeader(menuRomBytes, "NS LITE MENU"u8);
             sourcePath = candidate;
             return PrepareCoverMenuRom(menuRomBytes);
         }
@@ -112,6 +115,15 @@ public static class GbaMenuRomService
     {
         ValidateUniversalMenuRom(menuRomBytes);
         return EnsureCoverPackRegion(menuRomBytes);
+    }
+
+    private static void RenameLegacyNsHeader(byte[] menuRomBytes, ReadOnlySpan<byte> title)
+    {
+        Span<byte> headerTitle = menuRomBytes.AsSpan(0xA0, 12);
+        if (!headerTitle.SequenceEqual("LK MULTIMENU"u8)) return;
+
+        title.CopyTo(headerTitle);
+        CompilationBuilder.WriteGbaHeaderComplement(menuRomBytes);
     }
 
     private static IEnumerable<string> EnumerateUniversalMenuCandidates()

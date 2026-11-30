@@ -136,6 +136,7 @@ public partial class Form1
             dataGridViewRoms.Columns["PatchStatus"]!.HeaderText = Mbc5Text("layout_hint", "布局说明", "Layout Hint");
             dataGridViewRoms.Columns["SpiSlot"]!.HeaderText = Mbc5Text("nor_offset", "NOR起点", "NOR Offset");
             dataGridViewRoms.Columns["SaveStatus"]!.HeaderText = Mbc5Text("slot_hint", "槽位状态", "Slot Status");
+            dataGridViewRoms.ReadOnly = false;
             dataGridViewRoms.Rows.Clear();
             bool maxMode = IsMbc5MaxMode();
             bool layoutChanged = maxMode && ActiveMbc5LayoutChanged;
@@ -156,7 +157,7 @@ public partial class Form1
                     : layoutChanged ? T("value", "row_state_pending", "Pending") : T("value", "source_file", "File");
                 string title = content?.Title ?? Mbc5Text("not_added", "未添加", "Not added");
                 if (maxMode && slot == 0 && content is null)
-                    title = GbaCardText("select_menu_hint", "双击选择菜单", "Double-click to select a menu");
+                    title = MenuRowContextHint;
                 else if (slot == addGameSlot)
                     title = GbaCardText("add_game_hint", "点击添加游戏", "Click to add a game");
                 int rowIndex = dataGridViewRoms.Rows.Add(Mbc5SlotName(slot), state,
@@ -167,8 +168,8 @@ public partial class Form1
                     definition.Enabled ? $"0x{definition.OffsetBytes:X6}" : "—", reason);
                 DataGridViewRow row = dataGridViewRoms.Rows[rowIndex];
                 row.Tag = slot;
-                if (slot == 0) row.ContextMenuStrip = GetMenuRowContextMenu();
-                row.ReadOnly = true;
+                row.ReadOnly = !definition.Enabled || content is null;
+                if (slot != 0 && definition.Enabled && content is not null) BindDisplayOnlyTitle(row, content);
                 row.Height = 46;
                 row.DefaultCellStyle.BackColor = definition.Enabled ? slot == 0 ? Color.FromArgb(230, 241, 252) : Color.White : Color.FromArgb(235, 235, 235);
                 row.DefaultCellStyle.ForeColor = definition.Enabled ? Color.FromArgb(35, 45, 60) : Color.Gray;
@@ -180,6 +181,7 @@ public partial class Form1
                 row.Cells["SaveStatus"].Style.Font = dataGridViewRoms.Font;
                 foreach (DataGridViewCell cell in row.Cells)
                     cell.ToolTipText = string.Join("\n", new[] { reason, hint, content?.Source, Mbc5LayoutDescription() }.Where(text => !string.IsNullOrWhiteSpace(text)));
+                if (slot == 0) BindWorkspaceMenuRow(row, content);
             }
             groupBoxList.Text = Mbc5ProfileName + " · " + Mbc5LayoutDescription();
             int gameCount = Enumerable.Range(1, ActiveMbc5Layout.NumberOfSlots - 1)

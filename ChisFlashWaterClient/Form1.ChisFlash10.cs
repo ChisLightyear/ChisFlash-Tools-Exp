@@ -22,7 +22,7 @@ public partial class Form1
     private void RefreshChisFlash10Grid()
     {
         RestoreMbc5GridColumns();
-        dataGridViewRoms.ReadOnly = true;
+        dataGridViewRoms.ReadOnly = false;
         dataGridViewRoms.Rows.Clear();
         if (dataGridViewRoms.Columns["GbcDedicatedSave"] is { } column) column.Visible = false;
         if (chisFlash10Rom is not null && chisFlash10Save is not null)
@@ -33,11 +33,13 @@ public partial class Form1
                 FormatDetectedSaveTypeDisplay(chisFlash10Save) + (chisFlash10Save.CodeEvidence is null && chisFlash10Save.Kind != DetectedSaveTypeKind.Unknown
                     ? Chis10Text("tag_only", "（标签，未确认代码）", " (tag only; code unconfirmed)") : string.Empty), false,
                 Chis10Text("unchanged", "原文件，不打补丁", "Original ROM; no patches"), "0x000000", "");
-            dataGridViewRoms.Rows[index].Cells[7].ToolTipText = chisFlash10Save.CodeEvidence is null
+            var row = dataGridViewRoms.Rows[index];
+            row.Cells[7].ToolTipText = chisFlash10Save.CodeEvidence is null
                 ? Chis10Text("tag_evidence", "按 ROM 标签识别；未确认实际存档函数。", "Identified by ROM tag; save functions are not confirmed.")
                 : Chis10Text("code_evidence", "已匹配存档代码：", "Matched save code: ") + chisFlash10Save.CodeEvidence;
-            dataGridViewRoms.Rows[index].Tag = new WorkspaceListRow { CartEntry = GetChisFlash10CartGame(), PendingItem = chis10PatchItem };
-            InstallPatchPickerCell(dataGridViewRoms.Rows[index]);
+            row.Tag = new WorkspaceListRow { CartEntry = GetChisFlash10CartGame(), PendingItem = chis10PatchItem };
+            BindDisplayOnlyTitle(row, chisFlash10Rom);
+            InstallPatchPickerCell(row);
         }
         else if (GetChisFlash10CartGame() is { } game)
         {
@@ -46,7 +48,9 @@ public partial class Form1
                 GbaCardText("size_unconfirmed", "未确定", "Not determined"),
                 GbaCardText("save_unanalyzed", "未分析", "Not analyzed"), false,
                 Chis10Text("unchanged", "原文件，不打补丁", "Original ROM; no patches"), "0x000000", "");
-            dataGridViewRoms.Rows[index].Tag = new WorkspaceListRow { CartEntry = game };
+            var row = dataGridViewRoms.Rows[index];
+            row.Tag = new WorkspaceListRow { CartEntry = game };
+            BindDisplayOnlyTitle(row, (object?)game.HeaderGame ?? game);
         }
         groupBoxList.Text = Chis10Text("workspace", "ChisFlash 1.0V · 单游戏 32MB", "ChisFlash 1.0V · single game, 32MB");
         UpdateChisFlash10ActionButtons(isBusy);

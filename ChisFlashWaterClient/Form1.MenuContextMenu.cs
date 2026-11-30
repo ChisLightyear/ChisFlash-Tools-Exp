@@ -3,6 +3,20 @@ namespace ChisFlashWaterClient;
 public partial class Form1
 {
     private ContextMenuStrip? menuRowContextMenu;
+    private string MenuRowContextHint => GbaCardText("replace_menu_hint", "右键替换菜单", "Right-click to replace the menu");
+
+    private void BindWorkspaceMenuRow(DataGridViewRow row, object? menu)
+    {
+        row.ContextMenuStrip = GetMenuRowContextMenu();
+        row.ReadOnly = menu is null;
+        row.Cells["GbcDedicatedSave"].ReadOnly = true;
+
+        var titleCell = row.Cells["Title"];
+        string hint = menu is null ? MenuRowContextHint :
+            GbaCardText("rename_menu_hint", "双击改名，右键替换菜单", "Double-click to rename. Right-click to replace the menu.");
+        titleCell.ToolTipText = string.IsNullOrEmpty(titleCell.ToolTipText) ? hint : hint + "\n" + titleCell.ToolTipText;
+        if (menu is not null) BindDisplayOnlyTitle(row, menu);
+    }
 
     private ContextMenuStrip GetMenuRowContextMenu()
     {
@@ -12,7 +26,7 @@ public partial class Form1
         menuRowContextMenu.Items.Add(changeMenu);
         menuRowContextMenu.Opening += (_, _) =>
         {
-            changeMenu.Text = GbaCardText("change_menu", "换菜单", "Change Menu");
+            changeMenu.Text = ShellText("替换菜单", "Replace Menu");
             changeMenu.Enabled = !isBusy && !isAnalyzingQueueImports &&
                 (IsSelectedGbaMenuRow() || IsSelectedGbcFreeMenuRow() || IsMbc5FixedSlotMode() && SelectedMbc5Slot() == 0);
         };

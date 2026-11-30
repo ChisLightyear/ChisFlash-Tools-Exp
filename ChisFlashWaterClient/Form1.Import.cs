@@ -2,6 +2,7 @@ using ClientText = ChisFlashWaterClient.Services.LocalizedText;
 using System.Diagnostics;
 using System.Globalization;
 using System.Drawing;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Windows.Forms;
 using ChisFlashWaterClient.Services;
@@ -752,7 +753,9 @@ public partial class Form1
         int previousTop = retainPosition ? dataGridViewRoms.FirstDisplayedScrollingRowIndex : -1;
         RestoreMbc5GridColumns();
         dataGridViewRoms.Rows.Clear();
-        if (SupportsGbaCardMode() && HasGbaListMenu()) AddGbaMenuGridRow();
+        bool gbaWorkspace = SupportsGbaCardMode();
+        bool hasGbaMenu = gbaWorkspace && HasGbaListMenu();
+        if (hasGbaMenu) AddGbaMenuGridRow();
         if (HasGbcFreeMenu()) AddGbcFreeMenuRow();
         if (dataGridViewRoms.Columns["GbcDedicatedSave"] is DataGridViewColumn dedicatedSaveColumn)
         {
@@ -824,8 +827,10 @@ public partial class Form1
                     FormatMiBSize(pending!.FileSizeBytes), FormatMiBSize(allocatedSizeBytes));
             }
             gridRow.Tag = row;
+            if (gbaWorkspace && !hasGbaMenu && pending is null && entry is not null)
+                BindDisplayOnlyTitle(gridRow, (object?)entry.HeaderGame ?? entry);
             if (pending is { IsLoadingPlaceholder: false, FcRom: null, MdRom: null, ImportedPlatform: null or RomPlatform.Gba } &&
-                SupportsGbaCardMode())
+                gbaWorkspace)
                 InstallPatchPickerCell(gridRow);
             ApplyGbcDedicatedSaveCellStyle(gridRow, row);
             ApplySaveStatusCellStyle(gridRow, saveStatusText);
@@ -3146,46 +3151,29 @@ public partial class Form1
         RefreshWorkspaceGrid(insertIndex);
     }
 
-    private void DataGridViewRoms_CellDoubleClick(object? sender, DataGridViewCellEventArgs e)
+    private readonly ConditionalWeakTable<object, string> displayOnlyTitles = new();
+
+    private void BindDisplayOnlyTitle(DataGridViewRow row, object entry)
     {
-        if (e.ColumnIndex == dataGridViewRoms.Columns["WaitcntPatch"]?.Index) return;
-        if (e.RowIndex >= 0 && ReferenceEquals(dataGridViewRoms.Rows[e.RowIndex].Tag, GbcFreeMenuRowTag))
-        {
-            SelectGbcFreeMenu();
-            return;
-        }
-        if (SupportsGbaCardMode())
-        {
-            if (e.RowIndex >= 0)
-            {
-                DataGridViewRow row = dataGridViewRoms.Rows[e.RowIndex];
-                if (ReferenceEquals(row.Tag, GbaMenuRowTag))
-                {
-                    dataGridViewRoms.CurrentCell = row.Cells["Title"];
-                    _ = RunUiActionSafelyAsync(SelectGbaMenuAsync);
-                }
-            }
+        var titleCell = row.Cells["Title"];
+        titleCell.Tag = entry;
+        if (displayOnlyTitles.TryGetValue(entry, out string? title)) titleCell.Value = title;
+    }
 
-            return;
-        }
-        if (IsGbaSingleCardMode()) { if (e.RowIndex >= 0) _ = RunUiActionSafelyAsync(SelectSingleGbaFileAsync); return; }
-        if (IsMbc5FixedSlotMode())
-        {
-            if (e.RowIndex >= 0 && ActiveMbc5Layout.GetSlot(e.RowIndex).Enabled)
-                _ = RunUiActionSafelyAsync(() => SelectMbc5SlotFilesAsync(e.RowIndex));
-            return;
-        }
-        if (isBusy || isAnalyzingQueueImports || IsWorkspaceModificationLocked() || e.RowIndex < 0)
+    private void DataGridViewRoms_CellMouseDoubleClick(object? sender, DataGridViewCellMouseEventArgs e)
+    {
+        if (e.Button != MouseButtons.Left || e.RowIndex < 0 || e.ColumnIndex < 0 || isBusy || isAnalyzingQueueImports)
         {
             return;
         }
 
-        if (e.ColumnIndex != dataGridViewRoms.Columns["Title"]?.Index)
+        var titleCell = dataGridViewRoms.Rows[e.RowIndex].Cells["Title"];
+        if (titleCell.ReadOnly)
         {
             return;
         }
 
-        dataGridViewRoms.CurrentCell = dataGridViewRoms.Rows[e.RowIndex].Cells[e.ColumnIndex];
+        dataGridViewRoms.CurrentCell = titleCell;
         dataGridViewRoms.BeginEdit(true);
     }
 
@@ -3259,39 +3247,35 @@ public partial class Form1
 
     private void DataGridViewRoms_CellBeginEdit(object? sender, DataGridViewCellCancelEventArgs e)
     {
-        if (isBusy || isAnalyzingQueueImports || IsWorkspaceModificationLocked() || e.RowIndex < 0)
+        if (isBusy || isAnalyzingQueueImports || e.RowIndex < 0 ||
+            e.ColumnIndex != dataGridViewRoms.Columns["Title"]?.Index)
         {
             e.Cancel = true;
             return;
         }
 
-        if (e.ColumnIndex != dataGridViewRoms.Columns["Title"]?.Index)
-        {
-            e.Cancel = true;
-            return;
-        }
-
+        var titleCell = dataGridViewRoms.Rows[e.RowIndex].Cells[e.ColumnIndex];
         int workspaceIndex = WorkspaceIndexFromGrid(e.RowIndex);
-        if (workspaceIndex < 0)
+        if (titleCell.Tag is null && (workspaceIndex < 0 || workspaceRows[workspaceIndex].IsLoadingPlaceholder))
         {
             e.Cancel = true;
             return;
         }
 
         workspaceTitleEditRowIndex = e.RowIndex;
-        workspaceTitleEditOriginalValue = GetWorkspaceRowDisplayTitle(workspaceRows[workspaceIndex]);
+        workspaceTitleEditOriginalValue = Convert.ToString(titleCell.Value) ?? string.Empty;
     }
 
     private void DataGridViewRoms_EditingControlShowing(object? sender, DataGridViewEditingControlShowingEventArgs e)
     {
-        if (dataGridViewRoms.CurrentCell?.ColumnIndex != dataGridViewRoms.Columns["Title"]?.Index)
+        if (dataGridViewRoms.CurrentCell is not { OwningColumn.Name: "Title" } titleCell)
         {
             return;
         }
 
         if (e.Control is TextBox textBox)
         {
-            textBox.MaxLength = IsGbcEnglishMenuTitleEditMode()
+            textBox.MaxLength = IsGbcEnglishMenuTitleEditMode(titleCell)
                 ? 16
                 : WaterMenuConfigCodec.TitleCharCapacity;
             textBox.KeyDown -= DataGridViewRoms_TitleEditingControl_KeyDown;
@@ -3315,6 +3299,7 @@ public partial class Form1
             e.Handled = true;
             e.SuppressKeyPress = true;
             dataGridViewRoms.CancelEdit();
+            dataGridViewRoms.EndEdit();
         }
     }
 
@@ -3322,37 +3307,49 @@ public partial class Form1
     {
         if (e.RowIndex < 0 ||
             e.ColumnIndex != dataGridViewRoms.Columns["Title"]?.Index ||
-            e.RowIndex != workspaceTitleEditRowIndex ||
-            WorkspaceIndexFromGrid(e.RowIndex) < 0)
+            e.RowIndex != workspaceTitleEditRowIndex)
         {
             workspaceTitleEditRowIndex = -1;
             workspaceTitleEditOriginalValue = string.Empty;
             return;
         }
 
-        WorkspaceListRow row = workspaceRows[WorkspaceIndexFromGrid(e.RowIndex)];
+        var titleCell = dataGridViewRoms.Rows[e.RowIndex].Cells[e.ColumnIndex];
         string originalTitle = workspaceTitleEditOriginalValue;
-        string editedTitle = Convert.ToString(dataGridViewRoms.Rows[e.RowIndex].Cells[e.ColumnIndex].Value) ?? string.Empty;
-        string normalizedTitle = NormalizeEditedWorkspaceTitle(editedTitle, originalTitle);
+        string editedTitle = Convert.ToString(titleCell.Value) ?? string.Empty;
+        string normalizedTitle = NormalizeEditedWorkspaceTitle(editedTitle, originalTitle, IsGbcEnglishMenuTitleEditMode(titleCell));
 
         workspaceTitleEditRowIndex = -1;
         workspaceTitleEditOriginalValue = string.Empty;
 
+        if (!string.Equals(normalizedTitle, editedTitle, StringComparison.Ordinal)) titleCell.Value = normalizedTitle;
         if (string.Equals(normalizedTitle, originalTitle, StringComparison.Ordinal))
         {
             return;
         }
 
-        if (row.PendingItem is not null)
+        if (titleCell.Tag is { } displayOnlyEntry)
         {
-            row.PendingItem.DisplayTitle = normalizedTitle;
+            displayOnlyTitles.Remove(displayOnlyEntry);
+            displayOnlyTitles.Add(displayOnlyEntry, normalizedTitle);
         }
         else
         {
-            row.DisplayTitleOverride = normalizedTitle;
+            int index = WorkspaceIndexFromGrid(e.RowIndex);
+            if (index < 0) return;
+            WorkspaceListRow row = workspaceRows[index];
+            if (row.PendingItem is { } pending)
+            {
+                pending.DisplayTitle = normalizedTitle;
+                row.DisplayTitleOverride = string.Empty;
+            }
+            else
+            {
+                row.DisplayTitleOverride = normalizedTitle;
+            }
+            UpdateActionButtons(isBusy);
         }
 
-        RefreshWorkspaceGrid(WorkspaceIndexFromGrid(e.RowIndex));
         AppendLog(Tf(
             "log",
             "workspace_title_updated",
@@ -3360,13 +3357,14 @@ public partial class Form1
             normalizedTitle));
     }
 
-    private bool IsGbcEnglishMenuTitleEditMode() =>
+    private bool IsGbcEnglishMenuTitleEditMode(DataGridViewCell titleCell) =>
+        titleCell.Tag is null &&
         currentScanResult?.IsBeggarMaxGbcMode == true &&
         GetSelectedGbcMenuLanguageMode() == GbcMenuLanguageMode.English;
 
-    private string NormalizeEditedWorkspaceTitle(string editedTitle, string originalTitle)
+    private static string NormalizeEditedWorkspaceTitle(string editedTitle, string originalTitle, bool useGbcEnglishTitle)
     {
-        if (!IsGbcEnglishMenuTitleEditMode())
+        if (!useGbcEnglishTitle)
         {
             return string.IsNullOrWhiteSpace(editedTitle)
                 ? originalTitle

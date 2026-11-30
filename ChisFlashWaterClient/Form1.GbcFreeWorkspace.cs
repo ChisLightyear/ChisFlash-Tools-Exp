@@ -4,6 +4,7 @@ public partial class Form1
 {
     private static readonly object GbcFreeMenuRowTag = new();
     private GbcMenuLanguageMode? gbcFreeMenuDraft;
+    private object? gbcFreeMenuDraftTitleKey;
     private bool gbcFreeMenuHidden;
 
     private bool IsGbcFreeWorkspace() => IsBeggarMaxMode(GetSelectedBurnProfileMode());
@@ -64,6 +65,7 @@ public partial class Form1
     {
         int selectedIndex = WorkspaceIndexFromGrid(dataGridViewRoms.CurrentCell?.RowIndex ?? -1);
         gbcFreeMenuDraft = mode;
+        gbcFreeMenuDraftTitleKey = new object();
         RefreshWorkspaceGrid(selectedIndex);
         UpdateMenuBackgroundPreview(currentScanResult);
     }
@@ -80,8 +82,7 @@ public partial class Form1
             pending ? GbaCardText("pending_menu", "待写入", "Pending") : T("value", "row_state_cart", "On Cart"),
             pending ? T("value", "source_file", "File") : "NOR", menu, title)];
         row.Tag = GbcFreeMenuRowTag;
-        row.ReadOnly = true;
-        row.ContextMenuStrip = GetMenuRowContextMenu();
+        BindWorkspaceMenuRow(row, pending ? gbcFreeMenuDraftTitleKey : currentScanResult);
         row.DefaultCellStyle.BackColor = Color.FromArgb(230, 241, 252);
     }
 

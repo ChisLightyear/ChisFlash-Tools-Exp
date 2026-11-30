@@ -79,7 +79,7 @@ public partial class Form1
                     if (column.Name == "Title" && ReferenceEquals(grid, dataGridViewRoms) && SupportsGbaCardMode())
                     {
                         // 操作提示完整显示；游戏的长文件名仍按原有方式省略。
-                        string[] hints = [GbaCardText("select_menu_hint", "双击选择菜单", "Double-click to select a menu"),
+                        string[] hints = [MenuRowContextHint,
                             GbaCardText("add_game_hint", "点击添加游戏", "Click to add a game"),
                             GbaCardText("menu_required", "添加菜单后开放", "Available after adding a menu")];
                         width = Math.Max(width, hints.Max(hint => TextRenderer.MeasureText(hint, grid.Font, Size.Empty, TextFormatFlags.SingleLine).Width)

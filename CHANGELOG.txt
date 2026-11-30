@@ -1,3 +1,19 @@
+2.046 r33 - 2026-11-30
+
+### Multicart title editing
+
+- Double-click an existing game or menu row to rename it. Press Enter to save or Esc to cancel.
+- GBA and GBC multicart menu rows use the same **Replace Menu** context-menu action. Menu renames apply to the workspace display title.
+- Bundles NS and NS Lite R6. Their ROM headers identify them as `NS MULTIMENU` and `NS LITE MENU`. Older synced NS menus receive the same title when loaded.
+- The Windows x64 ZIP contains one portable EXE and an empty `covers/` folder. Extract the ZIP, then run `ChisFlashWaterClient.exe`.
+
+### 合卡标题编辑
+
+- 双击已有游戏或菜单行即可改名。Enter 保存，Esc 取消。
+- GBA 和 GBC 合卡菜单行统一使用右键「替换菜单」。双击改菜单名仅影响工作区显示标题。
+- 内置 NS 和 NS Lite R6。ROM 头标题分别为 `NS MULTIMENU` 和 `NS LITE MENU`。旧版已同步的 NS 菜单在载入时更新标题。
+- Windows x64 ZIP 内含一个便携 EXE 和空 `covers/` 文件夹。解压后运行 `ChisFlashWaterClient.exe`。
+
 2.046 r29 / 0.92.7 - 2026-11-26
 
 The client and builder now use menu_NS.gba for NS and menu_NSLite.gba for NS Lite. Both menu ROMs support Ausar CHDR game lists and covers. Select the desired menu in the existing GBA menu selector.

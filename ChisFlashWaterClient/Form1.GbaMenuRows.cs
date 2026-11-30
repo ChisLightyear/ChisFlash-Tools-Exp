@@ -120,25 +120,26 @@ public partial class Form1
     {
         bool pending = gbaDraftMenu is not null;
         bool unread = !pending && currentScanResult?.IsNorProbeOnly == true;
+        bool hasMenu = HasGbaListMenu();
         string state = unread ? GbaCardText("config_unread", "待分析卡带", "Cart not analyzed")
-            : pending ? GbaCardText("pending_menu", "待写入", "Pending") : HasGbaListMenu() ? T("value", "row_state_cart", "On Cart") : GbaCardText("menu_not_added", "未添加", "Not added");
-        string title = pending ? gbaDraftMenuName : HasGbaListMenu()
+            : pending ? GbaCardText("pending_menu", "待写入", "Pending") : hasMenu ? T("value", "row_state_cart", "On Cart") : GbaCardText("menu_not_added", "未添加", "Not added");
+        string title = pending ? gbaDraftMenuName : hasMenu
             ? currentScanResult!.Games.FirstOrDefault(game => game.IsMenu)?.Title ?? GbaCardText("menu", "菜单", "Menu")
-            : unread ? GbaCardText("read_config_first", "请先分析卡带", "Analyze the cart first") : GbaCardText("select_menu_hint", "双击选择菜单", "Double-click to select a menu");
+            : unread ? GbaCardText("read_config_first", "请先分析卡带", "Analyze the cart first") : MenuRowContextHint;
         string hint = unread ? GbaCardText("read_config_hint", "请点击“分析卡带”读取目录", "Use Analyze Cart to read the directory")
-            : GbaCardText("menu_row_hint", "双击选择菜单，点击“开始烧录”后写入。", "Double-click to select a menu. Start Burn writes it to the cartridge.");
-        int index = dataGridViewRoms.Rows.Add(GbaCardText("menu", "菜单", "Menu"), state, pending ? T("value", "source_file", "File") : HasGbaListMenu() ? "NOR" : "—", GbaCardText("menu", "菜单", "Menu"), title,
+            : GbaCardText("menu_row_hint", "替换的菜单在点击“开始烧录”后写入。", "Start Burn writes the replacement menu to the cartridge.");
+        int index = dataGridViewRoms.Rows.Add(GbaCardText("menu", "菜单", "Menu"), state, pending ? T("value", "source_file", "File") : hasMenu ? "NOR" : "—", GbaCardText("menu", "菜单", "Menu"), title,
             pending ? WaterCartScanner.DecodeGbaHeaderTitle(gbaDraftMenu!) : string.Empty,
             pending ? FormatMiBSize(gbaDraftMenu!.Length) : "—", "—", false,
             "—", "—", string.Empty);
         var row = dataGridViewRoms.Rows[index];
-        row.Tag = GbaMenuRowTag; row.ReadOnly = true;
-        if (!IsGbaMulticartUnavailable()) row.ContextMenuStrip = GetMenuRowContextMenu();
+        row.Tag = GbaMenuRowTag;
         row.DefaultCellStyle.BackColor = Color.FromArgb(230, 241, 252);
         foreach (DataGridViewCell cell in row.Cells) cell.ToolTipText = hint;
         if (IsGbaMulticartUnavailable())
         {
             row.Tag = GbaDisabledGameRowTag;
+            row.ReadOnly = true;
             row.Cells["State"].Value = ClientText.T("client", "unavailable", "Unavailable");
             row.Cells["Title"].Value = ClientText.T("client", "single_no_multicart", "This single-game chip does not support multicarts");
             row.Cells["PatchStatus"].Value = GetGbaDisabledGameReason();
@@ -147,6 +148,10 @@ public partial class Form1
             row.DefaultCellStyle.SelectionBackColor = Color.FromArgb(210, 210, 210);
             row.DefaultCellStyle.SelectionForeColor = Color.FromArgb(85, 85, 85);
             foreach (DataGridViewCell cell in row.Cells) cell.ToolTipText = GetGbaDisabledGameReason();
+        }
+        else
+        {
+            BindWorkspaceMenuRow(row, hasMenu ? (object?)gbaDraftMenu ?? currentScanResult : null);
         }
     }
 

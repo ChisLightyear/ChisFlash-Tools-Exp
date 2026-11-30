@@ -3317,7 +3317,11 @@ public sealed class CompilationBuilder
     {
         var romCodeBytes = Encoding.ASCII.GetBytes(romCode);
         Buffer.BlockCopy(romCodeBytes, 0, compilation, 0xAC, romCodeBytes.Length);
+        WriteGbaHeaderComplement(compilation);
+    }
 
+    internal static void WriteGbaHeaderComplement(Span<byte> compilation)
+    {
         var checksum = 0;
         for (var i = 0xA0; i < 0xBD; i++)
         {

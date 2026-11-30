@@ -4,13 +4,14 @@ Windows tools for managing ChisFlash cartridges and building multicarts.
 
 ## Download
 
-**[ChisFlash Water Client 2.046 r32 for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r32/ChisFlashWaterClient_2.046-r32_win-x64.zip)** (pre-release)
+**[ChisFlash Water Client 2.046 r33 for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r33/ChisFlashWaterClient_2.046-r33_win-x64.zip)** (pre-release)
 
-[Release notes](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r32)
+[Release notes](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r33)
 
 <details>
 <summary>Previous versions / 历史版本</summary>
 
+- [v2.046-r32](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r32)
 - [v2.046-r31](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r31)
 - [v2.046-r30](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r30)
 - [v2.046-r29 (with Builder 0.92.7)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r29)

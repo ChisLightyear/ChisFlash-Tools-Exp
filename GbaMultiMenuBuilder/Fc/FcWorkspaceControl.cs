@@ -117,6 +117,13 @@ public sealed class FcWorkspaceControl : UserControl
         grid.DragDrop+=async(_,e)=>{if(!IsBusy&&e.Data?.GetData(DataFormats.FileDrop) is string[] paths)await ImportAsync(paths);};
         if(integrated)
         {
+            var nameColumn = grid.Columns.Cast<DataGridViewColumn>().First(column => column.DataPropertyName == nameof(FcGame.Name));
+            grid.CellMouseDoubleClick += (_, e) =>
+            {
+                if (e.Button != MouseButtons.Left || e.RowIndex < 0 || e.ColumnIndex < 0 || IsBusy) return;
+                grid.CurrentCell = grid.Rows[e.RowIndex].Cells[nameColumn.Index];
+                grid.BeginEdit(true);
+            };
             layout.Controls.Clear();
             layout.RowStyles.Clear();
             layout.RowCount=2;

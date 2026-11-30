@@ -724,7 +724,7 @@ public partial class Form1
                 e.Handled = e.SuppressKeyPress = true;
             }
         };
-        dataGridViewRoms.CellDoubleClick += DataGridViewRoms_CellDoubleClick;
+        dataGridViewRoms.CellMouseDoubleClick += DataGridViewRoms_CellMouseDoubleClick;
         dataGridViewRoms.CellBeginEdit += DataGridViewRoms_CellBeginEdit;
         dataGridViewRoms.CellEndEdit += DataGridViewRoms_CellEndEdit;
         dataGridViewRoms.EditingControlShowing += DataGridViewRoms_EditingControlShowing;

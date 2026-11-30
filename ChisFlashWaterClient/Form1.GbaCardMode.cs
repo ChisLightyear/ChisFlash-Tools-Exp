@@ -79,7 +79,7 @@ public partial class Form1
         {
             RestoreMbc5GridColumns();
             dataGridViewRoms.Columns["GbcDedicatedSave"]!.Visible = false;
-            dataGridViewRoms.ReadOnly = true;
+            dataGridViewRoms.ReadOnly = false;
             dataGridViewRoms.Rows.Clear();
             if (!singleChip) AddGbaMenuGridRow();
             if (head is not null || gbaSingleRom is not null)
@@ -97,8 +97,8 @@ public partial class Form1
                     pending ? FormatDetectedSaveTypeDisplay(gbaSingleRomSave!) : GbaCardText("save_unanalyzed", "未分析", "Not analyzed"),
                     false, GbaCardText("original_rom", "原文件，不打补丁", "Original ROM; no patches"), "—", string.Empty);
                 var row = dataGridViewRoms.Rows[index];
-                row.ReadOnly = true;
                 row.Tag = new WorkspaceListRow { CartEntry = head, PendingItem = pending ? singleGbaPatchItem : null };
+                BindDisplayOnlyTitle(row, pending ? gbaSingleRom! : (object?)head!.HeaderGame ?? head);
                 if (pending) InstallPatchPickerCell(row);
                 foreach (DataGridViewCell cell in row.Cells)
                     cell.ToolTipText = $"{header}\n{gameCode}\n" + (gbaSingleNeedsRelocation ? ClientText.T("client", "single_relocation_hint", "Pending write to 0x000000; current data remains at its original mapped location") : "0x000000") +

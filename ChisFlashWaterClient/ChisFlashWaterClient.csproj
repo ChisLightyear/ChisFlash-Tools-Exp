@@ -9,8 +9,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>2.0.46</Version>
     <AssemblyVersion>2.0.46.0</AssemblyVersion>
-    <FileVersion>2.0.46.32</FileVersion>
-    <InformationalVersion>2.046 r32</InformationalVersion>
+    <FileVersion>2.0.46.33</FileVersion>
+    <InformationalVersion>2.046 r33</InformationalVersion>
     <AssemblyName>ChisFlashWaterClient</AssemblyName>
     <RootNamespace>ChisFlashWaterClient</RootNamespace>
   </PropertyGroup>
