@@ -13,7 +13,9 @@ internal sealed record ClientReleaseUpdate(Version Version, string Tag, bool IsP
         DefaultRequestHeaders = { UserAgent = { new("ChisFlashWaterClient", "1.0") } },
     };
 
-    internal string DownloadPage => $"https://github.com/{Repository}/releases/tag/{Uri.EscapeDataString(Tag)}";
+    internal const string ReleasesPage = "https://github.com/" + Repository + "/releases";
+
+    internal string DownloadPage => $"{ReleasesPage}/tag/{Uri.EscapeDataString(Tag)}";
 
     internal static async Task<ClientReleaseUpdate?> FetchLatestAsync()
     {

@@ -326,6 +326,19 @@ public partial class Form1
             await BurnGbaHeadRemovalAsync();
             return;
         }
+        if ((IsGbaSingleCardMode() || IsChisFlash10Mode() || SupportsGbaCardMode() && !HasGbaListMenu()) &&
+            chisFlash10Rom is null && gbaSingleRom is null && !gbaSingleNeedsRelocation && pendingImportItems.Count == 0 &&
+            GetInstalledGbaSingleTitleTarget() is { } single && GetRomHeaderTitleDraft(single) is { } singleTitle)
+        {
+            await BurnInstalledRomTitleAsync(singleTitle, single);
+            return;
+        }
+        if (SupportsGbaCardMode() && HasGbaListMenu() && !HasWorkspaceChanges() &&
+            GetInstalledGbaMenuTitleDraft(currentScanResult) is { } menuTitle)
+        {
+            await BurnInstalledRomTitleAsync(menuTitle);
+            return;
+        }
         if (IsGbaSingleCardMode()) { await BurnSingleGbaAsync(); return; }
         if (SupportsGbaCardMode() && !HasGbaListMenu())
         {
@@ -360,6 +373,21 @@ public partial class Form1
         }
         if(CanWriteMdQueue){AppendLog(T("gbc_profile", "choose_mix", "Select MIX to program NES / MD / SNES."));return;}
         if(HasUnreadyPlatformImports(workspaceRows)){AppendLog(ClientText.T("client", "platform_mode_required", "The list contains games for another platform or an unavailable core. Select the matching mode before burning."));return;}
+
+        if (IsGbcFreeWorkspace() && currentScanResult is { IsBeggarMaxGbcMode: true } gbcScan && !HasWorkspaceChanges())
+        {
+            if (HasGbcFreeMenu() && GetGbcFreeMenuTitleDraft(gbcScan) is { } gbcMenuTitle)
+            {
+                await BurnInstalledRomTitleAsync(gbcMenuTitle);
+                return;
+            }
+            if (GetInstalledGbcSingleTitleTarget() is { HeaderGame: { } game } entry &&
+                GetRomHeaderTitleDraft(game) is { } gbcSingleTitle)
+            {
+                await BurnInstalledRomTitleAsync(gbcSingleTitle, game, entry.AllocatedSizeBytesOverride);
+                return;
+            }
+        }
 
         if (currentScanResult?.IsBeggarMaxGbcMode == true &&
             (!IsGbcFreeWorkspace() || HasGbcFreeMenu()) &&

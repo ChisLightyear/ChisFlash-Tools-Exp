@@ -1,3 +1,5 @@
+using GbaMultiMenuBuilder.Services;
+
 namespace ChisFlashWaterClient;
 
 public enum Mbc5LayoutError
@@ -34,6 +36,18 @@ public sealed class Mbc5SlotContent
     public int SaveSizeBytes { get; }
     public string Title { get; }
     public string Source { get; }
+
+    private Mbc5SlotContent(Mbc5SlotContent original, string title)
+    {
+        data = original.data.ToArray();
+        GameBoyRomHeaderService.WriteFixedSlotRomTitle(data, title);
+        AddressableSizeBytes = original.AddressableSizeBytes;
+        SaveSizeBytes = original.SaveSizeBytes;
+        Title = title;
+        Source = original.Source;
+    }
+
+    internal Mbc5SlotContent WithRomTitle(string title) => new(this, title);
 }
 
 public readonly record struct Mbc5SlotDefinition(int Index, bool Enabled, int OffsetBytes, int CapacityBytes, int SaveOffsetBytes, int SaveCapacityBytes);

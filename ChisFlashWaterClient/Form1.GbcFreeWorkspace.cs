@@ -74,15 +74,18 @@ public partial class Form1
     {
         bool pending = gbcFreeMenuDraft.HasValue;
         string menu = GbaCardText("menu", "菜单", "Menu");
-        string title = "MAX/MBCX " + menu;
+        string title = !pending && currentScanResult is { GameBoyMenuHeaderTitle.Length: > 0 } scan
+            ? scan.GameBoyMenuHeaderTitle : "MAX/MBCX " + menu;
         if (gbcFreeMenuDraft is { } mode)
             title += " · " + (mode == GbcMenuLanguageMode.English
                 ? T("ui", "gbc_menu_language_en", "English") : T("ui", "gbc_menu_language_zh", "Chinese"));
         var row = dataGridViewRoms.Rows[dataGridViewRoms.Rows.Add(menu,
             pending ? GbaCardText("pending_menu", "待写入", "Pending") : T("value", "row_state_cart", "On Cart"),
-            pending ? T("value", "source_file", "File") : "NOR", menu, title)];
+            pending ? T("value", "source_file", "File") : "NOR", menu, title,
+            pending ? string.Empty : currentScanResult?.GameBoyMenuHeaderTitle ?? string.Empty)];
         row.Tag = GbcFreeMenuRowTag;
-        BindWorkspaceMenuRow(row, pending ? gbcFreeMenuDraftTitleKey : currentScanResult);
+        BindWorkspaceMenuRow(row, pending ? gbcFreeMenuDraftTitleKey : currentScanResult,
+            RomTitlePlatform.GbGbc, RomTitleLayout.FreeMulticart);
         row.DefaultCellStyle.BackColor = Color.FromArgb(230, 241, 252);
     }
 

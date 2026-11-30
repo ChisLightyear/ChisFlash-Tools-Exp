@@ -5,7 +5,7 @@ public partial class Form1
     private ContextMenuStrip? menuRowContextMenu;
     private string MenuRowContextHint => GbaCardText("replace_menu_hint", "右键替换菜单", "Right-click to replace the menu");
 
-    private void BindWorkspaceMenuRow(DataGridViewRow row, object? menu)
+    private void BindWorkspaceMenuRow(DataGridViewRow row, object? menu, RomTitlePlatform platform, RomTitleLayout layout)
     {
         row.ContextMenuStrip = GetMenuRowContextMenu();
         row.ReadOnly = menu is null;
@@ -13,9 +13,23 @@ public partial class Form1
 
         var titleCell = row.Cells["Title"];
         string hint = menu is null ? MenuRowContextHint :
-            GbaCardText("rename_menu_hint", "双击改名，右键替换菜单", "Double-click to rename. Right-click to replace the menu.");
+            ShellText("双击改 ROM 头标题，右键替换菜单", "Double-click to rename the ROM header. Right-click to replace the menu.");
         titleCell.ToolTipText = string.IsNullOrEmpty(titleCell.ToolTipText) ? hint : hint + "\n" + titleCell.ToolTipText;
-        if (menu is not null) BindDisplayOnlyTitle(row, menu);
+        if (menu is Mbc5SlotContent fixedMenu)
+        {
+            if (GbaMultiMenuBuilder.Services.GameBoyRomHeaderService.HasNintendoLogo(fixedMenu.Data.Span))
+                BindMbc5RomTitle(row, 0, fixedMenu, hasMenu: true);
+            else
+            {
+                titleCell.ReadOnly = true;
+                titleCell.ToolTipText = ShellText("此菜单没有标准 GB/GBC ROM 头。右键可替换菜单。",
+                    "This menu has no standard GB/GBC ROM header. Right-click to replace it.");
+            }
+        }
+        else if (menu is not null)
+        {
+            BindRomHeaderTitle(row, menu, RomTitlePolicy.ForRomHeader(platform, layout));
+        }
     }
 
     private ContextMenuStrip GetMenuRowContextMenu()

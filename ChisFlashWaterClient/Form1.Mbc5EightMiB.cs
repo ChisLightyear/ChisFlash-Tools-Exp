@@ -1,5 +1,6 @@
 using ClientText = ChisFlashWaterClient.Services.LocalizedText;
 using System.Drawing;
+using System.Runtime.CompilerServices;
 using System.Windows.Forms;
 using GbaMultiMenuBuilder.Services;
 
@@ -39,6 +40,7 @@ public partial class Form1
     private string Mbc5ProfileName => IsMbc5MaxMode() ? "MBC5 MAX 32M" : "MBC5 8M";
     private string Mbc5ImageSize => IsMbc5MaxMode() ? "32M" : "8M";
     private byte[]? mbc5LoadedScanImage;
+    private readonly ConditionalWeakTable<Mbc5SlotContent, Mbc5SlotContent> mbc5TitleEditSources = new();
     private Mbc5EightMiBLayout? mbc5ScannedSaveLayout;
     private bool rebuildingMbc5Grid;
     private bool resizingMbc5Rows;
@@ -153,7 +155,8 @@ public partial class Form1
                     : slot == 0 ? Mbc5Text("menu_hint", IsMbc5MaxMode() ? "需使用匹配的16in1菜单" : "需使用匹配的3/4in1菜单", IsMbc5MaxMode() ? "Use a matching 16in1 menu" : "Use a matching 3/4in1 menu") : string.Empty;
                 string state = !definition.Enabled ? Mbc5Text("disabled", "不可用", "Unavailable")
                     : content is null ? Mbc5Text("empty", "可添加", "Empty")
-                    : content.Source == "cart" ? T("value", "row_state_cart", "On Cart")
+                    : content.Source == "cart" ? ReferenceEquals(content, ActiveMbc5AppliedLayout?.GetContent(slot))
+                        ? T("value", "row_state_cart", "On Cart") : T("value", "row_state_pending", "Pending")
                     : layoutChanged ? T("value", "row_state_pending", "Pending") : T("value", "source_file", "File");
                 string title = content?.Title ?? Mbc5Text("not_added", "未添加", "Not added");
                 if (maxMode && slot == 0 && content is null)
@@ -169,7 +172,6 @@ public partial class Form1
                 DataGridViewRow row = dataGridViewRoms.Rows[rowIndex];
                 row.Tag = slot;
                 row.ReadOnly = !definition.Enabled || content is null;
-                if (slot != 0 && definition.Enabled && content is not null) BindDisplayOnlyTitle(row, content);
                 row.Height = 46;
                 row.DefaultCellStyle.BackColor = definition.Enabled ? slot == 0 ? Color.FromArgb(230, 241, 252) : Color.White : Color.FromArgb(235, 235, 235);
                 row.DefaultCellStyle.ForeColor = definition.Enabled ? Color.FromArgb(35, 45, 60) : Color.Gray;
@@ -181,7 +183,9 @@ public partial class Form1
                 row.Cells["SaveStatus"].Style.Font = dataGridViewRoms.Font;
                 foreach (DataGridViewCell cell in row.Cells)
                     cell.ToolTipText = string.Join("\n", new[] { reason, hint, content?.Source, Mbc5LayoutDescription() }.Where(text => !string.IsNullOrWhiteSpace(text)));
-                if (slot == 0) BindWorkspaceMenuRow(row, content);
+                if (slot == 0) BindWorkspaceMenuRow(row, content, RomTitlePlatform.GbGbc, RomTitleLayout.FixedMulticart);
+                else if (definition.Enabled && content is not null)
+                    BindMbc5RomTitle(row, slot, content, ActiveMbc5Layout.HasMenu);
             }
             groupBoxList.Text = Mbc5ProfileName + " · " + Mbc5LayoutDescription();
             int gameCount = Enumerable.Range(1, ActiveMbc5Layout.NumberOfSlots - 1)
@@ -225,6 +229,59 @@ public partial class Form1
     }
 
     private int SelectedMbc5Slot() => dataGridViewRoms.SelectedRows.Count > 0 ? dataGridViewRoms.SelectedRows[0].Index : 1;
+
+    private void RenameMbc5SlotRomTitle(DataGridViewCell cell, int slot, Mbc5SlotContent content, string editedTitle, string originalTitle)
+    {
+        if (string.Equals(editedTitle, originalTitle, StringComparison.Ordinal)) return;
+
+        string title = editedTitle.Trim();
+        if (title.Length == 0)
+        {
+            cell.Value = originalTitle;
+            return;
+        }
+
+        int maxLength = GameBoyRomHeaderService.GetFixedSlotWritableTitleLength(content.Data.Span);
+        if (title.Length > maxLength || title.Any(character => character is < ' ' or > '~'))
+        {
+            cell.Value = originalTitle;
+            string message = Tf("mbc5", "rom_title_invalid",
+                "The ROM header title accepts up to {0} printable ASCII characters.", maxLength);
+            labelStatus.Text = message;
+            AppendLog(message);
+            return;
+        }
+
+        title = title.ToUpperInvariant();
+        if (string.Equals(title, originalTitle, StringComparison.Ordinal))
+        {
+            cell.Value = originalTitle;
+            return;
+        }
+
+        Mbc5SlotContent renamed = content.WithRomTitle(title);
+        if (!ActiveMbc5Layout.TrySet(slot, renamed, out Mbc5LayoutError error))
+        {
+            cell.Value = originalTitle;
+            throw new InvalidOperationException(Mbc5ErrorMessage(error));
+        }
+
+        BindMbc5RomTitle(cell.OwningRow!, slot, renamed, ActiveMbc5Layout.HasMenu);
+        if (ActiveMbc5AppliedLayout?.GetContent(slot) is { } applied &&
+            (ReferenceEquals(content, applied) ||
+             mbc5TitleEditSources.TryGetValue(content, out var source) && ReferenceEquals(source, applied)))
+            mbc5TitleEditSources.Add(renamed, applied);
+        if (slot == 0)
+        {
+            Services.AppConfigService.RememberFixedSlotMenu(Mbc5MaxMenuIdentity.GetStandardMenuIdentity(renamed.Data.Span));
+            labelMenuTitleValue.Text = title;
+        }
+        cell.Value = title;
+        if (content.Source == "cart")
+            cell.OwningRow!.Cells["State"].Value = T("value", "row_state_pending", "Pending");
+        UpdateMbc5ActionButtons(isBusy);
+        AppendLog(Tf("mbc5", "rom_title_updated", "ROM header title updated and checksums recalculated: {0}", title));
+    }
 
     private bool CanWriteMbc5Image()
     {
@@ -422,7 +479,8 @@ public partial class Form1
             hasMenu = true;
         }
         else if (TryReadMbc5CartContent(image, 0, proposed.ImageCapacityBytes, out first))
-            hasMenu = first!.Title.Equals("MULTICARTLDR", StringComparison.OrdinalIgnoreCase);
+            hasMenu = first!.Title.Equals("MULTICARTLDR", StringComparison.OrdinalIgnoreCase) ||
+                Services.AppConfigService.HasFixedSlotMenu(Mbc5MaxMenuIdentity.GetStandardMenuIdentity(first.Data.Span));
         if (hasMenu)
         {
             if (!proposed.TrySet(0, first, out Mbc5LayoutError menuError))
@@ -450,7 +508,8 @@ public partial class Form1
         if (!metadata.HasValidNintendoLogo) return false;
         int size = checked((int)metadata.DeclaredRomSizeBytes);
         if (size < 0x8000 || size > capacity) throw new InvalidOperationException("The cartridge header exceeds its fixed slot; back up the full ROM before editing.");
-        content = new(image.AsSpan(offset, size).ToArray(), size, metadata.EffectiveRamBankCount * 0x2000, metadata.HeaderTitle, "cart");
+        var rom = image.AsSpan(offset, size);
+        content = new(rom.ToArray(), size, metadata.EffectiveRamBankCount * 0x2000, GameBoyRomHeaderService.ReadFixedSlotRomTitle(rom), "cart");
         return true;
     }
 
@@ -463,6 +522,11 @@ public partial class Form1
             if (IsMbc5MaxMode())
                 throw new InvalidOperationException(T("error", "select_and_scan_first", "Please select and scan the current cart first."));
             await ExportMbc5ImageAsync(allowEmpty: true);
+            return;
+        }
+        if (mbc5LoadedScanImage is { } originalImage && GetMbc5HeaderTitleWrites() is { Count: > 0 } titleWrites)
+        {
+            await BurnMbc5HeaderTitlesAsync(originalImage, titleWrites);
             return;
         }
         if (MessageBox.Show(this, Mbc5Text("burn_confirm", $"将全擦除{Mbc5ImageSize} NOR并烧录当前固定槽位布局。未加入工作区的旧ROM会被清除，SRAM存档不擦除。\n\n请确认卡带已安装匹配的{(IsMbc5MaxMode() ? "MBC5 MAX 16in1" : "MBC5 3/4in1")}固件。继续？", $"Erase the entire {Mbc5ImageSize} NOR and write this layout? Old ROMs absent from the workspace will be erased; SRAM is not erased.\n\nConfirm matching fixed-slot firmware before continuing."),
@@ -478,7 +542,7 @@ public partial class Form1
         {
             await Task.Run(() => WriteMbc5ImageOnDevice(port, scan, image, cancellation.Token));
             ActiveMbc5AppliedLayout = ActiveMbc5Layout.Snapshot();
-            if (IsMbc5MaxMode()) RefreshMbc5Grid(SelectedMbc5Slot());
+            RefreshMbc5Grid(SelectedMbc5Slot());
             AppendLog(Mbc5Text("written", $"完整{Mbc5ImageSize} ROM写入完成。", $"The full {Mbc5ImageSize} ROM was written."));
         }
         finally
@@ -489,6 +553,92 @@ public partial class Form1
             lastScannedPortName = string.Empty;
             SetBusy(false, Mbc5Text("rescan", "操作结束，请重新扫描卡带。", "Operation ended; rescan the cartridge."));
         }
+    }
+
+    private List<(int Address, Mbc5SlotContent Content)>? GetMbc5HeaderTitleWrites()
+    {
+        if (ActiveMbc5AppliedLayout is not { } applied) return null;
+        var layout = ActiveMbc5Layout;
+        List<(int Address, Mbc5SlotContent Content)> writes = [];
+        for (int slot = 0; slot < layout.NumberOfSlots; slot++)
+        {
+            var content = layout.GetContent(slot);
+            var original = applied.GetContent(slot);
+            if (ReferenceEquals(content, original)) continue;
+            if (content is null || !mbc5TitleEditSources.TryGetValue(content, out var source) || !ReferenceEquals(source, original))
+                return null;
+            writes.Add((layout.GetSlot(slot).OffsetBytes, content));
+        }
+        return writes;
+    }
+
+    private async Task BurnMbc5HeaderTitlesAsync(byte[] originalImage, List<(int Address, Mbc5SlotContent Content)> writes)
+    {
+        string title = ShellText("ROM 头标题", "ROM header titles");
+        if (MessageBox.Show(this, ShellText("写入固定槽位的 ROM 头标题并擦写其所在扇区？",
+            "Write the ROM header titles to the fixed slots and rewrite their flash sectors?"),
+            title, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
+
+        var scan = currentScanResult!;
+        string port = GetSelectedPortName()!;
+        using var cancellation = new CancellationTokenSource();
+        activeBurnCancellation = cancellation;
+        isBurnCancellationRequested = false;
+        SetBusy(true, title);
+        bool succeeded = false;
+        try
+        {
+            await Task.Run(() =>
+            {
+                using var protocol = new WaterDeviceProtocol(port, ReportTransferredBytes);
+                OpenProgrammerProtocol(protocol, ProgrammerKind.BeggarLegacy);
+                var geometry = GbcCfiSectorMap.UseMeasuredGeometry(scan.Geometry, originalImage.Length);
+                var sectors = BuildMbc5TitleSectors(originalImage, writes, geometry.Sectors);
+                BeginMeasuredProgress(title, sectors.Values.Sum(data => data.Length * 2L), sectors.Count * 2);
+                int bank = -1;
+                foreach (var (address, data) in sectors)
+                {
+                    RewriteBeggarMaxSectorWithBank(protocol, address, data,
+                        scan.Geometry.CopyForWrite(geometry.DeviceSizeBytes, data.Length), title, ref bank, cancellation.Token);
+                    data.CopyTo(originalImage, address);
+                }
+                if (!TrySelectBeggarMaxRomBank(protocol, 0, ref bank))
+                    throw new IOException(ShellText("无法回到 ROM bank 0。", "Could not restore ROM bank 0."));
+                CompleteMeasuredProgress(title);
+            });
+            succeeded = true;
+            foreach (var (_, content) in writes) mbc5TitleEditSources.Remove(content);
+            ActiveMbc5AppliedLayout = mbc5ScannedSaveLayout = ActiveMbc5Layout.Snapshot();
+            RefreshMbc5Grid(SelectedMbc5Slot());
+            AppendLog(ShellText("固定槽位 ROM 头标题已写入。", "Fixed-slot ROM header titles written."));
+        }
+        finally
+        {
+            activeBurnCancellation = null;
+            isBurnCancellationRequested = false;
+            if (!succeeded)
+            {
+                AbortMeasuredProgress();
+                currentScanResult = null;
+                lastScannedPortName = string.Empty;
+            }
+            SetBusy(false, succeeded ? title : string.Empty);
+        }
+    }
+
+    private static SortedDictionary<int, byte[]> BuildMbc5TitleSectors(byte[] originalImage,
+        List<(int Address, Mbc5SlotContent Content)> writes, IReadOnlyList<(int Offset, int Size)> sectorMap)
+    {
+        SortedDictionary<int, byte[]> sectors = [];
+        foreach (var (address, content) in writes)
+        {
+            int titleAddress = address + 0x134;
+            var (offset, size) = sectorMap.First(sector => sector.Offset <= titleAddress && titleAddress + 0x1C <= sector.Offset + sector.Size);
+            if (!sectors.TryGetValue(offset, out var data))
+                sectors.Add(offset, data = originalImage.AsSpan(offset, size).ToArray());
+            content.Data.Span.Slice(0x134, 0x1C).CopyTo(data.AsSpan(titleAddress - offset));
+        }
+        return sectors;
     }
 
     private void WriteMbc5ImageOnDevice(string port, WaterCartScanResult expected, byte[] image, CancellationToken cancellationToken) =>

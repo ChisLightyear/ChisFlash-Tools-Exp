@@ -886,7 +886,6 @@ public partial class Form1
         // 语言改变后重建单卡提示行，避免沿用上一种语言的缓存。
         gbaSingleGridActive = false;
         fcWorkspace?.RefreshLanguage();
-        LocalizedText.SetCurrent(selectedLanguage);
 
         Text = string.Format(
             CultureInfo.CurrentCulture,

@@ -37,6 +37,8 @@ public partial class Form1
         public byte[] ItemListSector { get; set; } = [];
         public List<(uint Address, byte[] Data, string Label)> CoverSectors { get; set; } = [];
         public byte[]? CoverMenuArea { get; set; }
+        public byte[]? MenuHeaderSector { get; set; }
+        public string? MenuHeaderTitle { get; set; }
         public byte[]? StatusSector { get; set; }
         public WaterWlMappingInfo? WlMapping { get; init; }
         public byte[]? MappingSector { get; init; }
@@ -648,6 +650,8 @@ public partial class Form1
             GameBoyHasBattery = gameBoyMetadata?.HasBattery == true,
             GameBoyEffectiveRamBankCount = gameBoyMetadata?.EffectiveRamBankCount ?? 0,
             GameBoyEffectiveRomSizeBytes = gameBoyMetadata?.EffectiveRomSizeBytes ?? 0,
+            GameBoyRomTitleCapacity = gameBoyMetadata is not null && romBytes.Length >= 0x150
+                ? GameBoyRomHeaderService.GetFixedSlotWritableTitleLength(romBytes) : 11,
             SramPatchTargetIdentifier = patchTargetIdentifier,
             AppliedSramPatchIdentifier = appliedPatchIdentifier,
             ApplySramPatch = applySramPatch,
@@ -755,6 +759,10 @@ public partial class Form1
         dataGridViewRoms.Rows.Clear();
         bool gbaWorkspace = SupportsGbaCardMode();
         bool hasGbaMenu = gbaWorkspace && HasGbaListMenu();
+        RomTitleLayout gbaTitleLayout = gbaWorkspace
+            ? hasGbaMenu ? RomTitleLayout.FreeMulticart : RomTitleLayout.Single
+            : RomTitleLayout.Other;
+        RomTitleLayout gbTitleLayout = GetGbWorkspaceTitleLayout();
         if (hasGbaMenu) AddGbaMenuGridRow();
         if (HasGbcFreeMenu()) AddGbcFreeMenuRow();
         if (dataGridViewRoms.Columns["GbcDedicatedSave"] is DataGridViewColumn dedicatedSaveColumn)
@@ -827,8 +835,7 @@ public partial class Form1
                     FormatMiBSize(pending!.FileSizeBytes), FormatMiBSize(allocatedSizeBytes));
             }
             gridRow.Tag = row;
-            if (gbaWorkspace && !hasGbaMenu && pending is null && entry is not null)
-                BindDisplayOnlyTitle(gridRow, (object?)entry.HeaderGame ?? entry);
+            BindWorkspaceRomTitle(gridRow, row, gbaTitleLayout, gbTitleLayout);
             if (pending is { IsLoadingPlaceholder: false, FcRom: null, MdRom: null, ImportedPlatform: null or RomPlatform.Gba } &&
                 gbaWorkspace)
                 InstallPatchPickerCell(gridRow);
@@ -1506,6 +1513,9 @@ public partial class Form1
         }
 
         if (!eraseGbcMenu && !burnGbcSingle && IsGbcFreeWorkspace()) message += MaxSaveMigrationNotice(workspaceSnapshot);
+        if (SupportsGbaCardMode() && GetInstalledGbaMenuTitleDraft(currentScanResult) is { } menuTitleDraft)
+            message += "\n\n" + ShellText($"同时将菜单 ROM 头改名为 {menuTitleDraft}，并擦写头部所在扇区。",
+                $"The menu ROM header will also be renamed to {menuTitleDraft}, rewriting its flash sector.");
         if (!IsGbcWorkspaceMode()) message += GbaMappedHeadEraseNotice(currentScanResult);
 
         if (!conversionConfirmed && MessageBox.Show(
@@ -1690,6 +1700,8 @@ public partial class Form1
 
             cancellationToken.ThrowIfCancellationRequested();
             byte[] romBytes = File.ReadAllBytes(row.PendingItem.FilePath);
+            if (GetRomHeaderTitleDraft(row.PendingItem) is { } title)
+                GbaRomHeaderTitle.Write(romBytes, title);
             cancellationToken.ThrowIfCancellationRequested();
             pendingPreparations[row.PendingItem] = BuildPendingRomPreparation(row.PendingItem, romBytes, liveScan, burnProfileMode,
                 row.WaitcntPatchForBurn ?? row.PendingItem.ApplyWaitcntPatch, cancellationToken);
@@ -1734,6 +1746,16 @@ public partial class Form1
         WorkspaceHeadAreaRewritePlan? headAreaRewritePlan = HasPendingGbaWorkspaceClear() && gbaDraftMenu is null ? null :
             BuildWorkspaceHeadAreaRewritePlan(initialScan, plannedImports, metadataPlan, burnProfileMode, gbaMenuSelection);
         PrepareWorkspaceGbaCovers(protocol, programmerKind, initialScan, workspaceSnapshot, metadataPlan, headAreaRewritePlan);
+        if (headAreaRewritePlan is null && GetInstalledGbaMenuTitleDraft(initialScan) is { } titleDraft)
+        {
+            int coverSector = metadataPlan.CoverSectors.FindIndex(sector => sector.Address == 0);
+            if (coverSector >= 0)
+                GbaRomHeaderTitle.Write(metadataPlan.CoverSectors[coverSector].Data, titleDraft);
+            else
+                metadataPlan.MenuHeaderSector = ReadGbaRomTitleSector(protocol, programmerKind, 0,
+                    initialScan.Geometry.SectorSizeBytes, titleDraft);
+            metadataPlan.MenuHeaderTitle = titleDraft;
+        }
         ProgramWorkspaceImportBatch(
             protocol,
             programmerKind,
@@ -2079,6 +2101,8 @@ public partial class Form1
     private List<(uint Address, byte[] Data, string Label)> BuildWorkspaceMetadataSectorBatch(WorkspaceMetadataPlan metadataPlan)
     {
         List<(uint Address, byte[] Data, string Label)> metadataSectors = metadataPlan.CoverSectors.ToList();
+        if (metadataPlan.MenuHeaderSector is { } menuSector)
+            metadataSectors.Add((0, menuSector, ShellText("ROM 头标题", "ROM header title")));
         if (metadataPlan.StatusSector is not null)
         {
             metadataSectors.Add((
@@ -2502,6 +2526,9 @@ public partial class Form1
             wlMappingOverride: metadataPlan.WlMapping,
             menuConfigOverride: metadataPlan.MenuConfig,
             gamesOverride: rebuiltGames);
+        if (metadataPlan.MenuHeaderTitle is { } title &&
+            rebuilt.Games.FirstOrDefault(game => game.IsMenu && game.StartBucket == 0) is { } menu)
+            menu.Title = title;
         if (headAreaRewritePlan is not null)
         {
             ApplyGbaMenuImageState(
@@ -3151,32 +3178,6 @@ public partial class Form1
         RefreshWorkspaceGrid(insertIndex);
     }
 
-    private readonly ConditionalWeakTable<object, string> displayOnlyTitles = new();
-
-    private void BindDisplayOnlyTitle(DataGridViewRow row, object entry)
-    {
-        var titleCell = row.Cells["Title"];
-        titleCell.Tag = entry;
-        if (displayOnlyTitles.TryGetValue(entry, out string? title)) titleCell.Value = title;
-    }
-
-    private void DataGridViewRoms_CellMouseDoubleClick(object? sender, DataGridViewCellMouseEventArgs e)
-    {
-        if (e.Button != MouseButtons.Left || e.RowIndex < 0 || e.ColumnIndex < 0 || isBusy || isAnalyzingQueueImports)
-        {
-            return;
-        }
-
-        var titleCell = dataGridViewRoms.Rows[e.RowIndex].Cells["Title"];
-        if (titleCell.ReadOnly)
-        {
-            return;
-        }
-
-        dataGridViewRoms.CurrentCell = titleCell;
-        dataGridViewRoms.BeginEdit(true);
-    }
-
     private void DataGridViewRoms_CellClick(object? sender, DataGridViewCellEventArgs e)
     {
         if (e.ColumnIndex == dataGridViewRoms.Columns["WaitcntPatch"]?.Index || e.RowIndex < 0) return;
@@ -3243,148 +3244,6 @@ public partial class Form1
             usesDedicatedSave
                 ? T("value", "gbc_save_dedicated", "Dedicated")
                 : T("value", "gbc_save_shared", "Shared")));
-    }
-
-    private void DataGridViewRoms_CellBeginEdit(object? sender, DataGridViewCellCancelEventArgs e)
-    {
-        if (isBusy || isAnalyzingQueueImports || e.RowIndex < 0 ||
-            e.ColumnIndex != dataGridViewRoms.Columns["Title"]?.Index)
-        {
-            e.Cancel = true;
-            return;
-        }
-
-        var titleCell = dataGridViewRoms.Rows[e.RowIndex].Cells[e.ColumnIndex];
-        int workspaceIndex = WorkspaceIndexFromGrid(e.RowIndex);
-        if (titleCell.Tag is null && (workspaceIndex < 0 || workspaceRows[workspaceIndex].IsLoadingPlaceholder))
-        {
-            e.Cancel = true;
-            return;
-        }
-
-        workspaceTitleEditRowIndex = e.RowIndex;
-        workspaceTitleEditOriginalValue = Convert.ToString(titleCell.Value) ?? string.Empty;
-    }
-
-    private void DataGridViewRoms_EditingControlShowing(object? sender, DataGridViewEditingControlShowingEventArgs e)
-    {
-        if (dataGridViewRoms.CurrentCell is not { OwningColumn.Name: "Title" } titleCell)
-        {
-            return;
-        }
-
-        if (e.Control is TextBox textBox)
-        {
-            textBox.MaxLength = IsGbcEnglishMenuTitleEditMode(titleCell)
-                ? 16
-                : WaterMenuConfigCodec.TitleCharCapacity;
-            textBox.KeyDown -= DataGridViewRoms_TitleEditingControl_KeyDown;
-            textBox.KeyDown += DataGridViewRoms_TitleEditingControl_KeyDown;
-            BeginInvoke(new Action(textBox.SelectAll));
-        }
-    }
-
-    private void DataGridViewRoms_TitleEditingControl_KeyDown(object? sender, KeyEventArgs e)
-    {
-        if (e.KeyCode == Keys.Enter)
-        {
-            e.Handled = true;
-            e.SuppressKeyPress = true;
-            dataGridViewRoms.EndEdit();
-            return;
-        }
-
-        if (e.KeyCode == Keys.Escape)
-        {
-            e.Handled = true;
-            e.SuppressKeyPress = true;
-            dataGridViewRoms.CancelEdit();
-            dataGridViewRoms.EndEdit();
-        }
-    }
-
-    private void DataGridViewRoms_CellEndEdit(object? sender, DataGridViewCellEventArgs e)
-    {
-        if (e.RowIndex < 0 ||
-            e.ColumnIndex != dataGridViewRoms.Columns["Title"]?.Index ||
-            e.RowIndex != workspaceTitleEditRowIndex)
-        {
-            workspaceTitleEditRowIndex = -1;
-            workspaceTitleEditOriginalValue = string.Empty;
-            return;
-        }
-
-        var titleCell = dataGridViewRoms.Rows[e.RowIndex].Cells[e.ColumnIndex];
-        string originalTitle = workspaceTitleEditOriginalValue;
-        string editedTitle = Convert.ToString(titleCell.Value) ?? string.Empty;
-        string normalizedTitle = NormalizeEditedWorkspaceTitle(editedTitle, originalTitle, IsGbcEnglishMenuTitleEditMode(titleCell));
-
-        workspaceTitleEditRowIndex = -1;
-        workspaceTitleEditOriginalValue = string.Empty;
-
-        if (!string.Equals(normalizedTitle, editedTitle, StringComparison.Ordinal)) titleCell.Value = normalizedTitle;
-        if (string.Equals(normalizedTitle, originalTitle, StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        if (titleCell.Tag is { } displayOnlyEntry)
-        {
-            displayOnlyTitles.Remove(displayOnlyEntry);
-            displayOnlyTitles.Add(displayOnlyEntry, normalizedTitle);
-        }
-        else
-        {
-            int index = WorkspaceIndexFromGrid(e.RowIndex);
-            if (index < 0) return;
-            WorkspaceListRow row = workspaceRows[index];
-            if (row.PendingItem is { } pending)
-            {
-                pending.DisplayTitle = normalizedTitle;
-                row.DisplayTitleOverride = string.Empty;
-            }
-            else
-            {
-                row.DisplayTitleOverride = normalizedTitle;
-            }
-            UpdateActionButtons(isBusy);
-        }
-
-        AppendLog(Tf(
-            "log",
-            "workspace_title_updated",
-            "Display title updated: {0}",
-            normalizedTitle));
-    }
-
-    private bool IsGbcEnglishMenuTitleEditMode(DataGridViewCell titleCell) =>
-        titleCell.Tag is null &&
-        currentScanResult?.IsBeggarMaxGbcMode == true &&
-        GetSelectedGbcMenuLanguageMode() == GbcMenuLanguageMode.English;
-
-    private static string NormalizeEditedWorkspaceTitle(string editedTitle, string originalTitle, bool useGbcEnglishTitle)
-    {
-        if (!useGbcEnglishTitle)
-        {
-            return string.IsNullOrWhiteSpace(editedTitle)
-                ? originalTitle
-                : WaterMenuConfigCodec.NormalizeTitle(editedTitle);
-        }
-
-        string source = string.IsNullOrWhiteSpace(editedTitle) ? originalTitle : editedTitle;
-        StringBuilder normalized = new(16);
-        foreach (char ch in source.Trim())
-        {
-            if (normalized.Length >= 16)
-            {
-                break;
-            }
-
-            normalized.Append(ch is >= ' ' and <= '~' ? ch : '?');
-        }
-
-        string result = normalized.ToString().TrimEnd();
-        return string.IsNullOrWhiteSpace(result) ? originalTitle : result;
     }
 
     private static bool IsSupportedRomFile(string path)

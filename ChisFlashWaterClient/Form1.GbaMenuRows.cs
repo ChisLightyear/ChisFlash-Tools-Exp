@@ -151,7 +151,8 @@ public partial class Form1
         }
         else
         {
-            BindWorkspaceMenuRow(row, hasMenu ? (object?)gbaDraftMenu ?? currentScanResult : null);
+            BindWorkspaceMenuRow(row, hasMenu ? (object?)gbaDraftMenu ?? currentScanResult : null,
+                RomTitlePlatform.Gba, RomTitleLayout.FreeMulticart);
         }
     }
 
@@ -404,7 +405,8 @@ public partial class Form1
             bool removedFromCard = HasPendingGbaHeadRemoval()
                 || gbaMenuRemoved && HasScannedGbaMulticart();
             SetStartBurnEnabled(idle && (removedFromCard || removedGbaGames.Count > 0 || gbaSingleNeedsRelocation ||
-                pendingImportItems.Count > 0 || gbaDraftMenu is not null || HasWorkspaceChanges()));
+                pendingImportItems.Count > 0 || gbaDraftMenu is not null || HasWorkspaceChanges() ||
+                (HasGbaListMenu() ? GetInstalledGbaMenuTitleDraft(currentScanResult) is not null : HasInstalledGbaSingleTitleDraft())));
         }
         menuClearRomQueue.ToolTipText = IsGbaMulticartUnavailable()
             ? T("ui", "clear_workspace_hint", "Remove the menu and games from the workspace; Start Burn applies on-card erasures.")

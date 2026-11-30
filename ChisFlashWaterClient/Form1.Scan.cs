@@ -5,6 +5,7 @@ using System.IO.Ports;
 using System.Management;
 using System.Text;
 using System.Windows.Forms;
+using ChisFlashWaterClient.Programmers;
 using ChisFlashWaterClient.Services;
 using GbaMultiMenuBuilder.Services;
 using ClientUiLanguage = ChisFlashWaterClient.Services.UiLanguage;
@@ -44,12 +45,12 @@ public partial class Form1
         comboBoxPorts.SelectedIndexChanged -= OnSerialPortSelectionChanged;
         try
         {
-            PopulateSerialPortChoices(previousPortName, allowFallbackSelection);
+            PopulateSerialPortChoices(previousDevice, allowFallbackSelection);
         }
         finally { comboBoxPorts.SelectedIndexChanged += OnSerialPortSelectionChanged; }
         serialPorts.TryGetValue(comboBoxPorts.Text, out var selectedDevice);
         bool sameDevice = previousPortName == GetSelectedPortName() && previousProgrammerKind == GetSelectedProgrammerKind() &&
-            previousDevice?.PnpDeviceId == selectedDevice?.PnpDeviceId;
+            previousDevice?.PnpDeviceId == selectedDevice?.PnpDeviceId && previousDevice?.Module == selectedDevice?.Module;
         if (!sameDevice || !keepMulticartList)
         {
             if (!sameDevice || resetAnalysisState)
@@ -66,11 +67,11 @@ public partial class Form1
             OnSerialPortSelectionChanged(this, EventArgs.Empty);
         }
         else UpdateActionButtons(isBusy);
-        if (comboBoxPorts.Items.Count == 0)
+        if (serialPorts.Values.All(entry => entry.Kind == ProgrammerKind.Unknown))
             labelStatus.Text = ShellText("未找到烧录器，请连接设备后刷新。", "No programmer found. Connect it and refresh.");
     }
 
-    private void PopulateSerialPortChoices(string? previousPortName, bool allowFallbackSelection)
+    private void PopulateSerialPortChoices(SerialPortEntry? previousDevice, bool allowFallbackSelection)
     {
         comboBoxPorts.Items.Clear();
         serialPorts.Clear();
@@ -90,14 +91,29 @@ public partial class Form1
                     continue;
                 }
 
-                string productName = (UsbDeviceIdMatches(pnpDeviceId, TargetUsbVid, TargetUsbPid, TargetUsbInterface) ||
-                    UsbDeviceIdMatches(pnpDeviceId, BeggarUsbVid, CarbonateFlashGbxUsbPid) ||
-                    UsbDeviceIdMatches(pnpDeviceId, BeggarUsbVid, BeggarUsbPid))
+                string productName = ProgrammerModules.NeedsUsbProductName(pnpDeviceId)
                     ? ReadUsbProductName(device, pnpDeviceId)
                     : string.Empty;
-                TryGetSupportedProgrammerKind(pnpDeviceId, productName, out ProgrammerKind kind);
-                AddSerialPortEntry(portName, pnpDeviceId, kind, productName,
-                    string.IsNullOrWhiteSpace(caption) ? name : caption);
+                ProgrammerModule? identifiedModule = null;
+                DateTime? arrival = null;
+                if (Ch340Programmer.MatchesUsbId(pnpDeviceId))
+                {
+                    if (allowFallbackSelection)
+                    {
+                        identifiedModule = IdentifyCh340Programmer(portName);
+                        if (identifiedModule is not null) arrival = ReadUsbLastArrival(device);
+                    }
+                    else if (previousDevice is not null &&
+                        string.Equals(previousDevice.PortName, portName, StringComparison.OrdinalIgnoreCase) &&
+                        string.Equals(previousDevice.PnpDeviceId, pnpDeviceId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        // 内部端口检查沿用已确认的设备，不再握手。
+                        identifiedModule = previousDevice.Module;
+                        arrival = previousDevice.UsbLastArrival;
+                    }
+                }
+                AddSerialPortEntry(portName, pnpDeviceId, productName,
+                    string.IsNullOrWhiteSpace(caption) ? name : caption, arrival, identifiedModule);
             }
         }
         catch (ManagementException ex)
@@ -109,10 +125,19 @@ public partial class Form1
             AppendLog(Tf("log", "port_enum_failed", "Port enumeration failed: {0}", ex.Message));
         }
 
+        try
+        {
+            AddUnlistedSerialPorts(SerialPort.GetPortNames());
+        }
+        catch (Win32Exception ex)
+        {
+            AppendLog(Tf("log", "port_enum_failed", "Port enumeration failed: {0}", ex.Message));
+        }
+
         if (allowFallbackSelection)
             SelectPreferredProgrammer(lastProgrammerPort);
         else
-            TrySelectSerialPortByName(previousPortName);
+            TrySelectSerialPortByName(previousDevice?.PortName);
 
         int waterLinkCount = serialPorts.Values.Count(entry => entry.Kind == ProgrammerKind.WaterLink);
         int beggarCount = serialPorts.Values.Count(entry => entry.Kind == ProgrammerKind.BeggarLegacy);
@@ -121,6 +146,27 @@ public partial class Form1
         AppendLog(comboBoxPorts.Items.Count > 0
             ? Tf("log", "ports_detected", "Detected {0} port(s). WaterLink={1}, Beggar={2}, Unknown={3}.", comboBoxPorts.Items.Count, waterLinkCount, beggarCount, unknownCount)
             : T("log", "ports_not_found", "No serial ports were found."));
+    }
+
+    private ProgrammerModule? IdentifyCh340Programmer(string portName)
+    {
+        try { return Ch340Programmer.Identify(portName); }
+        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            AppendLog(Tf("log", "ch340_programmer_unconfirmed", "{0}: CH340 programmer identity could not be confirmed: {1}",
+                portName, GetFriendlyScanFailureMessage(ex, portName)));
+            return null;
+        }
+    }
+
+    private void AddUnlistedSerialPorts(IEnumerable<string> portNames)
+    {
+        var listedPorts = serialPorts.Values.Select(entry => entry.PortName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (string portName in portNames)
+        {
+            if (listedPorts.Add(portName))
+                AddSerialPortEntry(portName, string.Empty);
+        }
     }
 
     private void ResetCurrentCartAnalysisView()
@@ -1223,54 +1269,21 @@ public partial class Form1
         return text[start..end].Trim();
     }
 
-    private static bool TryGetSupportedProgrammerKind(string? pnpDeviceId, string? productName, out ProgrammerKind kind)
-    {
-        kind = ProgrammerKind.Unknown;
-
-        bool waterLinkUsbIdMatch = UsbDeviceIdMatches(pnpDeviceId, TargetUsbVid, TargetUsbPid, TargetUsbInterface);
-        bool beggarUsbIdMatch = UsbDeviceIdMatches(pnpDeviceId, BeggarUsbVid, BeggarUsbPid);
-        if (waterLinkUsbIdMatch && HasDmg02ProductIdentity(productName))
-        {
-            kind = ProgrammerKind.Dmg02;
-            return true;
-        }
-        if (waterLinkUsbIdMatch && HasWaterLinkProductIdentity(productName))
-        {
-            kind = ProgrammerKind.WaterLink;
-            return true;
-        }
-
-        if (beggarUsbIdMatch || HasCarbonateFlashGbxIdentity(pnpDeviceId, productName) ||
-            IsGbFlashUsbCandidate(pnpDeviceId))
-        {
-            kind = ProgrammerKind.BeggarLegacy;
-            return true;
-        }
-
-        // 未识别串口仍显示其系统名称，但不作为烧录设备使用。
-        return false;
-    }
-
-    private void AddSerialPortEntry(string portName, string pnpDeviceId, ProgrammerKind kind, string? productName = null, string? systemName = null)
+    private void AddSerialPortEntry(string portName, string pnpDeviceId, string? productName = null, string? systemName = null,
+        DateTime? usbLastArrival = null, ProgrammerModule? identifiedModule = null)
     {
         if (string.IsNullOrWhiteSpace(portName))
-        {
             return;
-        }
 
-        string baseName = kind switch
+        var module = identifiedModule ?? ProgrammerModules.Resolve(pnpDeviceId, productName);
+        ProgrammerKind kind = module?.Workflow switch
         {
-            ProgrammerKind.WaterLink => T("value", "programmer_waterlink", TargetDisplayName),
-            ProgrammerKind.BeggarLegacy => T("value", "programmer_beggar", BeggarDisplayName),
-            ProgrammerKind.Dmg02 => "DMG02",
-            _ => T("value", "programmer_unknown", "Unrecognized device"),
+            ProgrammerWorkflow.WaterLink => ProgrammerKind.WaterLink,
+            ProgrammerWorkflow.BeggarCompatible => ProgrammerKind.BeggarLegacy,
+            ProgrammerWorkflow.Dmg02 => ProgrammerKind.Dmg02,
+            _ => ProgrammerKind.Unknown,
         };
-        bool carbonate = HasCarbonateFlashGbxIdentity(pnpDeviceId, productName);
-        bool gbFlash = IsGbFlashUsbCandidate(pnpDeviceId);
-        if (gbFlash) baseName = "GBFlash";
-        if (carbonate) baseName = T("value", "programmer_carbonate_flashgbx", "ChisFlash Carbonate (FlashGBX compatible)");
-        if (HasCarbonateNativeIdentity(pnpDeviceId, productName))
-            baseName = T("value", "programmer_carbonate", "ChisFlash Carbonate");
+        string baseName = module?.DisplayName(pnpDeviceId) ?? T("value", "programmer_unknown", "Unrecognized device");
         if (kind == ProgrammerKind.Unknown)
         {
             if (!string.IsNullOrWhiteSpace(systemName))
@@ -1289,12 +1302,10 @@ public partial class Form1
         {
             DisplayName = displayName,
             PortName = portName,
-            IsTargetMcu = kind != ProgrammerKind.Unknown,
             Kind = kind,
-            PnpDeviceId = pnpDeviceId ?? string.Empty,
-            IsCarbonateFlashGbx = carbonate,
-            IsCarbonateNative = HasCarbonateNativeIdentity(pnpDeviceId, productName),
-            IsGbFlash = gbFlash,
+            PnpDeviceId = pnpDeviceId,
+            Module = module,
+            UsbLastArrival = usbLastArrival,
         };
 
         serialPorts.TryAdd(displayName, entry);
@@ -1331,36 +1342,22 @@ public partial class Form1
         var selected = serialPorts.Values
             .Where(entry => entry.Kind != ProgrammerKind.Unknown)
             .OrderByDescending(entry => string.Equals(entry.PortName, preferredPort, StringComparison.OrdinalIgnoreCase))
+            .ThenBy(entry => Ch340Programmer.MatchesUsbId(entry.PnpDeviceId))
+            .ThenByDescending(entry => entry.UsbLastArrival)
             .ThenBy(entry => int.TryParse(entry.PortName.AsSpan(3), out int number) ? number : int.MaxValue)
             .FirstOrDefault();
         if (selected is null) comboBoxPorts.SelectedIndex = -1;
         else TrySelectSerialPortByName(selected.PortName);
     }
 
-    private string? GetSelectedPortName()
-    {
-        string? displayName = comboBoxPorts.SelectedItem as string;
-        if (string.IsNullOrWhiteSpace(displayName))
-        {
-            return null;
-        }
-
-        return serialPorts.TryGetValue(displayName, out SerialPortEntry? entry)
-            ? entry.PortName
+    private SerialPortEntry? GetSelectedSerialPort() =>
+        comboBoxPorts.SelectedItem is string displayName && serialPorts.TryGetValue(displayName, out var entry)
+            ? entry
             : null;
-    }
 
-    private ProgrammerKind? GetSelectedProgrammerKind()
-    {
-        string? displayName = comboBoxPorts.SelectedItem as string;
-        if (string.IsNullOrWhiteSpace(displayName) ||
-            !serialPorts.TryGetValue(displayName, out SerialPortEntry? entry))
-        {
-            return null;
-        }
+    private string? GetSelectedPortName() => GetSelectedSerialPort()?.PortName;
 
-        return entry.Kind;
-    }
+    private ProgrammerKind? GetSelectedProgrammerKind() => GetSelectedSerialPort()?.Kind;
 
     // 卡带操作共用兼容路径，GBFlash 通过独立的 LK 传输连接。
     private static bool IsBeggarCompatibleProgrammer(ProgrammerKind? kind) =>
@@ -1371,21 +1368,8 @@ public partial class Form1
 
     private string GetSelectedProgrammerDisplayName()
     {
-        if (GetSelectedPortName() is { } portName && UsesCarbonateFlashGbxPort(portName))
-            return T("value", "programmer_carbonate_flashgbx", "ChisFlash Carbonate (FlashGBX compatible)");
-        var entry = serialPorts.Values.FirstOrDefault(item => item.PortName == GetSelectedPortName());
-        if (entry?.IsGbFlash == true) return "GBFlash";
-        if (entry?.IsCarbonateNative == true)
-            return T("value", "programmer_carbonate", "ChisFlash Carbonate");
-        ProgrammerKind? kind = GetSelectedProgrammerKind();
-        return kind switch
-        {
-            ProgrammerKind.BeggarLegacy => T("value", "programmer_beggar", "Beggar"),
-            ProgrammerKind.WaterLink => T("value", "programmer_waterlink", "WaterLink"),
-            ProgrammerKind.Dmg02 => "DMG02",
-            ProgrammerKind.Unknown => T("value", "programmer_unknown", "Unknown"),
-            _ => T("value", "programmer_unknown", "Unknown"),
-        };
+        var entry = GetSelectedSerialPort();
+        return entry?.Module?.LogName(entry.PnpDeviceId) ?? T("value", "programmer_unknown", "Unknown");
     }
 
     private void RefreshBurnProfileModeOptions(BurnProfileMode preferredMode)
@@ -1475,9 +1459,7 @@ public partial class Form1
             result.Geometry.IsCfiWindowBlank || result.Geometry.DeviceSizeBytes <= 0)
             return null;
 
-        string? portName = GetSelectedPortName();
-        var port = serialPorts.Values.FirstOrDefault(entry => string.Equals(entry.PortName, portName, StringComparison.OrdinalIgnoreCase));
-        if (port is { IsCarbonateNative: true } or { IsCarbonateFlashGbx: true })
+        if (GetSelectedSerialPort()?.Module?.UsesGenericGbaProfileFallback == false)
             return null;
 
         if (result.Geometry.DeviceSizeBytes <= 32 * 1024 * 1024)
@@ -1927,6 +1909,7 @@ public partial class Form1
             return;
         }
 
+        LocalizedText.SetCurrent(selectedLanguage);
         ApplyLanguage(selectedLanguage);
     }
 

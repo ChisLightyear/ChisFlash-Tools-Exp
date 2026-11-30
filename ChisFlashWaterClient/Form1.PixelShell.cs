@@ -1,3 +1,5 @@
+using ChisFlashWaterClient.Programmers;
+
 namespace ChisFlashWaterClient;
 
 public partial class Form1
@@ -24,21 +26,12 @@ public partial class Form1
             confirmedPort = null;
             labelStatus.Text = reason;
         }
-        else if (GetSelectedPortName() is string port && confirmedPort != port)
+        else if (GetSelectedSerialPort() is { Module: { } module, PortName: var port, PnpDeviceId: var pnpDeviceId })
         {
-            confirmedPort = null;
             try
             {
-                if (serialPorts.Values.Any(entry => entry.IsGbFlash && entry.PortName == port))
-                {
-                    using var connection = new WaterDeviceProtocol(port);
-                    connection.OpenGbFlash();
-                }
-                else
-                {
-                    using var connection = new System.IO.Ports.SerialPort(port);
-                    connection.Open();
-                }
+                if (confirmedPort != port && !Ch340Programmer.MatchesUsbId(pnpDeviceId))
+                    module.ConfirmPort(port);
                 confirmedPort = port;
                 if (lastProgrammerPort != port)
                 {
@@ -48,6 +41,7 @@ public partial class Form1
             }
             catch (Exception ex)
             {
+                confirmedPort = null;
                 labelStatus.Text = GetFriendlyScanFailureMessage(ex, port);
                 AppendLog(labelStatus.Text);
             }

@@ -52,6 +52,39 @@ public partial class Form1
         return result;
     }
 
+    private void ProgramLegacyGbaTitleSector(WaterDeviceProtocol protocol, NorGeometryInfo geometry, byte[] sector,
+        string label, CancellationToken cancellationToken)
+    {
+        int units = (sector.Length + 4095) / 4096;
+        int written = 0;
+        BeginMeasuredProgress(label, sector.Length, units);
+        var timing = LegacyGbaRomWriter.Write(sector,
+            (address, value) =>
+            {
+                if (!protocol.TryWriteRom(address, BitConverter.GetBytes(value)))
+                    throw new IOException(ClientText.T("client", "legacy_command_ack", "No ACK received for the Beggar ROM command."));
+            },
+            (address, length) =>
+            {
+                byte[] data = new byte[length];
+                if (!protocol.TryReadRom(address, data))
+                    throw new IOException(ClientText.T("client", "legacy_read_failed", "Beggar ROM read failed."));
+                return data;
+            },
+            (address, data, bufferBytes) =>
+            {
+                if (!protocol.TryProgramRom(address, data, bufferBytes, Timeout.Infinite))
+                    throw new IOException(ClientText.T("client", "legacy_data_ack", "No ACK received for the Beggar ROM data."));
+            },
+            Thread.Sleep,
+            (current, _, phase) => { if (phase == "write") { AdvanceMeasuredProgress(current - written, 1); written = current; } },
+            cancellationToken, startSectorErase: StartLandscapeErase, finishSectorErase: FinishLegacyRomSectorErase,
+            beginErase: count => BeginMeasuredProgressPhase(count, true, BuildProgressDetailText(label, "progress_phase_erase", "Erase")),
+            beginProgram: () => BeginMeasuredProgressPhase(units, false, BuildProgressDetailText(label, "progress_phase_write", "Write"), sector.Length),
+            writeLayout: (geometry.DeviceSizeBytes, sector.Length, geometry.BufferWriteBytes));
+        CompleteLegacyGbaRomProgress(sector.Length, timing);
+    }
+
     private async Task BurnSingleGbaAsync(PendingRomImportItem? queued = null)
     {
         if (activeBurnCancellation is not null) { RequestActiveBurnCancellation(); return; }
@@ -68,6 +101,8 @@ public partial class Form1
         var kind = GetRequiredSelectedProgrammerKind();
 
         var patchItem = queued ?? singleGbaPatchItem;
+        string? headerTitle = GetRomHeaderTitleDraft(queued) ?? (sourceRom is null
+            ? GetRomHeaderTitleDraft(GetInstalledGbaSingleTitleTarget()) : GetRomHeaderTitleDraft(sourceRom));
         if (sourceRom is not null && patchItem is not null)
             sourceRom = await PrepareSelectedGamePatchesAsync(patchItem, sourceRom, scan, patch);
         long length = sourceRom?.Length ?? (long)GetGbaSingleGame()!.LogicalBucketCount * WaterCartScanner.BucketSizeBytes;
@@ -92,6 +127,7 @@ public partial class Form1
         {
             if (image is null)
                 image = await Task.Run(() => { using var protocol = new WaterDeviceProtocol(port); OpenProgrammerProtocol(protocol, kind); return ReadGbaSingleSource(protocol, kind, (int)length); });
+            if (headerTitle is not null) GbaRomHeaderTitle.Write(image, headerTitle);
             uint[] clearSectors = PendingGbaWorkspaceEraseSectors(scan, [new WaterNorWriteSegment { Data = image }]);
             await Task.Run(() =>
             {

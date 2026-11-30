@@ -127,6 +127,11 @@ public partial class Form1
             entry.AllocatedSizeBytesOverride > rom.Length || (capacity > 0 && rom.Length > capacity))
             throw new InvalidDataException(ShellText("游戏头无效、文件不完整或超过卡带容量。",
                 "The game header is invalid, the ROM is incomplete, or it exceeds cartridge capacity."));
+        if (GetRomHeaderTitleDraft(item) is { } titleDraft)
+        {
+            GameBoyRomHeaderService.WriteFixedSlotRomTitle(rom.AsSpan(0, entry.AllocatedSizeBytesOverride), titleDraft);
+            entry.HeaderGame!.Title = titleDraft;
+        }
 
         int sectorSize = scan.Geometry.SectorSizeBytes > 0 ? scan.Geometry.SectorSizeBytes : 0x20000;
         int writeEnd = checked((rom.Length + sectorSize - 1) / sectorSize * sectorSize);
@@ -331,6 +336,7 @@ public partial class Form1
         CompilationBuilder builder = new();
         byte[] fixedMapRegion;
         byte[]? originalFixedMapRegion = null;
+        string? menuTitle = GetGbcFreeMenuTitleDraft(initialScan);
         if (initialScan.HasBeggarMaxDirectoryHeaders && !clearConfigArea)
         {
             originalFixedMapRegion = ReadBeggarMaxFixedMapRegionFromDevice(protocol, initialScan, cancellationToken);
@@ -339,11 +345,13 @@ public partial class Form1
                 request,
                 preparedEntries,
                 usedRomBytes,
-                preserveMenuRuntime: false);
+                preserveMenuRuntime: false,
+                menuHeaderTitle: menuTitle ?? (!gbcFreeMenuDraft.HasValue && initialScan.GameBoyMenuHeaderTitle.Length > 0
+                    ? initialScan.GameBoyMenuHeaderTitle : null));
         }
         else
         {
-            fixedMapRegion = builder.BuildGbcFixedMapRegion(request, preparedEntries, usedRomBytes);
+            fixedMapRegion = builder.BuildGbcFixedMapRegion(request, preparedEntries, usedRomBytes, menuHeaderTitle: menuTitle);
         }
 
         return new BeggarMaxBurnPlan
@@ -696,6 +704,8 @@ public partial class Form1
         var result = WaterCartScanner.RebuildCachedScanResult(initialScan, gamesOverride: games);
         result.IsBeggarMaxGbcMode = true;
         result.HasBeggarMaxDirectoryHeaders = true;
+        result.GameBoyMenuHeaderTitle = GameBoyRomHeaderService.ReadFixedSlotRomTitle(burnPlan.FixedMapRegion);
+        result.GameBoyMenuTitleCapacity = GameBoyRomHeaderService.GetFixedSlotWritableTitleLength(burnPlan.FixedMapRegion);
         result.SaveSlotSummary = new();
         result.Entries = burnPlan.RowPlans.Select((plan, index) =>
         {
@@ -1045,18 +1055,24 @@ public partial class Form1
         int sectorSize = scanResult.Geometry.SectorSizeBytes > 0
             ? scanResult.Geometry.SectorSizeBytes
             : 0x20000;
-        byte[] fixedMap = new byte[BeggarMaxFixedMapReservedBytes];
+        byte[] rom = ReadBeggarMaxRomPrefix(protocol, BeggarMaxFixedMapReservedBytes, sectorSize, cancellationToken);
+        return rom.Length == BeggarMaxFixedMapReservedBytes ? rom : rom[..BeggarMaxFixedMapReservedBytes];
+    }
+
+    private byte[] ReadBeggarMaxRomPrefix(WaterDeviceProtocol protocol, int length, int sectorSize, CancellationToken cancellationToken)
+    {
+        byte[] rom = new byte[Math.Max(length, sectorSize)];
         int selectedBank = -1;
 
-        for (int offset = 0; offset < fixedMap.Length; offset += sectorSize)
+        for (int offset = 0; offset < rom.Length; offset += sectorSize)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            int readLength = Math.Min(sectorSize, fixedMap.Length - offset);
-            byte[] sectorImage = ReadBeggarMaxSectorImage(protocol, offset, sectorSize, ref selectedBank, cancellationToken);
-            Buffer.BlockCopy(sectorImage, 0, fixedMap, offset, readLength);
+            int readLength = Math.Min(sectorSize, rom.Length - offset);
+            byte[] sectorImage = ReadBeggarMaxSectorImage(protocol, offset, readLength, ref selectedBank, cancellationToken);
+            Buffer.BlockCopy(sectorImage, 0, rom, offset, readLength);
         }
 
-        return fixedMap;
+        return rom;
     }
 
     private byte[] ReadBeggarMaxSectorImage(

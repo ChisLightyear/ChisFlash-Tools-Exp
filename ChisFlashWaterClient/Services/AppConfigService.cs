@@ -7,6 +7,8 @@ public static class AppConfigService
     private const string PathsGbaSection = "paths_gba";
     private const string PathsGbcSection = "paths_gbc";
     private const string BurnSection = "burn";
+    private const string ReleaseNotesSection = "release_notes";
+    private const string FixedSlotMenusSection = "fixed_slot_menus";
 
 #if CLIENT_SINGLE_EXE
     internal static string ConfigPath => Path.Combine(
@@ -16,6 +18,17 @@ public static class AppConfigService
 #endif
 
     public static string LoadLastProgrammerPort() => IniDocument.Load(ConfigPath).Get(UiSection, "last_programmer_port", string.Empty);
+
+    internal static bool HasFixedSlotMenu(string identity) =>
+        IniDocument.Load(ConfigPath).Get(FixedSlotMenusSection, identity) == "true";
+
+    internal static void RememberFixedSlotMenu(string identity)
+    {
+        var document = IniDocument.Load(ConfigPath);
+        if (document.Get(FixedSlotMenusSection, identity) == "true") return;
+        document.Set(FixedSlotMenusSection, identity, "true");
+        document.Save(ConfigPath);
+    }
 
     public static void SaveLastProgrammerPort(string port)
     {
@@ -35,6 +48,16 @@ public static class AppConfigService
     {
         var document = IniDocument.Load(ConfigPath);
         document.Set(UiSection, "language", languageCode);
+        document.Save(ConfigPath);
+    }
+
+    internal static bool HasSeenReleaseNotes(string version) =>
+        IniDocument.Load(ConfigPath).Get(ReleaseNotesSection, version) == "true";
+
+    internal static void MarkReleaseNotesSeen(string version)
+    {
+        var document = IniDocument.Load(ConfigPath);
+        document.Set(ReleaseNotesSection, version, "true");
         document.Save(ConfigPath);
     }
 

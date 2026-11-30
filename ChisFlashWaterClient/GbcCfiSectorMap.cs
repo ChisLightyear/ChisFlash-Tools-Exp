@@ -81,6 +81,11 @@ public static class GbcCfiSectorMap
     {
         if (cfi.AsSpan().IndexOfAnyExcept((byte)0) >= 0 && cfi.AsSpan().IndexOfAnyExcept((byte)0xFF) >= 0)
             return ReadBurnGeometry(cfi);
+        return UseMeasuredGeometry(measured, imageLength);
+    }
+
+    internal static GbcCfiBurnGeometry UseMeasuredGeometry(NorGeometryInfo measured, int imageLength)
+    {
         int capacity = !measured.IsCfiWindowBlank && measured.DeviceSizeBytes > 1 ? measured.DeviceSizeBytes : imageLength;
         if (!measured.IsCfiWindowBlank && TryBuild(measured.EraseRegions, measured.GbcBootBlockFlag, capacity, out var sectors))
             return new(capacity, measured.BufferWriteBytes, sectors);

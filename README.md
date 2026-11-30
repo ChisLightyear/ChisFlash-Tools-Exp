@@ -4,32 +4,35 @@ Windows tools for managing ChisFlash cartridges and building multicarts.
 
 ## Download
 
-**[ChisFlash Water Client 2.046 r33 for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r33/ChisFlashWaterClient_2.046-r33_win-x64.zip)** (pre-release)
+**[ChisFlash Water Client 2.046 r34 for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r34/ChisFlashWaterClient_2.046-r34_win-x64.zip)** (pre-release)
 
-[Release notes](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r33)
+[Release notes](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r34)
 
 ## Latest update
 
-**Water Client 2.046 r33 · November 30, 2026**
+**Water Client 2.046 r34 · November 30, 2026**
 
-- Double-click an existing game or menu row to rename it. Enter saves the name and Esc cancels.
-- GBA and GBC multicart menu rows use the same **Replace Menu** context-menu action. Menu renames apply to the workspace display title.
-- Bundles NS and NS Lite R6 with distinct ROM header titles, `NS MULTIMENU` and `NS LITE MENU`. Older synced NS menus receive the same titles when loaded.
+- Single-game ROMs, compatible menus, and GB/GBC fixed-slot games now write renamed titles to their ROM headers when you select **Start Burn**. Free-multicart games use their directory titles.
+- GBxCart RW 1.3 (FlashGBX LK L1) and 1.4 (FlashGBX LK) use separate device modules. The client confirms the programmer identity before automatically selecting a shared CH340 port.
+- The client lists system COM ports missing from WMI, including ports mapped in Wine.
+- The default language follows the Windows region. Saved choices take priority. Each new version shows its update notes on first launch with a link to GitHub.
 
 <details>
 <summary>中文</summary>
 
-**水线上位机 2.046 r33 · 2026 年 11 月 30 日**
+**水线上位机 2.046 r34 · 2026 年 11 月 30 日**
 
-- 双击已有游戏或菜单行即可改名。Enter 保存，Esc 取消。
-- GBA 和 GBC 合卡菜单行统一使用右键「替换菜单」。菜单改名应用于工作区显示标题。
-- 内置 NS 和 NS 精简版 R6，ROM 头标题分别为 `NS MULTIMENU` 和 `NS LITE MENU`。旧版已同步的 NS 菜单在载入时更新标题。
+- 单卡游戏、有标准 ROM 头的菜单及 GB/GBC 固定槽游戏，在点击「开始烧录」后将新标题写入 ROM 头。自由合卡游戏使用目录显示名。
+- GBxCart RW 1.3（FlashGBX LK L1）和 1.4（FlashGBX LK）使用独立设备模块。共用 CH340 的串口确认设备身份后才参与自动选口。
+- 用系统串口列表补齐 WMI 漏掉的端口，包括 Wine 中已映射的 COM 端口。
+- 默认语言跟随 Windows 地区，已保存的语言选择优先。新版本首次启动时显示更新日志，并附 GitHub 链接。
 
 </details>
 
 <details>
 <summary>Previous versions / 历史版本</summary>
 
+- [v2.046-r33](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r33)
 - [v2.046-r32](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r32)
 - [v2.046-r31](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r31)
 - [v2.046-r30](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r30)

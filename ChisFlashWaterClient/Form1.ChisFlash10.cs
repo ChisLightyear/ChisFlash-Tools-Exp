@@ -38,7 +38,7 @@ public partial class Form1
                 ? Chis10Text("tag_evidence", "按 ROM 标签识别；未确认实际存档函数。", "Identified by ROM tag; save functions are not confirmed.")
                 : Chis10Text("code_evidence", "已匹配存档代码：", "Matched save code: ") + chisFlash10Save.CodeEvidence;
             row.Tag = new WorkspaceListRow { CartEntry = GetChisFlash10CartGame(), PendingItem = chis10PatchItem };
-            BindDisplayOnlyTitle(row, chisFlash10Rom);
+            BindGbaSingleRomTitle(row, chisFlash10Rom);
             InstallPatchPickerCell(row);
         }
         else if (GetChisFlash10CartGame() is { } game)
@@ -50,7 +50,7 @@ public partial class Form1
                 Chis10Text("unchanged", "原文件，不打补丁", "Original ROM; no patches"), "0x000000", "");
             var row = dataGridViewRoms.Rows[index];
             row.Tag = new WorkspaceListRow { CartEntry = game };
-            BindDisplayOnlyTitle(row, (object?)game.HeaderGame ?? game);
+            BindGbaSingleRomTitle(row, (object?)game.HeaderGame ?? game);
         }
         groupBoxList.Text = Chis10Text("workspace", "ChisFlash 1.0V · 单游戏 32MB", "ChisFlash 1.0V · single game, 32MB");
         UpdateChisFlash10ActionButtons(isBusy);
@@ -230,8 +230,11 @@ public partial class Form1
             (chisFlash10WaitcntPatch || chis10PatchItem?.WantsSram(GetSelectedBurnProfileMode()) == true))
             buttonQueueBurn.Text = menuStartBurn.Text = CanWriteChisFlash10()
                 ? ShellText("烧录 ROM", "Program ROM") : ShellText("导出补丁 ROM", "Export patched ROM");
+        bool rename = HasInstalledGbaSingleTitleDraft();
+        if (rename && !hasRom && activeBurnCancellation is null)
+            buttonQueueBurn.Text = menuStartBurn.Text = T("ui", "queue_burn", "Start Burn");
         SetStartBurnEnabled(activeBurnCancellation is not null ? !isBurnCancellationRequested :
-            idle && (hasRom || HasPendingGbaWorkspaceClear() || HasPendingGbaHeadRemoval()));
+            idle && (hasRom || HasPendingGbaWorkspaceClear() || HasPendingGbaHeadRemoval() || rename));
         menuExportSelectedRom.Enabled = idle && hasRom;
         menuPendingGbaCovers.Enabled = menuDeleteSelectedMapping.Enabled = menuFragmentTest.Enabled = false;
         menuItemExportRom.Enabled = false;

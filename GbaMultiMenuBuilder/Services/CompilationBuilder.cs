@@ -150,7 +150,8 @@ public sealed class CompilationBuilder
         BuildRequest request,
         IReadOnlyList<PreparedGbcGame> includedGames,
         int usedRomBytes,
-        Func<string, string, string, string>? textResolver = null)
+        Func<string, string, string, string>? textResolver = null,
+        string? menuHeaderTitle = null)
     {
         if (!IsGbcMaxBuild(request))
         {
@@ -231,6 +232,7 @@ public sealed class CompilationBuilder
             EnsureGbcMenuLayerHeader(fixedRegion);
         }
         WriteGbcBackground(fixedRegion, request.BackgroundPath, textResolver);
+        if (menuHeaderTitle is not null) GameBoyRomHeaderService.WriteTitleField(fixedRegion, menuHeaderTitle);
         PatchGbcCartridgeHeader(fixedRegion, usedRomBytes);
 
         return fixedRegion;
@@ -242,7 +244,8 @@ public sealed class CompilationBuilder
         IReadOnlyList<PreparedGbcGame> includedGames,
         int usedRomBytes,
         bool preserveMenuRuntime,
-        Func<string, string, string, string>? textResolver = null)
+        Func<string, string, string, string>? textResolver = null,
+        string? menuHeaderTitle = null)
     {
         if (!IsGbcMaxBuild(request))
         {
@@ -326,6 +329,7 @@ public sealed class CompilationBuilder
             EnsureGbcMenuLayerHeader(fixedRegion);
         }
         WriteGbcBackground(fixedRegion, request.BackgroundPath, textResolver);
+        if (menuHeaderTitle is not null) GameBoyRomHeaderService.WriteTitleField(fixedRegion, menuHeaderTitle);
         PatchGbcCartridgeHeader(fixedRegion, usedRomBytes);
 
         return fixedRegion;
@@ -384,7 +388,8 @@ public sealed class CompilationBuilder
         BuildRequest request,
         IReadOnlyList<GbcPreparedEntry> includedGames,
         int usedRomBytes,
-        Func<string, string, string, string>? textResolver = null)
+        Func<string, string, string, string>? textResolver = null,
+        string? menuHeaderTitle = null)
     {
         ArgumentNullException.ThrowIfNull(includedGames);
 
@@ -406,7 +411,7 @@ public sealed class CompilationBuilder
                 game.SramBankMap.ToArray()))
             .ToList();
 
-        return BuildGbcFixedMapRegion(request, normalizedGames, usedRomBytes, textResolver);
+        return BuildGbcFixedMapRegion(request, normalizedGames, usedRomBytes, textResolver, menuHeaderTitle);
     }
 
     public byte[] UpdateExistingGbcFixedMapRegion(
@@ -415,7 +420,8 @@ public sealed class CompilationBuilder
         IReadOnlyList<GbcPreparedEntry> includedGames,
         int usedRomBytes,
         bool preserveMenuRuntime = true,
-        Func<string, string, string, string>? textResolver = null)
+        Func<string, string, string, string>? textResolver = null,
+        string? menuHeaderTitle = null)
     {
         ArgumentNullException.ThrowIfNull(existingFixedRegion);
 
@@ -443,7 +449,8 @@ public sealed class CompilationBuilder
             normalizedGames,
             usedRomBytes,
             preserveMenuRuntime,
-            textResolver);
+            textResolver,
+            menuHeaderTitle);
     }
 
     public BuildLayoutEstimate AnalyzeLayout(
@@ -1999,29 +2006,7 @@ public sealed class CompilationBuilder
         romData[0x148] = romSizeCode;
         romData[0x149] = 0x00;
 
-        byte headerChecksum = 0;
-        for (var i = 0x134; i <= 0x14C; i++)
-        {
-            headerChecksum = unchecked((byte)(headerChecksum - romData[i] - 1));
-        }
-
-        romData[0x14D] = headerChecksum;
-
-        romData[0x14E] = 0x00;
-        romData[0x14F] = 0x00;
-        uint globalChecksum = 0;
-        for (var i = 0; i < romData.Length; i++)
-        {
-            if (i == 0x14E || i == 0x14F)
-            {
-                continue;
-            }
-
-            globalChecksum += romData[i];
-        }
-
-        romData[0x14E] = (byte)((globalChecksum >> 8) & 0xFF);
-        romData[0x14F] = (byte)(globalChecksum & 0xFF);
+        GameBoyRomHeaderService.RecalculateChecksums(romData);
     }
 
     private static byte GetGbcRomSizeCode(int usedRomBytes)

@@ -846,7 +846,9 @@ public partial class Form1
             !workspaceLocked &&
             !TryValidateWorkspaceCapacity(out _);
         // 按钮按工作区内容启用；实际写入范围等检查在点击后给出具体原因。
-        bool canBurnQueue = hasQueueItems || hasWorkspaceChanges || IsGbcFreeWorkspace() && gbcFreeMenuDraft.HasValue;
+        bool canBurnQueue = hasQueueItems || hasWorkspaceChanges || IsGbcFreeWorkspace() &&
+            (gbcFreeMenuDraft.HasValue || GetRomHeaderTitleDraft(GetInstalledGbcSingleTitleTarget()?.HeaderGame) is not null ||
+             HasGbcFreeMenu() && currentScanResult is { } scan && GetGbcFreeMenuTitleDraft(scan) is not null);
         bool canRunFragmentTest = hasActiveScan &&
             !scanCapacityInvalid &&
             GetSelectedProgrammerKind() == ProgrammerKind.WaterLink;

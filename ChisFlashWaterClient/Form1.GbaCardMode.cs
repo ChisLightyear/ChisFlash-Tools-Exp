@@ -98,7 +98,7 @@ public partial class Form1
                     false, GbaCardText("original_rom", "原文件，不打补丁", "Original ROM; no patches"), "—", string.Empty);
                 var row = dataGridViewRoms.Rows[index];
                 row.Tag = new WorkspaceListRow { CartEntry = head, PendingItem = pending ? singleGbaPatchItem : null };
-                BindDisplayOnlyTitle(row, pending ? gbaSingleRom! : (object?)head!.HeaderGame ?? head);
+                BindGbaSingleRomTitle(row, pending ? gbaSingleRom! : (object?)head!.HeaderGame ?? head);
                 if (pending) InstallPatchPickerCell(row);
                 foreach (DataGridViewCell cell in row.Cells)
                     cell.ToolTipText = $"{header}\n{gameCode}\n" + (gbaSingleNeedsRelocation ? ClientText.T("client", "single_relocation_hint", "Pending write to 0x000000; current data remains at its original mapped location") : "0x000000") +
@@ -134,7 +134,7 @@ public partial class Form1
         buttonQueueRemove.Enabled = buttonQueueClear.Enabled = menuRemoveSelectedRom.Enabled = menuClearRomQueue.Enabled = idle && pending;
         menuExportSelectedRom.Enabled = menuItemExportRom.Enabled = idle && hasGame;
         SetStartBurnEnabled(activeBurnCancellation is not null ? !isBurnCancellationRequested :
-            idle && (pending || HasPendingGbaHeadRemoval()));
+            idle && (pending || HasPendingGbaHeadRemoval() || HasInstalledGbaSingleTitleDraft()));
         buttonQueueBurn.Text = menuStartBurn.Text = activeBurnCancellation is not null ? T("ui", "cancel_burn", "Cancel") : T("ui", "queue_burn", "Start Burn");
         foreach (var item in new[] { menuUpdateMenu, menuReplaceMenuFile, menuRepairMenu, menuUpdateBackground, menuEraseConfig, menuPendingGbaCovers, menuDeleteSelectedMapping, menuFragmentTest,
             menuItemDeleteMapping, menuItemExportSave, menuItemImportSave, menuItemClearSave, menuItemExportChipSaveContext, menuItemImportChipSaveContext, menuItemClearChipSaveContext }) item.Enabled = false;

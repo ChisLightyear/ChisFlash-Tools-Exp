@@ -15,6 +15,79 @@ public partial class Form1
     private ClientReleaseUpdate? availableUpdate;
     private bool checkingForUpdates;
 
+    private string GetUnseenReleaseNotes()
+    {
+        string version = AppDisplayInfo.Version;
+        return AppConfigService.HasSeenReleaseNotes(version)
+            ? string.Empty
+            : T("updates", "release_notes_" + version.Replace(' ', '_'), string.Empty);
+    }
+
+    private void ShowReleaseNotesOnFirstLaunch()
+    {
+        string notes = GetUnseenReleaseNotes();
+        if (string.IsNullOrWhiteSpace(notes)) return;
+
+        using var dialog = CreateReleaseNotesDialog(notes);
+        dialog.ShowDialog(this);
+        AppConfigService.MarkReleaseNotesSeen(AppDisplayInfo.Version);
+    }
+
+    private Form CreateReleaseNotesDialog(string notes)
+    {
+        var dialog = new Form
+        {
+            Text = Tf("updates", "release_notes_title", "What's new in {0}", AppDisplayInfo.Version),
+            Font = Font,
+            AutoScaleMode = AutoScaleMode.Dpi,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            StartPosition = FormStartPosition.CenterParent,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MinimizeBox = false,
+            MaximizeBox = false,
+            ShowInTaskbar = false,
+        };
+        int padding = LogicalToDeviceUnits(16);
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 1, AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(padding),
+        };
+        var body = new Label
+        {
+            Text = notes, AutoSize = true, MaximumSize = new Size(LogicalToDeviceUnits(520), 0),
+            Margin = new Padding(0, 0, 0, padding), UseMnemonic = false,
+        };
+        var link = new LinkLabel
+        {
+            Text = T("updates", "release_notes_github", "View releases on GitHub"),
+            AutoSize = true, Margin = new Padding(0, 0, 0, padding),
+        };
+        link.Links.Clear();
+        link.Links.Add(0, link.Text.Length, ClientReleaseUpdate.ReleasesPage);
+        link.LinkClicked += (_, e) =>
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo((string)e.Link!.LinkData!) { UseShellExecute = true });
+            }
+            catch (Win32Exception ex)
+            {
+                MessageBox.Show(dialog, Tf("updates", "release_notes_link_failed", "Could not open GitHub.\n{0}", ex.Message),
+                    dialog.Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
+        var close = new Button { Text = T("dialog", "button_ok", "OK"), AutoSize = true, Anchor = AnchorStyles.Right, DialogResult = DialogResult.OK };
+        layout.Controls.Add(body, 0, 0);
+        layout.Controls.Add(link, 0, 1);
+        layout.Controls.Add(close, 0, 2);
+        dialog.Controls.Add(layout);
+        dialog.AcceptButton = close;
+        dialog.CancelButton = close;
+        return dialog;
+    }
+
     private void BuildUpdateMenu()
     {
         menuHelp = new ToolStripMenuItem();

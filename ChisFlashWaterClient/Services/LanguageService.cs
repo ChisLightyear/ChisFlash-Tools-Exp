@@ -1,8 +1,25 @@
+using System.Runtime.InteropServices;
+using System.Text;
+
 namespace ChisFlashWaterClient.Services;
 
 public static class LanguageService
 {
-    public const string DefaultLanguageCode = "zh_CN";
+    public static string DefaultLanguageCode
+    {
+        get
+        {
+            // Windows 地区代码为两位字母或三位数字，另留一个终止符。
+            var region = new StringBuilder(4);
+            return GetDefaultLanguageForRegion(GetUserDefaultGeoName(region, region.Capacity) > 0 ? region.ToString() : string.Empty);
+        }
+    }
+
+    internal static string GetDefaultLanguageForRegion(string region) =>
+        string.Equals(region, "CN", StringComparison.OrdinalIgnoreCase) ? "zh_CN" : "en_US";
+
+    [DllImport("kernel32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern int GetUserDefaultGeoName([Out] StringBuilder geoName, int geoNameCount);
 
     public static string LanguagesDirectory =>
         Path.Combine(AppContext.BaseDirectory, "Languages");
@@ -38,19 +55,13 @@ public static class LanguageService
             throw new InvalidOperationException("No language ini files were found.");
         }
 
-        var languageCode = preferredCode;
-        if (string.IsNullOrWhiteSpace(languageCode))
-        {
-            languageCode = AppConfigService.LoadLanguageCode() ?? DefaultLanguageCode;
-        }
-
+        var languageCode = string.IsNullOrWhiteSpace(preferredCode) ? AppConfigService.LoadLanguageCode() : preferredCode;
         var selected = available.FirstOrDefault(language =>
-            string.Equals(language.Code, languageCode, StringComparison.OrdinalIgnoreCase))
-            ?? available.FirstOrDefault(language =>
-                string.Equals(language.Code, DefaultLanguageCode, StringComparison.OrdinalIgnoreCase))
-            ?? available[0];
+            string.Equals(language.Code, languageCode, StringComparison.OrdinalIgnoreCase));
+        if (selected is not null) return selected;
 
-        AppConfigService.SaveLanguageCode(selected.Code);
-        return selected;
+        string defaultCode = DefaultLanguageCode;
+        return available.FirstOrDefault(language =>
+            string.Equals(language.Code, defaultCode, StringComparison.OrdinalIgnoreCase)) ?? available[0];
     }
 }

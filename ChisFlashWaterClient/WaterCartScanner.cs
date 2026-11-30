@@ -539,6 +539,17 @@ public static class WaterCartScanner
                 result.Entries = entries;
                 result.IsFcMbcxContent = isFcContent;
                 result.IsMdMbcxContent = isMdContent;
+                if (result.HasBeggarMaxDirectoryHeaders)
+                {
+                    int selectedBank = -1;
+                    byte[] header = new byte[0x150];
+                    if (TryReadBeggarMaxRomRange(device, 0, header, ref selectedBank) &&
+                        GameBoyRomHeaderService.HasNintendoLogo(header))
+                    {
+                        result.GameBoyMenuHeaderTitle = GameBoyRomHeaderService.ReadFixedSlotRomTitle(header);
+                        result.GameBoyMenuTitleCapacity = GameBoyRomHeaderService.GetFixedSlotWritableTitleLength(header);
+                    }
+                }
             }
             return true;
         }
@@ -719,6 +730,8 @@ public static class WaterCartScanner
             IsChwq = source.IsChwq,
             StandardWaterLinkId = source.StandardWaterLinkId,
             HasBeggarMaxDirectoryHeaders = source.HasBeggarMaxDirectoryHeaders,
+            GameBoyMenuHeaderTitle = source.GameBoyMenuHeaderTitle,
+            GameBoyMenuTitleCapacity = source.GameBoyMenuTitleCapacity,
             IsChipRecognized = source.IsChipRecognized,
             IsWriteProtected = source.IsWriteProtected,
             WriteProtectionReason = source.WriteProtectionReason,
@@ -856,7 +869,7 @@ public static class WaterCartScanner
             }
 
             string title = DecodeGbaHeaderTitle(header);
-            bool isMenu = bucket == 0 && LooksLikeMenuTitle(title);
+            bool isMenu = bucket == 0 && LooksLikeGbaMenuHeader(header, title);
 
             games.Add(new DetectedNorGameInfo
             {
@@ -1050,7 +1063,7 @@ public static class WaterCartScanner
                 }
 
                 string title = DecodeGbaHeaderTitle(header);
-                bool isMenu = bucket == 0 && LooksLikeMenuTitle(title);
+                bool isMenu = bucket == 0 && LooksLikeGbaMenuHeader(header, title);
 
                 games.Add(new DetectedNorGameInfo
                 {
@@ -1122,7 +1135,7 @@ public static class WaterCartScanner
             }
 
             string title = DecodeGbaHeaderTitle(header);
-            bool isMenu = bucket == 0 && LooksLikeMenuTitle(title);
+            bool isMenu = bucket == 0 && LooksLikeGbaMenuHeader(header, title);
 
             games.Add(new DetectedNorGameInfo
             {
@@ -1638,7 +1651,11 @@ public static class WaterCartScanner
 
         entry = new WaterCartEntry
         {
-            HeaderGame = new() { Title = metadata.HeaderTitle },
+            HeaderGame = new()
+            {
+                Title = GameBoyRomHeaderService.ReadFixedSlotRomTitle(header),
+                GameBoyRomTitleCapacity = GameBoyRomHeaderService.GetFixedSlotWritableTitleLength(header),
+            },
             AllocatedSizeBytesOverride = (int)metadata.DeclaredRomSizeBytes,
             RomOffsetBankOverride = 0,
             RomBankCountOverride = metadata.DeclaredRomBankCount,
@@ -3054,6 +3071,13 @@ public static class WaterCartScanner
         WaterWlMappingInfo wlMapping,
         Action<string>? log)
     {
+        // 有效目录或映射能确认地址 0 是菜单，不依赖可编辑的 ROM 标题。
+        if ((menuConfig.IsDetected || wlMapping.IsDetected) &&
+            !menuConfig.Items.Any(item => item.StartBucket == 0) &&
+            !wlMapping.Records.Any(record => record.PhysicalBuckets.Contains(0)) &&
+            games.FirstOrDefault(game => game.StartBucket == 0) is { } head)
+            head.IsMenu = true;
+
         List<WaterCartEntry> entries = wlMapping.IsDetected
             ? BuildEntriesFromWlMapping(games, menuConfig, wlMapping, log)
             : BuildEntriesFromMenuAndHeaders(games, menuConfig, log);
@@ -3291,6 +3315,7 @@ public static class WaterCartScanner
                 EndBucket = game.EndBucket,
                 Title = game.Title,
                 GameCode = game.GameCode,
+                GameBoyRomTitleCapacity = game.GameBoyRomTitleCapacity,
                 IsMenu = game.IsMenu,
             })
             .ToList();
@@ -3549,8 +3574,13 @@ public static class WaterCartScanner
         return [id[0], 0x00, id[1], 0x22, id[2], 0x22, 0x01, id[3]];
     }
 
-    private static bool LooksLikeMenuTitle(string title)
+    private static bool LooksLikeGbaMenuHeader(ReadOnlySpan<byte> header, string title)
     {
+        // LK、NS 和 NS 精简版共用入口指令和软件／厂商代码，改名时这几处不变。
+        if (BinaryPrimitives.ReadUInt32LittleEndian(header) == 0xEA00002E &&
+            header.Slice(0xAC, 6).SequenceEqual("AGBJLK"u8))
+            return true;
+
         if (string.IsNullOrWhiteSpace(title))
         {
             return false;

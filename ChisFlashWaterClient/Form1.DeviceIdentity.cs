@@ -1,57 +1,35 @@
 using System.Management;
-using System.Text.RegularExpressions;
+using System.Runtime.InteropServices;
+using ChisFlashWaterClient.Programmers;
 
 namespace ChisFlashWaterClient;
 
 public partial class Form1
 {
-    private static ProgrammerModeSupport? GetProgrammerModeSupport(ProgrammerKind? kind) => kind switch
+    private static DateTime? ReadUsbLastArrival(ManagementObject device)
     {
-        ProgrammerKind.BeggarLegacy => ProgrammerModeSupport.GbaAndGbc,
-        ProgrammerKind.WaterLink => ProgrammerModeSupport.GbaOnly,
-        ProgrammerKind.Dmg02 => ProgrammerModeSupport.GbcOnly,
-        _ => null,
-    };
+        try
+        {
+            using ManagementBaseObject input = device.GetMethodParameters("GetDeviceProperties");
+            input["devicePropertyKeys"] = new[] { "DEVPKEY_Device_LastArrivalDate" };
+            using ManagementBaseObject output = device.InvokeMethod("GetDeviceProperties", input, null);
+            if (Convert.ToUInt32(output["ReturnValue"]) != 0 ||
+                output["deviceProperties"] is not ManagementBaseObject[] { Length: 1 } properties)
+                return null;
 
-    private static bool UsbDeviceIdMatches(string? pnpDeviceId, string vid, string pid, string? usbInterface = null)
-    {
-        string[] parts = (pnpDeviceId ?? string.Empty).Split('\\');
-        if (parts.Length < 2 || !string.Equals(parts[0], "USB", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        string[] identifiers = parts[1].Split('&');
-        return identifiers.Contains("VID_" + vid, StringComparer.OrdinalIgnoreCase) &&
-            identifiers.Contains("PID_" + pid, StringComparer.OrdinalIgnoreCase) &&
-            (usbInterface is null || identifiers.Contains(usbInterface, StringComparer.OrdinalIgnoreCase));
+            using ManagementBaseObject property = properties[0];
+            return property["Data"] switch
+            {
+                DateTime time => time,
+                string time => ManagementDateTimeConverter.ToDateTime(time),
+                _ => null,
+            };
+        }
+        catch (Exception ex) when (ex is ManagementException or COMException or ArgumentException)
+        {
+            return null;
+        }
     }
-
-    private static bool HasWaterLinkProductIdentity(string? productName) =>
-        !string.IsNullOrWhiteSpace(productName) && Regex.IsMatch(productName,
-            @"(?<![\p{L}\p{N}])Water[\s_-]*Link(?![\p{L}\p{N}])",
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    private static bool HasCarbonateFlashGbxIdentity(string? pnpDeviceId, string? productName) =>
-        UsbDeviceIdMatches(pnpDeviceId, BeggarUsbVid, CarbonateFlashGbxUsbPid) &&
-        !string.IsNullOrWhiteSpace(productName) && Regex.IsMatch(productName,
-            @"^\s*GBA\s+Burner\s+for\s+ChisFlash\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    private static bool HasCarbonateNativeIdentity(string? pnpDeviceId, string? productName) =>
-        UsbDeviceIdMatches(pnpDeviceId, BeggarUsbVid, BeggarUsbPid) &&
-        !string.IsNullOrWhiteSpace(productName) && Regex.IsMatch(productName,
-            @"^\s*(?:GBA\s+Burner\s+for\s+ChisFlash|ChisFlash\s+Carbonate)\s*$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    private static bool HasDmg02ProductIdentity(string? productName) =>
-        string.Equals(productName?.Trim(), "DMG02 Board Control", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(productName?.Trim(), "DMG02 Clean CDC", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsGbFlashUsbCandidate(string? pnpDeviceId) =>
-        UsbDeviceIdMatches(pnpDeviceId, "1A86", "7523") ||
-        UsbDeviceIdMatches(pnpDeviceId, "16C0", "27DD");
-
-    private static bool HasSupportedUsbProductParent(string pnpDeviceId, string? parentId) =>
-        UsbDeviceIdMatches(pnpDeviceId, TargetUsbVid, TargetUsbPid) && UsbDeviceIdMatches(parentId, TargetUsbVid, TargetUsbPid) ||
-        UsbDeviceIdMatches(pnpDeviceId, BeggarUsbVid, CarbonateFlashGbxUsbPid) && UsbDeviceIdMatches(parentId, BeggarUsbVid, CarbonateFlashGbxUsbPid) ||
-        UsbDeviceIdMatches(pnpDeviceId, BeggarUsbVid, BeggarUsbPid) && UsbDeviceIdMatches(parentId, BeggarUsbVid, BeggarUsbPid);
 
     private static string ReadUsbProductName(ManagementObject device, string pnpDeviceId)
     {
@@ -65,7 +43,7 @@ public partial class Form1
         string result = productName ?? string.Empty;
         var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { pnpDeviceId };
         for (int depth = 0; depth < 3 &&
-            HasSupportedUsbProductParent(pnpDeviceId, parentId) && visited.Add(parentId!); depth++)
+            ProgrammerModules.HasMatchingUsbProductParent(pnpDeviceId, parentId) && visited.Add(parentId!); depth++)
         {
             var identity = readParent(parentId!);
             if (!string.IsNullOrWhiteSpace(identity.ProductName))

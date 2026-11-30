@@ -23,6 +23,7 @@ public sealed class DetectedNorGameInfo
     public uint EndAddress => (uint)(((EndBucket + 1) * WaterCartScanner.BucketSizeBytes) - 1);
     public string Title { get; set; } = string.Empty;
     public string GameCode { get; set; } = string.Empty;
+    internal int GameBoyRomTitleCapacity { get; init; } = 11;
     public bool IsMenu { get; set; }
     public string KindText => IsMenu
         ? LocalizedText.T("value", "kind_menu", "Menu")
@@ -429,6 +430,8 @@ public sealed class WaterCartScanResult
     public bool IsFcMbcxContent { get; set; }
     public bool IsMdMbcxContent { get; set; }
     public bool HasBeggarMaxDirectoryHeaders { get; set; }
+    internal string GameBoyMenuHeaderTitle { get; set; } = string.Empty;
+    internal int GameBoyMenuTitleCapacity { get; set; } = 11;
     public bool IsChipRecognized { get; set; } = true;
     public bool IsWriteProtected { get; set; }
     public string WriteProtectionReason { get; set; } = string.Empty;

@@ -2,6 +2,7 @@ using ClientText = ChisFlashWaterClient.Services.LocalizedText;
 using System.Globalization;
 using System.Drawing;
 using System.Windows.Forms;
+using ChisFlashWaterClient.Programmers;
 using ChisFlashWaterClient.Services;
 using GbaMultiMenuBuilder.Models;
 using GbaMultiMenuBuilder.Services;
@@ -13,14 +14,7 @@ namespace ChisFlashWaterClient;
 
 public partial class Form1 : DpiAwareForm
 {
-    private const string TargetUsbVid = "CAFE";
-    private const string TargetUsbPid = "4001";
-    private const string TargetUsbInterface = "MI_00";
-    private const string BeggarUsbVid = "0483";
-    private const string BeggarUsbPid = "0721";
-    private const string CarbonateFlashGbxUsbPid = "5740";
-    private const string TargetDisplayName = "ChisFlash WaterLink";
-    private const string BeggarDisplayName = "ChisFlash Beggar";
+    // 保留现有卡带流程的分类，设备身份和连接由模块管理。
     private enum ProgrammerKind
     {
         Unknown,
@@ -35,14 +29,7 @@ public partial class Form1 : DpiAwareForm
         Gb,
     }
 
-    private enum ProgrammerModeSupport
-    {
-        GbaAndGbc,
-        GbaOnly,
-        GbcOnly,
-    }
-
-    private enum BurnProfileMode
+    internal enum BurnProfileMode
     {
         BeggarNoBattery,
         BeggarFram,
@@ -87,12 +74,10 @@ public partial class Form1 : DpiAwareForm
     {
         public string DisplayName { get; init; } = string.Empty;
         public string PortName { get; init; } = string.Empty;
-        public bool IsTargetMcu { get; init; }
         public ProgrammerKind Kind { get; init; }
         public string PnpDeviceId { get; init; } = string.Empty;
-        public bool IsCarbonateFlashGbx { get; init; }
-        public bool IsCarbonateNative { get; init; }
-        public bool IsGbFlash { get; init; }
+        public ProgrammerModule? Module { get; init; }
+        public DateTime? UsbLastArrival { get; init; }
     }
 
     private sealed class PendingRomImportItem
@@ -119,6 +104,7 @@ public partial class Form1 : DpiAwareForm
         public int GameBoyEffectiveRamBankCount { get; init; }
         public bool? GbcDedicatedSaveAllocationOverride { get; set; }
         public long GameBoyEffectiveRomSizeBytes { get; init; }
+        public int GameBoyRomTitleCapacity { get; init; } = 11;
         public string SramPatchTargetIdentifier { get; init; } = string.Empty;
         public string AppliedSramPatchIdentifier { get; init; } = string.Empty;
         public bool ApplySramPatch { get; init; }
@@ -291,8 +277,6 @@ public partial class Form1 : DpiAwareForm
     private BeggarCartMode lastSelectedBeggarCartMode = BeggarCartMode.Gba;
     private int workspaceDragSourceIndex = -1;
     private Point workspaceDragStartPoint = Point.Empty;
-    private int workspaceTitleEditRowIndex = -1;
-    private string workspaceTitleEditOriginalValue = string.Empty;
 
     public Form1() : this(true, null) { }
 
@@ -317,7 +301,11 @@ public partial class Form1 : DpiAwareForm
         ApplyLanguage(language, refreshScanResult: false);
         if (initializeSession)
         {
-            Shown += async (_, _) => await Task.WhenAll(CheckForUpdatesAsync(showResult: false), AutoSyncGbaMenuAsync());
+            Shown += async (_, _) =>
+            {
+                ShowReleaseNotesOnFirstLaunch();
+                await Task.WhenAll(CheckForUpdatesAsync(showResult: false), AutoSyncGbaMenuAsync());
+            };
             FormClosed += (_, _) => automaticGbaMenuSync?.Cancel();
         }
         if(initializeSession)RefreshPorts();
@@ -465,7 +453,10 @@ public partial class Form1 : DpiAwareForm
         out string sourcePath)
     {
         if (gbaDraftMenu is not null) { sourcePath = gbaDraftMenuName; return gbaDraftMenu.ToArray(); }
-        return LoadBundledGbaMenuRom(usesWlLayout, selection, out sourcePath);
+        byte[] menu = LoadBundledGbaMenuRom(usesWlLayout, selection, out sourcePath);
+        if (GetInstalledGbaMenuTitleDraft(currentScanResult) is { } title)
+            GbaRomHeaderTitle.Write(menu, title);
+        return menu;
     }
 
     private byte[] LoadBundledGbaMenuRom(bool usesWlLayout, GbaMenuSelection selection, out string sourcePath)
@@ -1387,23 +1378,14 @@ public partial class Form1 : DpiAwareForm
     {
         var entry = serialPorts.Values.FirstOrDefault(item =>
             string.Equals(item.PortName, protocol.PortName, StringComparison.OrdinalIgnoreCase));
-        if (entry is null || entry.Kind == ProgrammerKind.Unknown)
+        if (entry?.Module is not { } module)
             throw new InvalidOperationException(T("error", "programmer_not_recognized", "The selected port is not a recognized supported device."));
-        if (entry.Kind == ProgrammerKind.Dmg02)
-            throw new InvalidOperationException(T("error", "dmg02_mori_not_connected", "DMG02 is recognized and supports GB/GBC only. This desktop branch has not yet connected its Mori transport."));
-        if (entry.IsGbFlash) protocol.OpenGbFlash();
-        else protocol.Open(entry.IsCarbonateFlashGbx, initializeCartPower,
-            useOriginalBeggarBufferHandling: entry.Kind == ProgrammerKind.BeggarLegacy &&
-                !entry.IsCarbonateFlashGbx);
+        module.Open(protocol, initializeCartPower);
     }
-
-    private bool UsesCarbonateFlashGbxPort(string portName) => serialPorts.Values.Any(entry =>
-        entry.IsCarbonateFlashGbx && string.Equals(entry.PortName, portName, StringComparison.OrdinalIgnoreCase));
 
     private void UpdateProgrammerModeSelectorUi(bool allowInteraction)
     {
-        ProgrammerKind? programmerKind = GetSelectedProgrammerKind();
-        ProgrammerModeSupport? modeSupport = GetProgrammerModeSupport(programmerKind);
+        ProgrammerModeSupport? modeSupport = GetSelectedSerialPort()?.Module?.ModeSupport;
         // 专属设备自动选中其模式；双模式设备保留用户选择。
         if (modeSupport is ProgrammerModeSupport.GbaOnly or ProgrammerModeSupport.GbcOnly)
         {

@@ -8,6 +8,12 @@ public static class GameBoyRomHeaderService
     public const int RamBankSize = 8 * 1024;
     private const int HeaderTitleOffset = 0x134;
     private const int HeaderTitleLength = 15;
+    private const int CgbFlagOffset = 0x143;
+    private const int HeaderChecksumOffset = 0x14D;
+    private const int GlobalChecksumOffset = 0x14E;
+
+    internal static bool HasNintendoLogo(ReadOnlySpan<byte> romData) =>
+        romData.Length >= 0x150 && romData.Slice(0x104, NintendoLogo.Length).SequenceEqual(NintendoLogo);
 
     private static readonly byte[] NintendoLogo =
     [
@@ -237,11 +243,46 @@ public static class GameBoyRomHeaderService
         return GetRamBankCount(ramSizeCode);
     }
 
-    private static string ReadHeaderTitle(ReadOnlySpan<byte> romData)
+    // GBC 头的 0x13F–0x142 可能是厂商码，0x143 是模式标志。
+    internal static int GetFixedSlotWritableTitleLength(ReadOnlySpan<byte> romData) =>
+        (romData[CgbFlagOffset] & 0x80) != 0 ? 11 : 16;
+
+    internal static string ReadFixedSlotRomTitle(ReadOnlySpan<byte> romData) =>
+        ReadHeaderTitle(romData, (romData[CgbFlagOffset] & 0x80) != 0 ? HeaderTitleLength : 16);
+
+    internal static void WriteFixedSlotRomTitle(Span<byte> romData, string title)
     {
-        var titleBytes = new List<byte>(HeaderTitleLength);
+        WriteTitleField(romData, title);
+        RecalculateChecksums(romData);
+    }
+
+    internal static void WriteTitleField(Span<byte> romData, string title)
+    {
+        Span<byte> field = romData.Slice(HeaderTitleOffset, GetFixedSlotWritableTitleLength(romData));
+        field.Clear();
+        Encoding.ASCII.GetBytes(title, field);
+    }
+
+    internal static void RecalculateChecksums(Span<byte> romData)
+    {
+        byte headerChecksum = 0;
+        foreach (byte value in romData[HeaderTitleOffset..HeaderChecksumOffset])
+            headerChecksum = unchecked((byte)(headerChecksum - value - 1));
+        romData[HeaderChecksumOffset] = headerChecksum;
+
+        romData.Slice(GlobalChecksumOffset, 2).Clear();
+        uint globalChecksum = 0;
+        foreach (byte value in romData)
+            globalChecksum += value;
+        romData[GlobalChecksumOffset] = (byte)(globalChecksum >> 8);
+        romData[GlobalChecksumOffset + 1] = (byte)globalChecksum;
+    }
+
+    private static string ReadHeaderTitle(ReadOnlySpan<byte> romData, int length = HeaderTitleLength)
+    {
+        var titleBytes = new List<byte>(length);
         for (var offset = HeaderTitleOffset;
-            offset < HeaderTitleOffset + HeaderTitleLength && offset < romData.Length;
+            offset < HeaderTitleOffset + length && offset < romData.Length;
             offset++)
         {
             var value = romData[offset];
