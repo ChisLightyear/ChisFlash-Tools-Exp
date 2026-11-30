@@ -17,6 +17,7 @@ public partial class Form1
     private const int SaveStatusChunkBytes = 0x2000;
 
     private sealed record ScanReadAttempt(WaterCartScanResult? Result, string FailureMessage);
+    private sealed class ScanSaveBackupException(string message, Exception inner) : IOException(message, inner);
 
     private void OnSerialPortSelectionChanged(object? sender, EventArgs e)
     {
@@ -446,7 +447,12 @@ public partial class Form1
                             "Beggar cart mode is set to GBA. Using the legacy NOR scan."));
                         result = WaterCartScanner.ScanLegacyBeggar(protocol, AppendLog,
                             scanContent: analyzeConfiguration, scanGameHeaders: !analyzeConfiguration,
-                            readLocalIdentity: burnProfileMode != BurnProfileMode.ChisFlash10, onNorRead: probe => hardware = probe);
+                            readLocalIdentity: burnProfileMode != BurnProfileMode.ChisFlash10, onNorRead: probe => hardware = probe,
+                            beforeBucketScan: probe =>
+                            {
+                                if (Requires01GScanSaveBackup(probe, burnProfileMode))
+                                    Backup01GSaveBeforeScan(protocol);
+                            });
                         isChwq = result.IsChwq;
                         if (result.UsesChm1Layout)
                             result.MenuConfig.Status.ExplicitSaveAreaAddress = Chm1Layout.SaveAreaOffset;
@@ -483,6 +489,10 @@ public partial class Form1
                 }
                 return new ScanReadAttempt(result, string.Empty);
             }
+            catch (ScanSaveBackupException ex)
+            {
+                return new ScanReadAttempt(null, ex.Message);
+            }
             catch (Exception ex)
             {
                 if (hardware?.HasNorId == true)
@@ -493,6 +503,47 @@ public partial class Form1
                 return new ScanReadAttempt(null, GetFriendlyScanFailureMessage(ex, portName));
             }
         });
+    }
+
+    private static bool Requires01GScanSaveBackup(WaterCartScanResult probe, BurnProfileMode profile)
+    {
+        if (probe.IsChwq || probe.StandardWaterLinkId is not null) return false;
+        if (WaterCartScanner.IsGba01GNor(probe.NorId)) return true;
+        if (probe.Geometry.DeviceSizeBytes > 0 && !probe.Geometry.IsCfiWindowBlank)
+            return probe.Geometry.DeviceSizeBytes == 0x08000000;
+        if (probe.Geometry.IsS70Gl02GsDualDie || WaterCartScanner.ClassifyGbaNor(probe.NorId) != GbaNorCategory.Unknown)
+            return false;
+        // 容量未读到时，按已识别的碎片卡或用户选择的 1.0G 卡型保留存档。
+        return probe.IsChm1 || profile is BurnProfileMode.BeggarNoBattery or BurnProfileMode.BeggarFram
+            or BurnProfileMode.BeggarWithBattery or BurnProfileMode.Chm1 or BurnProfileMode.Chm1NoBattery;
+    }
+
+    private void Backup01GSaveBeforeScan(WaterDeviceProtocol protocol)
+    {
+        AppendLog(ShellText("分桶扫描前备份 1.0G 存档芯片（128 KiB）…", "Backing up the 1.0G save chip (128 KiB) before scanning ROM buckets…"));
+        string path;
+        try
+        {
+            byte[] save = ReadBeggarChipSave(protocol, 0x20000);
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "ChisFlashWaterClient", "GBA-01G-Save-Backups");
+            Directory.CreateDirectory(folder);
+            string name = $"{DateTime.Now:yyyyMMdd-HHmmss}-{SanitizeSaveFileName(protocol.PortName)}-{Guid.NewGuid():N}";
+            path = Path.Combine(folder, name + ".sav");
+            string temp = Path.Combine(folder, name + ".tmp");
+            try
+            {
+                File.WriteAllBytes(temp, save);
+                File.Move(temp, path);
+            }
+            finally { File.Delete(temp); }
+        }
+        catch (Exception ex)
+        {
+            throw new ScanSaveBackupException(
+                ShellText("1.0G 存档备份失败，已停止分桶扫描。", "The 1.0G save backup failed. ROM bucket scanning was stopped.") + " " + ex.Message, ex);
+        }
+        AppendLog(ShellText("1.0G 存档备份已保存到 ", "1.0G save backup saved to ") + path);
     }
 
     private void PopulateMenuBackgroundPreviewForScan(

@@ -233,7 +233,7 @@ public static class WaterCartScanner
     }
 
     public static WaterCartScanResult ScanLegacyBeggar(WaterDeviceProtocol device, Action<string>? log = null, bool scanContent = true, bool scanGameHeaders = false, bool readLocalIdentity = true,
-        Action<WaterCartScanResult>? onNorRead = null)
+        Action<WaterCartScanResult>? onNorRead = null, Action<WaterCartScanResult>? beforeBucketScan = null)
     {
         // 盖中盖口径：NOR ID 读失败不抛异常，留空数组继续扫。
         if (!device.TryReadLegacyNorId(out byte[] norId, LegacyBeggarTimeoutMs))
@@ -284,6 +284,9 @@ public static class WaterCartScanner
         hardware.StandardWaterLinkId = standardWaterLinkId;
         if (!isChm1 && !isChwq && standardWaterLinkId is null && (scanContent || scanGameHeaders) && IsSingleGameGbaNor(norId))
             return ReadSingleGameGbaResult(device, norId, geometry, chipName, chipRecognized, log);
+
+        if (scanContent || scanGameHeaders && geometry.DeviceSizeBytes > 32 * 1024 * 1024)
+            beforeBucketScan?.Invoke(hardware);
 
         if (!scanContent)
         {
@@ -1934,7 +1937,10 @@ public static class WaterCartScanner
 
     public static GbaNorCategory ClassifyGbaNor(byte[] id) => MatchGbaNorId(id).Category;
 
-    private readonly record struct GbaNorIdentity(string? Name, GbaNorCategory Category, bool IsDualDie = false);
+    internal static bool IsGba01GNor(byte[] id) =>
+        MatchGbaNorId(id).Is01G;
+
+    private readonly record struct GbaNorIdentity(string? Name, GbaNorCategory Category, bool IsDualDie = false, bool Is01G = false);
 
     // ????? 8 ?? ID ??????????? ID ???? CFI ?????
     private static GbaNorIdentity MatchGbaNorId(byte[] id) => Convert.ToHexString(id) switch
@@ -1946,8 +1952,8 @@ public static class WaterCartScanner
         "C2007E2222220122" => new("MX29GL256E/F", GbaNorCategory.SingleGame),
         "20007E2222220122" => new("M29W256G", GbaNorCategory.SingleGame),
         "01007E2223220122" => new("S29GL512N/P/S", GbaNorCategory.Multicart),
-        "01007E2228220122" => new("S29GL01GP/GS", GbaNorCategory.Multicart),
-        "89007E2228220122" => new("Intel/Micron 01G", GbaNorCategory.Multicart),
+        "01007E2228220122" => new("S29GL01GP/GS", GbaNorCategory.Multicart, Is01G: true),
+        "89007E2228220122" => new("Intel/Micron 01G", GbaNorCategory.Multicart, Is01G: true),
         "01007E2248220122" => new("S70GL02GS", GbaNorCategory.Multicart, true),
         "89007E2248220122" => new("MT28FW02GBBA", GbaNorCategory.Multicart, true),
         _ => default,

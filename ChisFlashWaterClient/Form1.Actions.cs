@@ -1994,8 +1994,8 @@ public partial class Form1
             return true;
         }
 
-        int automaticLengthBytes = target.SaveLength;
         int maximumLengthBytes = GetSelectedSaveMaximumExportBytes(target, scanSnapshot);
+        int automaticLengthBytes = GetSelectedSaveAutomaticExportBytes(target, maximumLengthBytes);
         SaveExportSizeOption[] options =
         [
             new SaveExportSizeOption
@@ -2099,6 +2099,15 @@ public partial class Form1
         }
     }
 
+    private static int GetSelectedSaveAutomaticExportBytes(SelectedSaveTargetInfo target, int maximumLengthBytes) =>
+        target.Kind switch
+        {
+            // 菜单按 SRAM bank 归档。完整导出槽内的存档区域也能保留导入过的第二个 bank。
+            SelectedSaveStorageKind.LegacyFlashSlot => Math.Min(maximumLengthBytes, 0x20000),
+            SelectedSaveStorageKind.BeggarChipRam when target.EntrySlot >= 0 => maximumLengthBytes,
+            _ => target.SaveLength,
+        };
+
     private static int GetSelectedSaveMaximumExportBytes(SelectedSaveTargetInfo target, WaterCartScanResult scanSnapshot)
     {
         if (target.MaximumTransferLength > 0) return target.MaximumTransferLength;
@@ -2106,7 +2115,7 @@ public partial class Form1
         {
             SelectedSaveStorageKind.LegacyFlashSlot => scanSnapshot.MenuConfig.Status.SectorSize > 0
                 ? scanSnapshot.MenuConfig.Status.SectorSize
-                : target.SaveLength,
+                : scanSnapshot.Geometry.SectorSizeBytes > 0 ? scanSnapshot.Geometry.SectorSizeBytes : target.SaveLength,
             SelectedSaveStorageKind.BatterylessRomTail => target.SaveLength,
             _ => target.SaveLength,
         };

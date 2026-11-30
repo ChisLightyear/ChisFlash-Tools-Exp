@@ -1,3 +1,17 @@
+2.046 r35 - 2026-12-01
+
+### 1.0G save backups and export
+
+- The client backs up the full 128 KiB SRAM/FRAM before the first ROM bank switch on every **Analyze Cart** run for standard and fragment-managed ChisFlash 1.0G carts connected through a Beggar-compatible programmer. Each run saves a separate `.sav` file. If the backup fails, the scan stops before switching ROM banks.
+- Backup files are saved to `%LOCALAPPDATA%\ChisFlashWaterClient\GBA-01G-Save-Backups`. The log shows the full path.
+- **Auto** save export now uses the active SRAM/FRAM bank count or the full NOR archive save area. A 128 KiB save is no longer cut to 64 KiB by the menu's save-type flag.
+
+### 1.0G 存档备份与导出
+
+- 使用盖中盖兼容烧录器分析 ChisFlash 1.0G 普通卡或碎片管理卡时，每次点「分析卡带」都会在第一次切换 ROM bank 前备份完整的 128 KiB SRAM／FRAM。每次各存一份 `.sav`，备份失败就停止分桶扫描。
+- 备份文件保存在 `%LOCALAPPDATA%\ChisFlashWaterClient\GBA-01G-Save-Backups`，日志会显示完整路径。
+- 存档「自动」导出按当前 SRAM／FRAM 的 bank 数或 NOR 归档的完整存档区取长度，128 KiB 存档不会因菜单的存档类型标记被截成 64 KiB。
+
 2.046 r34 - 2026-11-30
 
 ### ROM header renaming and GBxCart support
