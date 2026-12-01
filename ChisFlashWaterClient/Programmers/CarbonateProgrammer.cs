@@ -6,6 +6,7 @@ namespace ChisFlashWaterClient.Programmers;
 internal sealed class CarbonateProgrammer(bool flashGbxCompatibility) : ProgrammerModule(
     ProgrammerWorkflow.BeggarCompatible,
     ProgrammerModeSupport.GbaAndGbc,
+    ProgrammerProtocol.Chis,
     flashGbxCompatibility ? new UsbProgrammerId("0483", "5740") : BeggarProgrammer.UsbId)
 {
     internal override bool UsesGenericGbaProfileFallback => false;

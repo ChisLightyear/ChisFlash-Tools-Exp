@@ -4,7 +4,7 @@ using ClientText = ChisFlashWaterClient.Services.LocalizedText;
 namespace ChisFlashWaterClient.Programmers;
 
 internal sealed class WaterLinkProgrammer() : ProgrammerModule(
-    ProgrammerWorkflow.WaterLink, ProgrammerModeSupport.GbaOnly, ProgrammerModules.Ag32CommandUsbId)
+    ProgrammerWorkflow.WaterLink, ProgrammerModeSupport.GbaOnly, ProgrammerProtocol.Chis, ProgrammerModules.Ag32CommandUsbId)
 {
     internal override bool Matches(string? pnpDeviceId, string? productName) =>
         ProgrammerModules.Ag32CommandUsbId.Matches(pnpDeviceId) && !string.IsNullOrWhiteSpace(productName) &&

@@ -6,16 +6,19 @@ internal static class ProgrammerModules
     internal static readonly GbFlashProgrammer GbFlash = new();
     internal static readonly GbXCartV13Programmer GbXCartV13 = new();
     internal static readonly GbXCartV14Programmer GbXCartV14 = new();
+    private static readonly BeggarProgrammer Beggar = new();
+    private static readonly CarbonateProgrammer Carbonate = new(flashGbxCompatibility: false);
+    private static readonly CarbonateProgrammer CarbonateCompatibility = new(flashGbxCompatibility: true);
+    private static readonly WaterLinkProgrammer WaterLink = new();
+    private static readonly Dmg02Programmer Dmg02 = new();
 
-    // 产品名更具体的碳酸钙原生模块先于共用 USB ID 的盖中盖。
+    internal static IReadOnlyList<ProgrammerModule> Choices { get; } =
+        [Beggar, Carbonate, CarbonateCompatibility, WaterLink, GbFlash, GbXCartV13, GbXCartV14, Dmg02];
+
+    // CHISBOY-DMG02 和碳酸钙按产品名识别，优先于使用相同 USB ID 的盖中盖。
     private static readonly ProgrammerModule[] Modules =
     [
-        new Dmg02Programmer(),
-        new WaterLinkProgrammer(),
-        new CarbonateProgrammer(flashGbxCompatibility: false),
-        new CarbonateProgrammer(flashGbxCompatibility: true),
-        new BeggarProgrammer(),
-        GbFlash,
+        Dmg02, WaterLink, Carbonate, CarbonateCompatibility, Beggar, GbFlash,
     ];
 
     internal static ProgrammerModule? Resolve(string? pnpDeviceId, string? productName) =>

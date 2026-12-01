@@ -61,7 +61,7 @@ public partial class Form1
         var timing = LegacyGbaRomWriter.Write(sector,
             (address, value) =>
             {
-                if (!protocol.TryWriteRom(address, BitConverter.GetBytes(value)))
+                if (!protocol.TryWriteGbaNorCommands([(address, value)], Timeout.Infinite))
                     throw new IOException(ClientText.T("client", "legacy_command_ack", "No ACK received for the Beggar ROM command."));
             },
             (address, length) =>
@@ -140,7 +140,7 @@ public partial class Form1
                     BeginMeasuredProgress(title, image.Length + (long)clearSectors.Length * scan.Geometry.SectorSizeBytes, writeUnits + clearSectors.Length);
                     int written = 0;
                     var timing = LegacyGbaRomWriter.Write(image,
-                        (address, word) => { if (!protocol.TryWriteRom(address, BitConverter.GetBytes(word), Timeout.Infinite)) throw new IOException(ClientText.T("client", "single_command_ack", "No ACK received for the single-game ROM command.")); },
+                        (address, word) => { if (!protocol.TryWriteGbaNorCommands([(address, word)], Timeout.Infinite)) throw new IOException(ClientText.T("client", "single_command_ack", "No ACK received for the single-game ROM command.")); },
                         (address, length) => { byte[] data = new byte[length]; if (!protocol.TryReadRom(address, data, Timeout.Infinite)) throw new IOException(ClientText.T("client", "single_status_failed", "Failed to read the single-game ROM status.")); return data; },
                         (address, data, buffer) => { if (!protocol.TryProgramRom(address, data, buffer, Timeout.Infinite)) throw new IOException(ClientText.T("client", "single_data_ack", "No ACK received for the single-game ROM data.")); },
                         Thread.Sleep,

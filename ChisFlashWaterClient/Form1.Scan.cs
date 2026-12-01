@@ -21,6 +21,7 @@ public partial class Form1
 
     private void OnSerialPortSelectionChanged(object? sender, EventArgs e)
     {
+        SyncProgrammerTypeChoices();
         analyzedPort = null;
         keepMulticartList = false;
         UpdateProgrammerModeSelectorUi(!isBusy && !isAnalyzingQueueImports);
@@ -40,18 +41,20 @@ public partial class Form1
 
     private void RefreshPorts(bool allowFallbackSelection = true, bool resetAnalysisState = false)
     {
-        string? previousPortName = GetSelectedPortName();
-        ProgrammerKind? previousProgrammerKind = GetSelectedProgrammerKind();
-        serialPorts.TryGetValue(comboBoxPorts.Text, out var previousDevice);
+        var previousDevice = GetSelectedSerialPort();
+        // 主动刷新使用本次识别结果。内部端口检查仍沿用已有手选。
+        SerialPortEntry[] manualSelections = allowFallbackSelection ? [] :
+            serialPorts.Values.Where(entry => entry.ManualModule is not null).ToArray();
         comboBoxPorts.SelectedIndexChanged -= OnSerialPortSelectionChanged;
         try
         {
-            PopulateSerialPortChoices(previousDevice, allowFallbackSelection);
+            PopulateSerialPortChoices(previousDevice, allowFallbackSelection, manualSelections);
         }
         finally { comboBoxPorts.SelectedIndexChanged += OnSerialPortSelectionChanged; }
-        serialPorts.TryGetValue(comboBoxPorts.Text, out var selectedDevice);
-        bool sameDevice = previousPortName == GetSelectedPortName() && previousProgrammerKind == GetSelectedProgrammerKind() &&
-            previousDevice?.PnpDeviceId == selectedDevice?.PnpDeviceId && previousDevice?.Module == selectedDevice?.Module;
+        var selectedDevice = GetSelectedSerialPort();
+        bool sameDevice = string.Equals(previousDevice?.PortName, selectedDevice?.PortName, StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(previousDevice?.PnpDeviceId, selectedDevice?.PnpDeviceId, StringComparison.OrdinalIgnoreCase) &&
+            previousDevice?.Module == selectedDevice?.Module;
         if (!sameDevice || !keepMulticartList)
         {
             if (!sameDevice || resetAnalysisState)
@@ -68,11 +71,13 @@ public partial class Form1
             OnSerialPortSelectionChanged(this, EventArgs.Empty);
         }
         else UpdateActionButtons(isBusy);
-        if (serialPorts.Values.All(entry => entry.Kind == ProgrammerKind.Unknown))
-            labelStatus.Text = ShellText("未找到烧录器，请连接设备后刷新。", "No programmer found. Connect it and refresh.");
+        if (!TryGetSelectedProgrammerKind(out _, out string reason))
+            labelStatus.Text = serialPorts.IsEmpty
+                ? T("log", "ports_not_found", "No serial ports were found.") : reason;
     }
 
-    private void PopulateSerialPortChoices(SerialPortEntry? previousDevice, bool allowFallbackSelection)
+    private void PopulateSerialPortChoices(SerialPortEntry? previousDevice, bool allowFallbackSelection,
+        IReadOnlyList<SerialPortEntry> manualSelections)
     {
         comboBoxPorts.Items.Clear();
         serialPorts.Clear();
@@ -109,12 +114,12 @@ public partial class Form1
                         string.Equals(previousDevice.PnpDeviceId, pnpDeviceId, StringComparison.OrdinalIgnoreCase))
                     {
                         // 内部端口检查沿用已确认的设备，不再握手。
-                        identifiedModule = previousDevice.Module;
+                        identifiedModule = previousDevice.DetectedModule;
                         arrival = previousDevice.UsbLastArrival;
                     }
                 }
-                AddSerialPortEntry(portName, pnpDeviceId, productName,
-                    string.IsNullOrWhiteSpace(caption) ? name : caption, arrival, identifiedModule);
+                AddSerialPortEntry(portName, pnpDeviceId, productName, arrival, identifiedModule,
+                    string.IsNullOrWhiteSpace(caption) ? name : caption);
             }
         }
         catch (ManagementException ex)
@@ -135,14 +140,14 @@ public partial class Form1
             AppendLog(Tf("log", "port_enum_failed", "Port enumeration failed: {0}", ex.Message));
         }
 
+        int waterLinkCount = serialPorts.Values.Count(entry => entry.DetectedModule?.Workflow == ProgrammerWorkflow.WaterLink);
+        int beggarCount = serialPorts.Values.Count(entry => entry.DetectedModule?.Workflow == ProgrammerWorkflow.BeggarCompatible);
+        int unknownCount = serialPorts.Values.Count(entry => entry.DetectedModule is null);
+        RestoreManualProgrammerTypes(manualSelections);
         if (allowFallbackSelection)
             SelectPreferredProgrammer(lastProgrammerPort);
-        else
+        if (comboBoxPorts.SelectedIndex < 0)
             TrySelectSerialPortByName(previousDevice?.PortName);
-
-        int waterLinkCount = serialPorts.Values.Count(entry => entry.Kind == ProgrammerKind.WaterLink);
-        int beggarCount = serialPorts.Values.Count(entry => entry.Kind == ProgrammerKind.BeggarLegacy);
-        int unknownCount = serialPorts.Values.Count(entry => entry.Kind == ProgrammerKind.Unknown);
 
         AppendLog(comboBoxPorts.Items.Count > 0
             ? Tf("log", "ports_detected", "Detected {0} port(s). WaterLink={1}, Beggar={2}, Unknown={3}.", comboBoxPorts.Items.Count, waterLinkCount, beggarCount, unknownCount)
@@ -162,12 +167,77 @@ public partial class Form1
 
     private void AddUnlistedSerialPorts(IEnumerable<string> portNames)
     {
-        var listedPorts = serialPorts.Values.Select(entry => entry.PortName).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (string portName in portNames)
         {
-            if (listedPorts.Add(portName))
+            if (!serialPorts.ContainsKey(portName))
                 AddSerialPortEntry(portName, string.Empty);
         }
+    }
+
+    private void RestoreManualProgrammerTypes(IEnumerable<SerialPortEntry> previousEntries)
+    {
+        foreach (var previous in previousEntries)
+        {
+            if (serialPorts.TryGetValue(previous.PortName, out var current) &&
+                string.Equals(previous.PnpDeviceId, current.PnpDeviceId, StringComparison.OrdinalIgnoreCase) &&
+                (current.DetectedModule is null || current.DetectedModule == previous.DetectedModule))
+            {
+                serialPorts[current.PortName] = current with { ManualModule = previous.ManualModule };
+            }
+        }
+    }
+
+    private void SyncProgrammerTypeChoices()
+    {
+        var entry = GetSelectedSerialPort();
+        comboBoxProgrammerType.Items.Clear();
+        if (entry?.DetectedModule is null)
+            comboBoxProgrammerType.Items.Add(new ProgrammerTypeChoice(null, T("ui", "select_programmer_type", "Select type")));
+
+        foreach (var module in ProgrammerModules.Choices)
+            comboBoxProgrammerType.Items.Add(new ProgrammerTypeChoice(module, module.DisplayName(entry?.PnpDeviceId)));
+
+        comboBoxProgrammerType.SelectedItem = comboBoxProgrammerType.Items.Cast<ProgrammerTypeChoice>()
+            .First(choice => choice.Module == entry?.Module);
+    }
+
+    private void RefreshSerialPortLabels()
+    {
+        if (comboBoxPorts.Items.Count == 0) return;
+
+        var items = comboBoxPorts.Items.Cast<object>().ToArray();
+        int selectedIndex = comboBoxPorts.SelectedIndex;
+        comboBoxPorts.SelectedIndexChanged -= OnSerialPortSelectionChanged;
+        try
+        {
+            comboBoxPorts.Items.Clear();
+            comboBoxPorts.Items.AddRange(items);
+            comboBoxPorts.SelectedIndex = selectedIndex;
+        }
+        finally { comboBoxPorts.SelectedIndexChanged += OnSerialPortSelectionChanged; }
+    }
+
+    private bool SetSelectedProgrammerType(ProgrammerModule? module)
+    {
+        if (GetSelectedSerialPort() is not { } entry || entry.Module == module)
+            return false;
+
+        serialPorts[entry.PortName] = entry with { ManualModule = module == entry.DetectedModule ? null : module };
+        return true;
+    }
+
+    private void OnProgrammerTypeSelectionCommitted(object? sender, EventArgs e)
+    {
+        if (comboBoxProgrammerType.SelectedItem is not ProgrammerTypeChoice choice || !SetSelectedProgrammerType(choice.Module))
+            return;
+
+        confirmedPort = null;
+        analyzedPort = null;
+        keepMulticartList = false;
+        manualGbaBurnProfile = null;
+        ResetCurrentCartAnalysisView();
+        OnSerialPortSelectionChanged(this, EventArgs.Empty);
+        ConnectSelectedProgrammer();
     }
 
     private void ResetCurrentCartAnalysisView()
@@ -1320,47 +1390,16 @@ public partial class Form1
         return text[start..end].Trim();
     }
 
-    private void AddSerialPortEntry(string portName, string pnpDeviceId, string? productName = null, string? systemName = null,
-        DateTime? usbLastArrival = null, ProgrammerModule? identifiedModule = null)
+    private void AddSerialPortEntry(string portName, string pnpDeviceId, string? productName = null,
+        DateTime? usbLastArrival = null, ProgrammerModule? identifiedModule = null, string? systemName = null)
     {
         if (string.IsNullOrWhiteSpace(portName))
             return;
 
         var module = identifiedModule ?? ProgrammerModules.Resolve(pnpDeviceId, productName);
-        ProgrammerKind kind = module?.Workflow switch
-        {
-            ProgrammerWorkflow.WaterLink => ProgrammerKind.WaterLink,
-            ProgrammerWorkflow.BeggarCompatible => ProgrammerKind.BeggarLegacy,
-            ProgrammerWorkflow.Dmg02 => ProgrammerKind.Dmg02,
-            _ => ProgrammerKind.Unknown,
-        };
-        string baseName = module?.DisplayName(pnpDeviceId) ?? T("value", "programmer_unknown", "Unrecognized device");
-        if (kind == ProgrammerKind.Unknown)
-        {
-            if (!string.IsNullOrWhiteSpace(systemName))
-                baseName = System.Text.RegularExpressions.Regex.Replace(systemName,
-                    @"\s*\(" + System.Text.RegularExpressions.Regex.Escape(portName) + @"\)\s*$", "",
-                    System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
-            else if (!string.IsNullOrWhiteSpace(productName)) baseName += " · " + productName;
-        }
-        string displayName = $"{baseName} ({portName})";
-        while (serialPorts.ContainsKey(displayName))
-        {
-            displayName += " *";
-        }
-
-        var entry = new SerialPortEntry
-        {
-            DisplayName = displayName,
-            PortName = portName,
-            Kind = kind,
-            PnpDeviceId = pnpDeviceId,
-            Module = module,
-            UsbLastArrival = usbLastArrival,
-        };
-
-        serialPorts.TryAdd(displayName, entry);
-        comboBoxPorts.Items.Add(displayName);
+        var entry = new SerialPortEntry(portName, pnpDeviceId, module, usbLastArrival, systemName);
+        if (serialPorts.TryAdd(portName, entry))
+            comboBoxPorts.Items.Add(entry);
     }
 
     private bool TrySelectSerialPortByName(string? portName)
@@ -1372,13 +1411,8 @@ public partial class Form1
 
         for (int i = 0; i < comboBoxPorts.Items.Count; i++)
         {
-            string displayName = comboBoxPorts.Items[i]?.ToString() ?? string.Empty;
-            if (!serialPorts.TryGetValue(displayName, out SerialPortEntry? entry))
-            {
-                continue;
-            }
-
-            if (string.Equals(entry.PortName, portName, StringComparison.OrdinalIgnoreCase))
+            if (comboBoxPorts.Items[i] is SerialPortEntry item &&
+                string.Equals(item.PortName, portName, StringComparison.OrdinalIgnoreCase))
             {
                 comboBoxPorts.SelectedIndex = i;
                 return true;
@@ -1402,7 +1436,7 @@ public partial class Form1
     }
 
     private SerialPortEntry? GetSelectedSerialPort() =>
-        comboBoxPorts.SelectedItem is string displayName && serialPorts.TryGetValue(displayName, out var entry)
+        comboBoxPorts.SelectedItem is SerialPortEntry item && serialPorts.TryGetValue(item.PortName, out var entry)
             ? entry
             : null;
 
@@ -1473,19 +1507,19 @@ public partial class Form1
         ApplyChisFlash10Workspace();
     }
 
-    private void AdjustPortDropDownWidth()
+    private void AdjustConnectionDropDownWidth(ComboBox selector)
     {
-        int width = comboBoxPorts.Width;
+        int width = selector.Width;
 
-        foreach (object item in comboBoxPorts.Items)
+        foreach (object item in selector.Items)
         {
-            string text = comboBoxPorts.GetItemText(item) ?? string.Empty;
+            string text = selector.GetItemText(item) ?? string.Empty;
             if (string.IsNullOrWhiteSpace(text))
             {
                 continue;
             }
 
-            int itemWidth = TextRenderer.MeasureText(text, comboBoxPorts.Font).Width
+            int itemWidth = TextRenderer.MeasureText(text, selector.Font).Width
                 + SystemInformation.VerticalScrollBarWidth
                 + 12;
             if (itemWidth > width)
@@ -1494,13 +1528,13 @@ public partial class Form1
             }
         }
 
-        int maxWidth = Screen.FromControl(comboBoxPorts).WorkingArea.Width - 40;
-        if (maxWidth < comboBoxPorts.Width)
+        int maxWidth = Screen.FromControl(selector).WorkingArea.Width - 40;
+        if (maxWidth < selector.Width)
         {
-            maxWidth = comboBoxPorts.Width;
+            maxWidth = selector.Width;
         }
 
-        comboBoxPorts.DropDownWidth = Math.Min(width, maxWidth);
+        selector.DropDownWidth = Math.Min(width, maxWidth);
     }
 
     private BurnProfileMode? GetUnknownBeggarGbaDefaultProfile(WaterCartScanResult result, ProgrammerKind? programmerKind)

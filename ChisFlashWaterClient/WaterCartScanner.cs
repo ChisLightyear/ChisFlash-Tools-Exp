@@ -949,12 +949,12 @@ public static class WaterCartScanner
     private static bool TryEnterNorCfi(WaterDeviceProtocol device, uint enterWordAddress, int timeoutMs)
     {
         ExitNorCfi(device, timeoutMs);
-        return device.TryWriteRom(enterWordAddress, BitConverter.GetBytes((ushort)0x98), timeoutMs);
+        return device.TryWriteGbaNorCommands([(enterWordAddress, 0x98)], timeoutMs);
     }
 
     private static void ExitNorCfi(WaterDeviceProtocol device, int timeoutMs)
     {
-        device.TryWriteRom(0x00, BitConverter.GetBytes((ushort)0xF0), timeoutMs);
+        device.TryWriteGbaNorCommands([(0u, 0xF0)], timeoutMs);
     }
 
     private static bool TryParseNorCfiWindow(

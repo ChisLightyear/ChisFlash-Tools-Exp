@@ -1,6 +1,7 @@
 namespace ChisFlashWaterClient.Programmers;
 
-internal sealed class GbFlashProgrammer() : ProgrammerModule(ProgrammerWorkflow.BeggarCompatible, ProgrammerModeSupport.GbaAndGbc)
+internal sealed class GbFlashProgrammer() : ProgrammerModule(
+    ProgrammerWorkflow.BeggarCompatible, ProgrammerModeSupport.GbaAndGbc, ProgrammerProtocol.Gbx)
 {
     private static readonly UsbProgrammerId Cdc = new("16C0", "27DD");
 

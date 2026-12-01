@@ -70,14 +70,35 @@ public partial class Form1 : DpiAwareForm
         Simplified,
     }
 
-    private sealed class SerialPortEntry
+    private sealed record SerialPortEntry(string PortName, string PnpDeviceId,
+        ProgrammerModule? DetectedModule, DateTime? UsbLastArrival, string? SystemName)
     {
-        public string DisplayName { get; init; } = string.Empty;
-        public string PortName { get; init; } = string.Empty;
-        public ProgrammerKind Kind { get; init; }
-        public string PnpDeviceId { get; init; } = string.Empty;
-        public ProgrammerModule? Module { get; init; }
-        public DateTime? UsbLastArrival { get; init; }
+        public ProgrammerModule? ManualModule { get; init; }
+        public ProgrammerModule? Module => ManualModule ?? DetectedModule;
+        public ProgrammerKind Kind => Module?.Workflow switch
+        {
+            ProgrammerWorkflow.WaterLink => ProgrammerKind.WaterLink,
+            ProgrammerWorkflow.BeggarCompatible => ProgrammerKind.BeggarLegacy,
+            ProgrammerWorkflow.Dmg02 => ProgrammerKind.Dmg02,
+            _ => ProgrammerKind.Unknown,
+        };
+
+        public override string ToString()
+        {
+            string suffix = $"({PortName})";
+            if (DetectedModule is { } detected)
+                return $"{detected.DisplayName(PnpDeviceId)} {suffix}";
+            if (string.IsNullOrWhiteSpace(SystemName))
+                return PortName;
+
+            string name = SystemName.Trim();
+            return name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) ? name : $"{name} {suffix}";
+        }
+    }
+
+    private sealed record ProgrammerTypeChoice(ProgrammerModule? Module, string Text)
+    {
+        public override string ToString() => Text;
     }
 
     private sealed class PendingRomImportItem
@@ -169,6 +190,7 @@ public partial class Form1 : DpiAwareForm
     private int activeQueueAnalysisBatchCount;
 
     private Label labelPortCaption = null!;
+    private Label labelProgrammerTypeCaption = null!;
     private Label labelBeggarCartModeCaption = null!;
     private Label labelLanguageCaption = null!;
     private Label labelStatus = null!;
@@ -188,6 +210,7 @@ public partial class Form1 : DpiAwareForm
     private Form? logWindow;
 
     private ComboBox comboBoxPorts = null!;
+    private ComboBox comboBoxProgrammerType = null!;
     private ComboBox comboBoxLanguage = null!;
     private Panel panelProgrammerModeHost = null!;
     private FlowLayoutPanel panelBeggarCartMode = null!;
@@ -1376,10 +1399,8 @@ public partial class Form1 : DpiAwareForm
 
     private void OpenProgrammerProtocol(WaterDeviceProtocol protocol, ProgrammerKind? programmerKind = null, bool initializeCartPower = false)
     {
-        var entry = serialPorts.Values.FirstOrDefault(item =>
-            string.Equals(item.PortName, protocol.PortName, StringComparison.OrdinalIgnoreCase));
-        if (entry?.Module is not { } module)
-            throw new InvalidOperationException(T("error", "programmer_not_recognized", "The selected port is not a recognized supported device."));
+        if (!serialPorts.TryGetValue(protocol.PortName, out var entry) || entry.Module is not { } module)
+            throw new InvalidOperationException(T("error", "programmer_not_recognized", "Select a programmer type for the selected serial port."));
         module.Open(protocol, initializeCartPower);
     }
 
@@ -1430,7 +1451,7 @@ public partial class Form1 : DpiAwareForm
         programmerKind = GetSelectedProgrammerKind() ?? ProgrammerKind.Unknown;
         if (programmerKind == ProgrammerKind.Unknown)
         {
-            reason = T("error", "programmer_not_recognized", "The selected port is not a recognized supported device.");
+            reason = T("error", "programmer_not_recognized", "Select a programmer type for the selected serial port.");
             return false;
         }
         reason = string.Empty;

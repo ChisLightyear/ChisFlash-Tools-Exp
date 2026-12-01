@@ -2,7 +2,8 @@ using ClientText = ChisFlashWaterClient.Services.LocalizedText;
 
 namespace ChisFlashWaterClient.Programmers;
 
-internal sealed class BeggarProgrammer() : ProgrammerModule(ProgrammerWorkflow.BeggarCompatible, ProgrammerModeSupport.GbaAndGbc)
+internal sealed class BeggarProgrammer() : ProgrammerModule(
+    ProgrammerWorkflow.BeggarCompatible, ProgrammerModeSupport.GbaAndGbc, ProgrammerProtocol.Chis)
 {
     internal static readonly UsbProgrammerId UsbId = new("0483", "0721");
 

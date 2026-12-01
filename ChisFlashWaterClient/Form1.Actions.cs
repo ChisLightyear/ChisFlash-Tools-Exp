@@ -6416,22 +6416,11 @@ public partial class Form1
         int effectiveTimeoutMs = Timeout.Infinite;
         uint sectorWordAddress = localByteAddress >> 1;
 
-        return TryWriteLegacyBeggarCommandWord(protocol, 0x555, 0xAA, effectiveTimeoutMs) &&
-            TryWriteLegacyBeggarCommandWord(protocol, 0x2AA, 0x55, effectiveTimeoutMs) &&
-            TryWriteLegacyBeggarCommandWord(protocol, 0x555, 0x80, effectiveTimeoutMs) &&
-            TryWriteLegacyBeggarCommandWord(protocol, 0x555, 0xAA, effectiveTimeoutMs) &&
-            TryWriteLegacyBeggarCommandWord(protocol, 0x2AA, 0x55, effectiveTimeoutMs) &&
-            TryWriteLegacyBeggarCommandWord(protocol, sectorWordAddress, 0x30, effectiveTimeoutMs) &&
+        return protocol.TryWriteGbaNorCommands([
+                (0x555u, 0xAA), (0x2AAu, 0x55), (0x555u, 0x80),
+                (0x555u, 0xAA), (0x2AAu, 0x55), (sectorWordAddress, 0x30),
+            ], effectiveTimeoutMs) &&
             WaitForLegacyBeggarSectorErase(protocol, localByteAddress);
-    }
-
-    private static bool TryWriteLegacyBeggarCommandWord(
-        WaterDeviceProtocol protocol,
-        uint wordAddress,
-        ushort value,
-        int timeoutMs)
-    {
-        return protocol.TryWriteRom(wordAddress, BitConverter.GetBytes(value), timeoutMs);
     }
 
     private static bool WaitForLegacyBeggarSectorErase(

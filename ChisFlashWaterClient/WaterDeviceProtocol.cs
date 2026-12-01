@@ -20,7 +20,8 @@ public sealed class WaterDeviceProtocol : IDisposable
     private bool carbonateFlashGbxCompatibility;
     private bool useOriginalBeggarBufferHandling;
     private LkCartTransport? lkTransport;
-    internal ProgrammerModule? IdentifiedProgrammer { get; set; }
+    internal ProgrammerModule? IdentifiedProgrammer { get; private set; }
+    private LkCartTransport? GbxTransport => IdentifiedProgrammer?.Protocol == ProgrammerProtocol.Gbx ? lkTransport : null;
     public string PortName => port.PortName;
 
     public WaterDeviceProtocol(string portName, Action<int>? transferObserver = null)
@@ -68,6 +69,7 @@ public sealed class WaterDeviceProtocol : IDisposable
         var connection = new LkCartTransport(port, transferObserver);
         connection.OpenGbFlash();
         lkTransport = connection;
+        IdentifiedProgrammer = ProgrammerModules.GbFlash;
     }
 
     internal bool TryOpenGbFlash()
@@ -114,20 +116,20 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryReadLegacyNorId(out byte[] id, int timeoutMs = Timeout.Infinite)
     {
-        if (lkTransport is not null)
+        if (GbxTransport is { } transport)
         {
             id = new byte[8];
-            WriteLkNorCommand(0x90);
+            transport.WriteGbaNorCommands([(0x555u, 0xAA), (0x2AAu, 0x55), (0x555u, 0x90)]);
             try
             {
                 byte[] words = new byte[4];
-                lkTransport.Read(false, false, 0, words);
+                transport.Read(false, false, 0, words);
                 words.CopyTo(id, 0);
-                lkTransport.Read(false, false, 0x1C, words);
+                transport.Read(false, false, 0x1C, words);
                 words.CopyTo(id, 4);
                 return true;
             }
-            finally { lkTransport.WriteBus(false, 0, [0xF0, 0]); }
+            finally { transport.WriteGbaNorCommands([(0u, 0xF0)]); }
         }
         SendPackage([0xF0]);
         id = new byte[8];
@@ -157,7 +159,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryReadExtendedId(out byte[] payload)
     {
-        if (lkTransport is not null) { payload = []; return false; }
+        if (GbxTransport is not null) { payload = []; return false; }
         SendPackage([0xA4]);
         payload = new byte[32];
         return TryReadPayload(payload, Timeout.Infinite);
@@ -295,7 +297,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryWriteRom(uint wordAddress, byte[] bytes, int timeoutMs = Timeout.Infinite)
     {
-        if (lkTransport is not null) { lkTransport.WriteBus(false, wordAddress << 1, bytes); return true; }
+        if (GbxTransport is { } transport) { transport.WriteBus(false, wordAddress << 1, bytes); return true; }
         byte[] pack = new byte[1 + 4 + bytes.Length];
         pack[0] = 0xF5;
         Array.Copy(BitConverter.GetBytes(wordAddress), 0, pack, 1, 4);
@@ -305,9 +307,22 @@ public sealed class WaterDeviceProtocol : IDisposable
         return TryReadAck(timeoutMs);
     }
 
+    internal bool TryWriteGbaNorCommands(ReadOnlySpan<(uint WordAddress, ushort Value)> commands, int timeoutMs)
+    {
+        if (GbxTransport is { } transport)
+        {
+            transport.WriteGbaNorCommands(commands);
+            return true;
+        }
+
+        foreach (var (wordAddress, value) in commands)
+            if (!TryWriteRom(wordAddress, BitConverter.GetBytes(value), timeoutMs)) return false;
+        return true;
+    }
+
     public bool TryReadRom(uint byteAddress, byte[] buffer, int timeoutMs = Timeout.Infinite)
     {
-        if (lkTransport is not null) { lkTransport.Read(false, false, byteAddress, buffer); return true; }
+        if (GbxTransport is { } transport) { transport.Read(false, false, byteAddress, buffer); return true; }
         byte[] pack = new byte[1 + 4 + 2];
         pack[0] = 0xF6;
         Array.Copy(BitConverter.GetBytes(byteAddress), 0, pack, 1, 4);
@@ -342,10 +357,12 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryEraseLegacyRomChip(int timeoutMs = Timeout.Infinite)
     {
-        if (lkTransport is not null)
+        if (GbxTransport is { } transport)
         {
-            WriteLkNorCommand(0x80);
-            WriteLkNorCommand(0x10);
+            transport.WriteGbaNorCommands([
+                (0x555u, 0xAA), (0x2AAu, 0x55), (0x555u, 0x80),
+                (0x555u, 0xAA), (0x2AAu, 0x55), (0x555u, 0x10),
+            ]);
             return true;
         }
         SendPackage([0xF1]);
@@ -382,7 +399,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryProgramRom(uint byteAddress, byte[] bytes, ushort bufferWriteBytes, int timeoutMs = Timeout.Infinite)
     {
-        if (lkTransport is not null) { lkTransport.ProgramRom(false, byteAddress, bytes, bufferWriteBytes); return true; }
+        if (GbxTransport is { } transport) { transport.ProgramRom(false, byteAddress, bytes, bufferWriteBytes); return true; }
         byte[] pack = new byte[1 + 4 + 2 + bytes.Length];
         pack[0] = 0xF4;
         Array.Copy(BitConverter.GetBytes(byteAddress), 0, pack, 1, 4);
@@ -395,7 +412,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryWriteRam(uint byteAddress, byte[] bytes, int timeoutMs = Timeout.Infinite)
     {
-        if (lkTransport is not null) { lkTransport.WriteRam(false, byteAddress, bytes); return true; }
+        if (GbxTransport is { } transport) { transport.WriteRam(false, byteAddress, bytes); return true; }
         byte[] pack = new byte[1 + 4 + bytes.Length];
         pack[0] = 0xF7;
         Array.Copy(BitConverter.GetBytes(byteAddress), 0, pack, 1, 4);
@@ -407,7 +424,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryReadRam(uint byteAddress, byte[] buffer, int timeoutMs = Timeout.Infinite)
     {
-        if (lkTransport is not null) { lkTransport.Read(false, true, byteAddress, buffer); return true; }
+        if (GbxTransport is { } transport) { transport.Read(false, true, byteAddress, buffer); return true; }
         byte[] pack = new byte[1 + 4 + 2];
         pack[0] = 0xF8;
         Array.Copy(BitConverter.GetBytes(byteAddress), 0, pack, 1, 4);
@@ -419,7 +436,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryProgramFlashSave(uint byteAddress, byte[] data)
     {
-        if (lkTransport is not null) { lkTransport.WriteRam(false, byteAddress, data, flashSave: true); return true; }
+        if (GbxTransport is { } transport) { transport.WriteRam(false, byteAddress, data, flashSave: true); return true; }
         byte[] packet = new byte[5 + data.Length];
         packet[0] = 0xF9;
         BitConverter.GetBytes(byteAddress).CopyTo(packet, 1);
@@ -430,7 +447,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryWriteFramSave(uint byteAddress, byte[] data)
     {
-        if (lkTransport is not null) return TryWriteRam(byteAddress, data);
+        if (GbxTransport is not null) return TryWriteRam(byteAddress, data);
         byte[] packet = new byte[6 + data.Length];
         packet[0] = 0xE7;
         BitConverter.GetBytes(byteAddress).CopyTo(packet, 1);
@@ -442,7 +459,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryReadFramSave(uint byteAddress, byte[] buffer)
     {
-        if (lkTransport is not null) return TryReadRam(byteAddress, buffer);
+        if (GbxTransport is not null) return TryReadRam(byteAddress, buffer);
         byte[] packet = new byte[8];
         packet[0] = 0xE8;
         BitConverter.GetBytes(byteAddress).CopyTo(packet, 1);
@@ -475,10 +492,10 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryWriteGbc(uint byteAddress, byte[] bytes, int timeoutMs = Timeout.Infinite)
     {
-        if (lkTransport is not null)
+        if (GbxTransport is { } transport)
         {
-            if (bytes.Length > 1 && byteAddress is >= 0xA000 and < 0xC000) lkTransport.WriteRam(true, byteAddress, bytes);
-            else lkTransport.WriteBus(true, byteAddress, bytes);
+            if (bytes.Length > 1 && byteAddress is >= 0xA000 and < 0xC000) transport.WriteRam(true, byteAddress, bytes);
+            else transport.WriteBus(true, byteAddress, bytes);
             return true;
         }
         byte[] pack = new byte[1 + 4 + bytes.Length];
@@ -492,7 +509,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryReadGbc(uint byteAddress, byte[] buffer, int timeoutMs = Timeout.Infinite)
     {
-        if (lkTransport is not null) { lkTransport.Read(true, byteAddress is >= 0xA000 and < 0xC000, byteAddress, buffer); return true; }
+        if (GbxTransport is { } transport) { transport.Read(true, byteAddress is >= 0xA000 and < 0xC000, byteAddress, buffer); return true; }
         byte[] pack = new byte[1 + 4 + 2];
         pack[0] = 0xFB;
         Array.Copy(BitConverter.GetBytes(byteAddress), 0, pack, 1, 4);
@@ -504,7 +521,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryProgramGbcRom(uint byteAddress, byte[] bytes, ushort bufferWriteBytes, int timeoutMs = Timeout.Infinite)
     {
-        if (lkTransport is not null) { lkTransport.ProgramRom(true, byteAddress, bytes, bufferWriteBytes); return true; }
+        if (GbxTransport is { } transport) { transport.ProgramRom(true, byteAddress, bytes, bufferWriteBytes); return true; }
         byte[] pack = new byte[1 + 4 + 2 + bytes.Length];
         pack[0] = 0xFC;
         Array.Copy(BitConverter.GetBytes(byteAddress), 0, pack, 1, 4);
@@ -517,7 +534,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     private void SendPackage(byte[] bytes)
     {
-        if (lkTransport is not null)
+        if (GbxTransport is not null)
             throw new NotSupportedException(IdentifiedProgrammer is GbXCartProgrammer
                 ? ClientText.Tf("client", "gbxcart_waterlink_command", "GBxCart RW does not support WaterLink command 0x{0:X2}.", bytes[0])
                 : ClientText.Tf("client", "gbflash_waterlink_command", "GBFlash does not support WaterLink command 0x{0:X2}.", bytes[0]));
@@ -533,13 +550,6 @@ public sealed class WaterDeviceProtocol : IDisposable
             if (index + 1 < frames.Count && !TryReadAck(Timeout.Infinite))
                 throw new IOException(ClientText.T("client", "carbonate_packet_ack", "No ACK received for the calcium carbonate packet: ") + DescribeLastAckFailure());
         }
-    }
-
-    private void WriteLkNorCommand(byte command)
-    {
-        lkTransport!.WriteBus(false, 0xAAA, [0xAA, 0]);
-        lkTransport.WriteBus(false, 0x554, [0x55, 0]);
-        lkTransport.WriteBus(false, 0xAAA, [command, 0]);
     }
 
     private void PulseControlSignals(int tailDelayMs)

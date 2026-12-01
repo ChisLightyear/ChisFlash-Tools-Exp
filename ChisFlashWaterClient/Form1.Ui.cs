@@ -138,17 +138,18 @@ public partial class Form1
             Dock = DockStyle.Fill,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            ColumnCount = 8,
+            ColumnCount = 10,
             RowCount = 1,
             Margin = new Padding(0, 0, 0, 4),
         };
         headerPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        headerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        headerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-        for (int column = 2; column < 8; column++)
-            headerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        for (int column = 0; column < headerPanel.ColumnCount; column++)
+            headerPanel.ColumnStyles.Add(column is 1 or 3
+                ? new ColumnStyle(SizeType.Percent, 50F)
+                : new ColumnStyle(SizeType.AutoSize));
 
         labelPortCaption = CreateHeaderLabel();
+        labelProgrammerTypeCaption = CreateHeaderLabel();
         labelBeggarCartModeCaption = CreateHeaderLabel();
         comboBoxPorts = new ComboBox
         {
@@ -158,9 +159,20 @@ public partial class Form1
             Anchor = AnchorStyles.Left | AnchorStyles.Right,
             Margin = new Padding(4),
         };
-        comboBoxPorts.DropDown += (_, _) => AdjustPortDropDownWidth();
+        comboBoxPorts.DropDown += (_, _) => AdjustConnectionDropDownWidth(comboBoxPorts);
         comboBoxPorts.SelectedIndexChanged += OnSerialPortSelectionChanged;
         comboBoxPorts.SelectionChangeCommitted += (_, _) => ConnectSelectedProgrammer();
+
+        comboBoxProgrammerType = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            IntegralHeight = false,
+            Anchor = AnchorStyles.Left | AnchorStyles.Right,
+            Margin = new Padding(4),
+            Enabled = false,
+        };
+        comboBoxProgrammerType.DropDown += (_, _) => AdjustConnectionDropDownWidth(comboBoxProgrammerType);
+        comboBoxProgrammerType.SelectionChangeCommitted += OnProgrammerTypeSelectionCommitted;
 
         radioButtonBeggarCartModeGba = new RadioButton
         {
@@ -256,12 +268,14 @@ public partial class Form1
 
         headerPanel.Controls.Add(labelPortCaption, 0, 0);
         headerPanel.Controls.Add(comboBoxPorts, 1, 0);
-        headerPanel.Controls.Add(buttonRefreshPorts, 2, 0);
-        headerPanel.Controls.Add(buttonScan, 3, 0);
-        headerPanel.Controls.Add(labelBeggarCartModeCaption, 4, 0);
-        headerPanel.Controls.Add(panelProgrammerModeHost, 5, 0);
-        headerPanel.Controls.Add(labelLanguageCaption, 6, 0);
-        headerPanel.Controls.Add(comboBoxLanguage, 7, 0);
+        headerPanel.Controls.Add(labelProgrammerTypeCaption, 2, 0);
+        headerPanel.Controls.Add(comboBoxProgrammerType, 3, 0);
+        headerPanel.Controls.Add(buttonRefreshPorts, 4, 0);
+        headerPanel.Controls.Add(buttonScan, 5, 0);
+        headerPanel.Controls.Add(labelBeggarCartModeCaption, 6, 0);
+        headerPanel.Controls.Add(panelProgrammerModeHost, 7, 0);
+        headerPanel.Controls.Add(labelLanguageCaption, 8, 0);
+        headerPanel.Controls.Add(comboBoxLanguage, 9, 0);
 
         BuildInfoGroup();
         BuildListGroup();
@@ -892,6 +906,9 @@ public partial class Form1
             T("ui", "window_title", AppDisplayInfo.EnglishTitle),
             AppDisplayInfo.Version);
         labelPortCaption.Text = T("ui", "port", "Port");
+        labelProgrammerTypeCaption.Text = T("ui", "programmer_type", "Programmer type");
+        RefreshSerialPortLabels();
+        SyncProgrammerTypeChoices();
         labelBeggarCartModeCaption.Text = T("ui", "cart_mode", "Mode");
         radioButtonBeggarCartModeGba.Text = T("ui", "cart_mode_gba", "GBA");
         radioButtonBeggarCartModeGb.Text = T("ui", "cart_mode_gb", "GB");

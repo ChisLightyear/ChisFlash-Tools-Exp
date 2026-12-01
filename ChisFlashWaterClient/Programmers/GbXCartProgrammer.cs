@@ -3,7 +3,7 @@ using System.IO.Ports;
 namespace ChisFlashWaterClient.Programmers;
 
 internal abstract class GbXCartProgrammer() : ProgrammerModule(
-    ProgrammerWorkflow.BeggarCompatible, ProgrammerModeSupport.GbaAndGbc)
+    ProgrammerWorkflow.BeggarCompatible, ProgrammerModeSupport.GbaAndGbc, ProgrammerProtocol.Gbx)
 {
     internal abstract bool MatchesBoard(byte board);
     internal virtual bool SupportsFastBaud => false;

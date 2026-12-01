@@ -16,14 +16,23 @@ internal enum ProgrammerModeSupport
     GbcOnly,
 }
 
+internal enum ProgrammerProtocol
+{
+    Chis,
+    Gbx,
+    Mori,
+}
+
 internal abstract class ProgrammerModule(
     ProgrammerWorkflow workflow,
     ProgrammerModeSupport modeSupport,
+    ProgrammerProtocol protocol,
     UsbProgrammerId? usbProductIdentity = null)
 {
     internal ProgrammerWorkflow Workflow { get; } = workflow;
     internal ProgrammerModeSupport ModeSupport { get; } = modeSupport;
     internal UsbProgrammerId? UsbProductIdentity { get; } = usbProductIdentity;
+    internal ProgrammerProtocol Protocol { get; } = protocol;
     internal virtual bool UsesGenericGbaProfileFallback => true;
 
     internal virtual bool Matches(string? pnpDeviceId, string? productName) => false;

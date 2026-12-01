@@ -26,11 +26,11 @@ public partial class Form1
             confirmedPort = null;
             labelStatus.Text = reason;
         }
-        else if (GetSelectedSerialPort() is { Module: { } module, PortName: var port, PnpDeviceId: var pnpDeviceId })
+        else if (GetSelectedSerialPort() is { Module: { } module, PortName: var port } entry)
         {
             try
             {
-                if (confirmedPort != port && !Ch340Programmer.MatchesUsbId(pnpDeviceId))
+                if (confirmedPort != port && entry.ManualModule is null && !Ch340Programmer.MatchesUsbId(entry.PnpDeviceId))
                     module.ConfirmPort(port);
                 confirmedPort = port;
                 if (lastProgrammerPort != port)
@@ -72,6 +72,7 @@ public partial class Form1
         groupBoxList.Enabled = ready || canApplyPendingWork;
         comboBoxLanguage.Enabled = ready && !busy && !isAnalyzingQueueImports;
         comboBoxPorts.Enabled = !busy && !isAnalyzingQueueImports && !analyzingShellCard;
+        comboBoxProgrammerType.Enabled = comboBoxPorts.Enabled && GetSelectedPortName() is not null;
         panelProgrammerModeHost.Enabled = !busy && !isAnalyzingQueueImports && !analyzingShellCard;
         menuDevice.Enabled = ready;
         menuCartridge.Enabled &= ready;

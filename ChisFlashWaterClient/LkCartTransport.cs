@@ -131,6 +131,37 @@ internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObse
         }
     }
 
+    public void WriteGbaNorCommands(ReadOnlySpan<(uint WordAddress, ushort Value)> commands)
+    {
+        Prepare(gb: false);
+        nextRomTransfer = null;
+
+        // FlashGBX 通过 LK 的 Flash 写通道发送 NOR 指令。L1 逐字下发，L6 起打包下发。
+        if (firmware < 6)
+        {
+            byte[] command = new byte[7];
+            command[0] = 0xD2;
+            foreach (var (wordAddress, value) in commands)
+            {
+                BinaryPrimitives.WriteUInt32BigEndian(command.AsSpan(1), wordAddress);
+                BinaryPrimitives.WriteUInt16BigEndian(command.AsSpan(5), value);
+                Send(command);
+            }
+            return;
+        }
+
+        byte[] packet = new byte[3 + commands.Length * 6];
+        packet[0] = 0xD4;
+        packet[1] = 1;
+        packet[2] = (byte)commands.Length;
+        for (int i = 0; i < commands.Length; i++)
+        {
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(3 + i * 6), commands[i].WordAddress);
+            BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(7 + i * 6), commands[i].Value);
+        }
+        Command(packet);
+    }
+
     public void WriteRam(bool gb, uint address, byte[] data, bool flashSave = false)
     {
         Prepare(gb);
@@ -268,7 +299,7 @@ internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObse
     private int ReadCommandAck(byte command)
     {
         int response = port.ReadByte();
-        if (response == 1 || gbXCart is not null && response == 3) return response;
+        if (response == 1 || gbXCart is not null && response == 3 && command != 0xD4) return response;
         throw new IOException(gbXCart is null
             ? ClientText.Tf("client", "gbflash_ack", "GBFlash command 0x{0:X2} returned ACK 0x{1:X2}.", command, response)
             : ClientText.Tf("client", "gbxcart_ack", "GBxCart RW command 0x{0:X2} returned ACK 0x{1:X2}.", command, response));
