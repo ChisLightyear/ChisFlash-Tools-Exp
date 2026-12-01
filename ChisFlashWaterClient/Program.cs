@@ -13,8 +13,19 @@ static class Program
     ///  The main entry point for the application.
     /// </summary>
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
+#if CLIENT_SINGLE_EXE
+        if (args.Length > 0)
+        {
+            try { if (Services.ClientUpdateInstaller.HandleStartup(args)) return; }
+            catch (Exception ex)
+            {
+                ShowUnhandledException(ex);
+                if (args[0] != "--finish-client-update") return;
+            }
+        }
+#endif
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, args) => RecoverFromUiThreadException(args.Exception);
         AppDomain.CurrentDomain.UnhandledException += (_, args) => ShowUnhandledException(args.ExceptionObject as Exception);

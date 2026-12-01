@@ -2211,7 +2211,7 @@ private void BindUiDataSources()
             "Chinese Font",
             "build_settings_tooltip",
             "gbc_font_source",
-            "Requires a 12px font for GBC Chinese glyph generation and preview. 8px fonts are not supported.");
+            "Choose a TTF font of any size, or a 12px OTF or BDF font. Place the file in Assets/Fonts.");
         layout.Controls.Add(_labelGbcFont, 0, 2);
         layout.Controls.Add(_comboBoxGbcFont, 1, 2);
         _buttonOpenGbcFontFolder = MakeBuildSettingsButton(
@@ -2959,7 +2959,7 @@ private void BindUiDataSources()
         _buttonBrowseBackgroundOrFont.Text = T("ui", "browse_button", "Browse");
         _buildSettingsToolTip.SetToolTip(_buttonBrowseBackgroundOrFont, backgroundToolTip);
 
-        var fontToolTip = T("build_settings_tooltip", "gbc_font_source", "Requires a 12px font for GBC Chinese glyph generation and preview. 8px fonts are not supported.");
+        var fontToolTip = T("build_settings_tooltip", "gbc_font_source", "Choose a TTF font of any size, or a 12px OTF or BDF font. Place the file in Assets/Fonts.");
         _labelGbcFont.Text = T("ui", "gbc_font_source", "Chinese Font");
         _buildSettingsToolTip.SetToolTip(_labelGbcFont, fontToolTip);
         _buildSettingsToolTip.SetToolTip(_comboBoxGbcFont, fontToolTip);

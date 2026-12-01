@@ -144,19 +144,93 @@ public partial class Form1
     private static string FormatSaveTransferSize(int length) => length % 1024 == 0
         ? FormatKiBSize(length) : $"{length} B";
 
-    private bool TryResolveActiveBeggarSave(WaterCartEntry entry, WaterCartScanResult scan, bool forImport, out int size)
+    private SelectedSaveTargetInfo MenuSaveTarget(WaterCartEntry entry, WaterCartScanResult scan,
+        WaterMenuConfigInfo menu, bool importing, bool resolveActiveChip)
     {
-        size = 0;
-        var status = scan.MenuConfig.Status;
-        if (status.LastBootSaveType == 0 || status.LastBootSaveIndex == 0xFF ||
-            entry.SaveIndex != status.LastBootSaveIndex) return false;
-        if (scan.IsChm1)
+        int index = entry.MenuItem!.Index;
+        var item = menu.Items[index];
+        var status = menu.Status;
+        bool active = status.LastBootSaveType != 0 && status.LastBootSaveIndex != 0xff &&
+            status.LastBootSaveIndex == item.SaveIndex &&
+            (scan.IsChm1 || WaterMenuConfigCodec.FindLastBootItem(menu)?.Index == index);
+        int saveLength = ResolveLegacySaveLengthBytes(entry);
+        if (resolveActiveChip && active && !(importing && scan.IsChm1))
         {
-            if (forImport) return false;
-            size = 0x20000;
-            return true;
+            int chipLength = scan.IsChm1 || status.SramBankType == 1 ? 0x20000 : 0x10000;
+            return new() { Entry = entry, EntrySlot = entry.EntrySlot, MenuAtSelection = scan, ResolveActiveChip = true,
+                Kind = SelectedSaveStorageKind.BeggarChipRam, SaveLength = Math.Min(saveLength, chipLength),
+                MaximumTransferLength = chipLength, SourceDescription = ShellText("当前 SRAM／FRAM 芯片", "Current SRAM/FRAM chip") };
         }
-        return IsCurrentChipSaveEntry(entry) && TryResolveCurrentChipSaveEntry(out _, out size);
+        int stride = status.SectorSize > 0 ? status.SectorSize : scan.Geometry.SectorSizeBytes;
+        return new() { Entry = entry, EntrySlot = entry.EntrySlot, MenuAtSelection = scan, ResolveActiveChip = resolveActiveChip,
+            Kind = SelectedSaveStorageKind.LegacyFlashSlot, SaveLength = saveLength, SaveSlotIndex = item.SaveIndex,
+            SaveAddress = checked((uint)(status.SaveAreaAddress + (long)item.SaveIndex * stride)),
+            SupportsClear = true, PendingChipArchive = scan.IsChm1 && active,
+            SourceDescription = ShellText("NOR 归档 · ", "NOR archive · ") + Tf("value", "legacy_save_slot", "Legacy save slot #{0:000}", item.SaveIndex + 1) };
+    }
+
+    private SelectedSaveTargetInfo ResolveLiveMenuSave(WaterDeviceProtocol protocol, SelectedSaveTargetInfo confirmed, bool importing)
+    {
+        if (confirmed.MenuAtSelection is not { } scan) return confirmed;
+        var menu = WaterCartScanner.ReadCurrentSaveMenu(protocol, scan);
+        var expected = confirmed.Entry.MenuItem!;
+        if ((uint)expected.Index >= menu.Items.Count) throw WaterMenuConfigCodec.DirectoryChanged();
+        var item = menu.Items[expected.Index];
+        if (item.RomOffsetBlocks != expected.RomOffsetBlocks || item.RomSizeBlocks != expected.RomSizeBlocks ||
+            item.Title != expected.Title || item.HiddenKeysMask != expected.HiddenKeysMask ||
+            item.SaveType != expected.SaveType || item.SaveIndex != expected.SaveIndex) throw WaterMenuConfigCodec.DirectoryChanged();
+
+        var live = MenuSaveTarget(confirmed.Entry, scan, menu, importing, confirmed.ResolveActiveChip);
+        if (live.Kind != confirmed.Kind || live.SaveAddress != confirmed.SaveAddress ||
+            live.MaximumTransferLength != confirmed.MaximumTransferLength || live.PendingChipArchive != confirmed.PendingChipArchive)
+            throw WaterMenuConfigCodec.DirectoryChanged();
+        int saveEnd = scan.WlMapping.IsDetected ? WaterWlMappingCodec.Offset : WaterCartScanner.BucketSizeBytes;
+        if (live.Kind == SelectedSaveStorageKind.LegacyFlashSlot &&
+            (long)live.SaveAddress + menu.Status.SectorSize > saveEnd) throw WaterMenuConfigCodec.DirectoryChanged();
+        return live;
+    }
+
+    private byte[] TransferMenuSave(string portName, ProgrammerKind kind, SelectedSaveTargetInfo selection,
+        int length, byte[]? import)
+    {
+        var scan = selection.MenuAtSelection!;
+        var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
+        using var edit = new LegacyCoverBankWindow.Edit(legacyCoverWindow, protocol, default);
+        int bucket = OpenProgrammerProtocol(protocol, kind, coverScan: scan, coverCancellation: edit.Cancellation);
+        var target = ResolveLiveMenuSave(protocol, selection, importing: import is not null);
+        var token = edit.Cancellation.Token;
+        token.ThrowIfCancellationRequested();
+        byte[] result;
+        if (target.Kind == SelectedSaveStorageKind.BeggarChipRam)
+        {
+            if (import is null) result = ReadBeggarChipSave(protocol, length, cancellationToken: token);
+            else
+            {
+                WriteBeggarChipSave(protocol, import, token);
+                if (protocol.BankSaveRestore is not null && import.Length > 2) bucket = 0;
+                result = import;
+            }
+        }
+        else if (import is null)
+        {
+            result = ReadRomRangeInWindow(protocol, kind, target.SaveAddress, length, ref bucket, token);
+        }
+        else
+        {
+            int size = scan.MenuConfig.Status.SectorSize;
+            byte[] sector = scan.IsChm1 ? Chm1Layout.PrepareSaveImage(import) : Enumerable.Repeat((byte)0xff, size).ToArray();
+            if (!scan.IsChm1) import.AsSpan(0, Math.Min(import.Length, size)).CopyTo(sector);
+            BeginMeasuredProgress(T("ui", "import_save", "Import Save"), CountRewriteSectorProgressWorkBytes(sector, scan.Geometry),
+                CountRewriteSectorProgressUnits(sector));
+            RewriteNorSectorBatch(protocol, [(target.SaveAddress, sector, T("value", "save_slot_label", "save slot"))],
+                scan.Geometry, kind, cancellationToken: token, selectedBucket: bucket);
+            if (kind == ProgrammerKind.BeggarLegacy) bucket = 0;
+            DiscardChm1PendingSave(protocol, scan, target, bucket);
+            CompleteMeasuredProgress(T("ui", "import_save", "Import Save"));
+            result = import;
+        }
+        if (kind == ProgrammerKind.BeggarLegacy && bucket == 0) edit.CompletedMenu = scan;
+        return result;
     }
 
     private byte[] TransferGbcPhysicalSave(WaterDeviceProtocol protocol, uint start, int length, byte[]? importData = null)

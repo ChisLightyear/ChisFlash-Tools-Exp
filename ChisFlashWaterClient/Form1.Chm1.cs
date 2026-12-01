@@ -93,13 +93,14 @@ public partial class Form1
         }
     }
 
-    private void DiscardChm1PendingSave(WaterDeviceProtocol protocol, WaterCartScanResult scan, SelectedSaveTargetInfo target)
+    private void DiscardChm1PendingSave(WaterDeviceProtocol protocol, WaterCartScanResult scan, SelectedSaveTargetInfo target,
+        int selectedBucket = -1)
     {
-        if (!scan.IsChm1 || target.Kind != SelectedSaveStorageKind.LegacyFlashSlot ||
-            scan.MenuConfig.Status.LastBootSaveType == 0 || scan.MenuConfig.Status.LastBootSaveIndex != target.SaveSlotIndex) return;
+        if (!target.PendingChipArchive) return;
         var status = ClearWorkspaceLastBootSelection(scan.MenuConfig.Status);
         byte[] sector = WaterMenuConfigCodec.BuildStatusSector(status);
-        RewriteNorSector(protocol, (uint)status.StatusAddress, sector, scan.Geometry, "01G/02G fragment management save status", ProgrammerKind.BeggarLegacy);
+        RewriteNorSectorBatch(protocol, [((uint)status.StatusAddress, sector, "01G/02G fragment management save status")],
+            scan.Geometry, ProgrammerKind.BeggarLegacy, selectedBucket: selectedBucket);
         scan.MenuConfig.Status = status;
     }
 }

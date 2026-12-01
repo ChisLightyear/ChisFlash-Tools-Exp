@@ -541,7 +541,9 @@ public partial class Form1
 
         try
         {
-            byte[] saveData = await Task.Run(() => ExportChipSaveFromDevice(portName, saveSizeBytes));
+            var scan = currentScanResult!;
+            var target = MenuSaveTarget(entry, scan, scan.MenuConfig, importing: false, resolveActiveChip: true);
+            byte[] saveData = await Task.Run(() => ExportSelectedSaveFromDevice(portName, ProgrammerKind.BeggarLegacy, target, saveSizeBytes));
             File.WriteAllBytes(dialog.FileName, saveData);
             AppendLog(Tf(
                 "log",
@@ -575,6 +577,9 @@ public partial class Form1
 
     private sealed class SelectedSaveTargetInfo
     {
+        public WaterCartScanResult? MenuAtSelection { get; init; }
+        public bool ResolveActiveChip { get; init; }
+        public bool PendingChipArchive { get; init; }
         public WaterCartEntry Entry { get; init; } = new();
         public SelectedSaveStorageKind Kind { get; init; }
         public int EntrySlot { get; init; } = -1;
@@ -943,16 +948,16 @@ public partial class Form1
         SelectedSaveTargetInfo target,
         int exportLengthBytes)
     {
+        if (target.MenuAtSelection is not null)
+            return TransferMenuSave(portName, programmerKind, target, exportLengthBytes, null);
         using var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
         OpenProgrammerProtocol(protocol, programmerKind);
 
         byte[] saveData = target.Kind switch
         {
             SelectedSaveStorageKind.WaterLinkLogicalSlot => ReadWaterLinkSelectedSave(protocol, target.EntrySlot),
-            SelectedSaveStorageKind.LegacyFlashSlot => ReadRomRangeFromDevice(protocol, programmerKind, target.SaveAddress, exportLengthBytes),
             SelectedSaveStorageKind.BeggarMaxRamSlot => ReadBeggarMaxSave(protocol, target.Entry, exportLengthBytes),
             SelectedSaveStorageKind.BatterylessRomTail => ReadRomRangeFromDevice(protocol, programmerKind, target.SaveAddress, exportLengthBytes),
-            SelectedSaveStorageKind.BeggarChipRam when target.EntrySlot >= 0 => ReadBeggarChipSave(protocol, exportLengthBytes),
             SelectedSaveStorageKind.BeggarChipRam or SelectedSaveStorageKind.BeggarFram or SelectedSaveStorageKind.BeggarFlash =>
                 TransferGbaNativeSave(protocol, target.Kind, exportLengthBytes),
             SelectedSaveStorageKind.GbcPhysicalRam => TransferGbcPhysicalSave(protocol, target.SaveAddress, exportLengthBytes),
@@ -1021,6 +1026,7 @@ public partial class Form1
     {
         using var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
         OpenProgrammerProtocol(protocol, programmerKind);
+        target = ResolveLiveMenuSave(protocol, target, importing: true);
 
         switch (target.Kind)
         {
@@ -1604,8 +1610,15 @@ public partial class Form1
         uint startAddress,
         int byteCount)
     {
+        int selectedBucket = -1;
+        return ReadRomRangeInWindow(protocol, programmerKind, startAddress, byteCount, ref selectedBucket);
+    }
+
+    private byte[] ReadRomRangeInWindow(WaterDeviceProtocol protocol, ProgrammerKind programmerKind,
+        uint startAddress, int byteCount, ref int selectedBucket, CancellationToken cancellationToken = default)
+    {
         byte[] data = new byte[byteCount];
-        if (!TryReadRomRangeForProgrammer(protocol, programmerKind, startAddress, data))
+        if (!ReadRomRangeWithSelectedBucket(protocol, programmerKind, startAddress, data, ref selectedBucket, cancellationToken: cancellationToken))
         {
             throw new InvalidOperationException(Tf(
                 "error",
@@ -1624,14 +1637,16 @@ public partial class Form1
         SelectedSaveTargetInfo target,
         byte[] saveData)
     {
+        if (target.MenuAtSelection is not null)
+        {
+            TransferMenuSave(portName, programmerKind, target, saveData.Length, saveData);
+            return;
+        }
         using var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
         OpenProgrammerProtocol(protocol, programmerKind);
 
         switch (target.Kind)
         {
-            case SelectedSaveStorageKind.BeggarChipRam when target.EntrySlot >= 0:
-                WriteBeggarChipSave(protocol, saveData);
-                break;
             case SelectedSaveStorageKind.BeggarChipRam:
             case SelectedSaveStorageKind.BeggarFram:
             case SelectedSaveStorageKind.BeggarFlash:
@@ -1648,31 +1663,6 @@ public partial class Form1
             case SelectedSaveStorageKind.BeggarMaxRamSlot:
                 {
                     WriteBeggarMaxSave(protocol, target.Entry, target.SaveLength, saveData, T("ui", "import_save", "Import Save"));
-                    break;
-                }
-            case SelectedSaveStorageKind.LegacyFlashSlot:
-                {
-                    int sectorSize = scanSnapshot.MenuConfig.Status.SectorSize > 0
-                        ? scanSnapshot.MenuConfig.Status.SectorSize
-                        : scanSnapshot.Geometry.SectorSizeBytes;
-                    if (sectorSize <= 0)
-                    {
-                        throw new InvalidOperationException(T("error", "legacy_itemlist_invalid", "Legacy itemlist address is invalid."));
-                    }
-
-                    byte[] sectorData = scanSnapshot.IsChm1
-                        ? Chm1Layout.PrepareSaveImage(saveData)
-                        : Enumerable.Repeat((byte)0xFF, sectorSize).ToArray();
-                    if (!scanSnapshot.IsChm1)
-                        Buffer.BlockCopy(saveData, 0, sectorData, 0, Math.Min(saveData.Length, sectorData.Length));
-
-                    BeginMeasuredProgress(
-                        T("ui", "import_save", "Import Save"),
-                        CountRewriteSectorProgressWorkBytes(sectorData, scanSnapshot.Geometry),
-                        CountRewriteSectorProgressUnits(sectorData));
-                    RewriteNorSector(protocol, target.SaveAddress, sectorData, scanSnapshot.Geometry, T("value", "save_slot_label", "save slot"), programmerKind);
-                    DiscardChm1PendingSave(protocol, scanSnapshot, target);
-                    CompleteMeasuredProgress(T("ui", "import_save", "Import Save"));
                     break;
                 }
             case SelectedSaveStorageKind.BatterylessRomTail:
@@ -2208,33 +2198,7 @@ public partial class Form1
                 return false;
             }
 
-            int sectorSize = scanSnapshot.MenuConfig.Status.SectorSize > 0
-                ? scanSnapshot.MenuConfig.Status.SectorSize
-                : scanSnapshot.Geometry.SectorSizeBytes;
-            uint saveAreaBase = (uint)scanSnapshot.MenuConfig.Status.SaveAreaAddress;
-            int saveLength = ResolveLegacySaveLengthBytes(entry);
-            if (resolveActiveChip && TryResolveActiveBeggarSave(entry, scanSnapshot, forImport, out int chipLength))
-            {
-                target = new SelectedSaveTargetInfo
-                {
-                    Entry = entry, EntrySlot = entry.EntrySlot, Kind = SelectedSaveStorageKind.BeggarChipRam,
-                    SaveLength = Math.Min(saveLength, chipLength), MaximumTransferLength = chipLength,
-                    SourceDescription = ShellText("当前 SRAM／FRAM 芯片", "Current SRAM/FRAM chip"),
-                };
-                return true;
-            }
-            target = new SelectedSaveTargetInfo
-            {
-                Entry = entry,
-                Kind = SelectedSaveStorageKind.LegacyFlashSlot,
-                EntrySlot = entry.EntrySlot,
-                SaveAddress = saveAreaBase + (uint)(entry.SaveIndex.Value * sectorSize),
-                SaveLength = saveLength,
-                SaveSlotIndex = entry.SaveIndex.Value,
-                SourceDescription = ShellText("NOR 归档 · ", "NOR archive · ") +
-                    Tf("value", "legacy_save_slot", "Legacy save slot #{0:000}", entry.SaveIndex.Value + 1),
-                SupportsClear = true,
-            };
+            target = MenuSaveTarget(entry, scanSnapshot, scanSnapshot.MenuConfig, forImport, resolveActiveChip);
             return true;
         }
 
@@ -2365,11 +2329,8 @@ public partial class Form1
         string title = string.IsNullOrWhiteSpace(entry.Title)
             ? Tf("value", "untitled_entry_slot", "Untitled Entry #{0:000}", entry.EntrySlot + 1)
             : entry.Title;
-        var target = new SelectedSaveTargetInfo
-        {
-            Kind = SelectedSaveStorageKind.BeggarChipRam,
-            SourceDescription = ShellText("当前 SRAM／FRAM 芯片", "Current SRAM/FRAM chip"),
-        };
+        var scan = currentScanResult!;
+        var target = MenuSaveTarget(entry, scan, scan.MenuConfig, importing: true, resolveActiveChip: true);
         if (!ConfirmSaveImport(title, target, sourceData.Length, bytesToWrite)) return;
 
         SetBusy(true, T("status", "import_chip_save_busy", "Importing chip save..."));
@@ -2383,7 +2344,7 @@ public partial class Form1
 
         try
         {
-            await Task.Run(() => ImportChipSaveToDevice(portName, importData));
+            await Task.Run(() => ImportSelectedSaveToDevice(portName, ProgrammerKind.BeggarLegacy, scan, target, importData));
 
             if (currentScanResult is not null && entry.EntrySlot >= 0)
             {
@@ -2455,7 +2416,9 @@ public partial class Form1
 
         try
         {
-            await Task.Run(() => ClearChipSaveOnDevice(portName, saveSizeBytes));
+            var scan = currentScanResult!;
+            var target = MenuSaveTarget(entry, scan, scan.MenuConfig, importing: true, resolveActiveChip: true);
+            await Task.Run(() => ImportSelectedSaveToDevice(portName, ProgrammerKind.BeggarLegacy, scan, target, new byte[saveSizeBytes]));
             AppendLog(T("log", "clear_chip_save_done", "Chip save cleared successfully."));
             SetBusy(false, T("status", "clear_chip_save_done", "Chip save cleared"));
         }
@@ -2466,38 +2429,20 @@ public partial class Form1
         }
     }
 
-    private byte[] ExportChipSaveFromDevice(string portName, int saveSizeBytes)
-    {
-        using var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
-        OpenProgrammerProtocol(protocol, ProgrammerKind.BeggarLegacy);
-        return ReadBeggarChipSave(protocol, saveSizeBytes);
-    }
-
-    private void ImportChipSaveToDevice(string portName, byte[] saveData)
-    {
-        using var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
-        OpenProgrammerProtocol(protocol, ProgrammerKind.BeggarLegacy);
-        WriteBeggarChipSave(protocol, saveData);
-    }
-
-    private void ClearChipSaveOnDevice(string portName, int saveSizeBytes)
-    {
-        using var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
-        OpenProgrammerProtocol(protocol, ProgrammerKind.BeggarLegacy);
-        WriteBeggarChipSave(protocol, new byte[saveSizeBytes]);
-    }
-
-    private byte[] ReadBeggarChipSave(WaterDeviceProtocol protocol, int saveSizeBytes)
+    private byte[] ReadBeggarChipSave(WaterDeviceProtocol protocol, int saveSizeBytes, bool useForRomBankRestore = false,
+        CancellationToken cancellationToken = default)
     {
         byte[] data = new byte[saveSizeBytes];
         int bankSizeBytes = 0x10000;
         int totalBanks = saveSizeBytes > bankSizeBytes ? 2 : 1;
         int offset = 0;
 
+        bool complete = false;
         try
         {
             for (int bank = 0; bank < totalBanks; bank++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (!TrySwitchBeggarSramBank(protocol, bank))
                 {
                     throw new InvalidOperationException(Tf(
@@ -2509,7 +2454,7 @@ public partial class Form1
 
                 int currentBankSize = Math.Min(bankSizeBytes, saveSizeBytes - offset);
                 byte[] bankData = new byte[currentBankSize];
-                if (!protocol.TryReadRamRange(0, bankData, 4096, Timeout.Infinite))
+                if (!protocol.TryReadRamRange(0, bankData, 4096, Timeout.Infinite, cancellationToken))
                 {
                     throw new InvalidOperationException(Tf(
                         "error",
@@ -2521,16 +2466,18 @@ public partial class Form1
                 Buffer.BlockCopy(bankData, 0, data, offset, currentBankSize);
                 offset += currentBankSize;
             }
+            complete = true;
         }
         finally
         {
-            TrySwitchBeggarSramBank(protocol, 0);
+            if (TrySwitchBeggarSramBank(protocol, 0) && complete && useForRomBankRestore)
+                protocol.BankSaveRestore?.UseExportedBankZero(data);
         }
 
         return data;
     }
 
-    private void WriteBeggarChipSave(WaterDeviceProtocol protocol, byte[] saveData)
+    private void WriteBeggarChipSave(WaterDeviceProtocol protocol, byte[] saveData, CancellationToken cancellationToken)
     {
         const int BankSizeBytes = 0x10000;
         const int ChunkSizeBytes = 4096;
@@ -2540,6 +2487,7 @@ public partial class Form1
         {
             for (int bank = 0; bank < totalBanks; bank++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (!TrySwitchBeggarSramBank(protocol, bank))
                 {
                     throw new InvalidOperationException(Tf(
@@ -2551,8 +2499,11 @@ public partial class Form1
 
                 int bankOffset = bank * BankSizeBytes;
                 int currentBankSize = Math.Min(BankSizeBytes, saveData.Length - bankOffset);
+                if (bank == 0 && currentBankSize > 2)
+                    protocol.BankSaveRestore?.PrepareSaveImport(protocol, saveData.Length);
                 for (int offset = 0; offset < currentBankSize; offset += ChunkSizeBytes)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     int writeLength = Math.Min(ChunkSizeBytes, currentBankSize - offset);
                     byte[] chunk = saveData.AsSpan(bankOffset + offset, writeLength).ToArray();
                     if (!protocol.TryWriteRam((uint)offset, chunk, Timeout.Infinite))
@@ -4653,8 +4604,9 @@ public partial class Form1
         byte[] bitmapData,
         byte[] paletteData)
     {
-        using var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
-        OpenProgrammerProtocol(protocol, programmerKind);
+        var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
+        using var edit = new LegacyCoverBankWindow.Edit(legacyCoverWindow, protocol, default);
+        int selectedBucket = OpenProgrammerProtocol(protocol, programmerKind, coverScan: scanResult, coverCancellation: edit.Cancellation);
 
         int menuAreaLength = scanResult.MenuConfig.Status.ItemListAddress;
         if (menuAreaLength <= 0 || menuAreaLength > WaterCartScanner.BucketSizeBytes)
@@ -4665,7 +4617,10 @@ public partial class Form1
                 "当前菜单区长度无效，无法在“更新菜单”时保留现有背景图。"));
         }
 
-        byte[] currentMenuArea = ReadRomRangeFromDevice(protocol, programmerKind, 0, menuAreaLength);
+        bool inheritedWindow = selectedBucket == 0;
+        byte[] currentMenuArea = ReadRomRangeInWindow(protocol, programmerKind, 0, menuAreaLength, ref selectedBucket, edit.Cancellation.Token);
+        if (inheritedWindow && !GbaMenuFirstScreenPreviewCodec.MatchesMenuHeader(currentMenuArea, scanResult))
+            throw WaterMenuConfigCodec.DirectoryChanged();
         if (!TryResolveMenuBackgroundRegion(currentMenuArea, UsesWlMode(scanResult), out int backgroundOffset))
         {
             throw new InvalidOperationException(T(
@@ -4706,14 +4661,17 @@ public partial class Form1
             T("ui", "update_menu_background", "Update Background"),
             CountRewriteRangeProgressWorkBytes(rewriteRange, scanResult.Geometry),
             CountRewriteRangeProgressUnits(rewriteRange, scanResult.Geometry));
-        RewriteNorRange(protocol, (uint)rewriteStart, rewriteRange, scanResult.Geometry, menuBackgroundLabel, programmerKind);
+        RewriteNorRange(protocol, (uint)rewriteStart, rewriteRange, scanResult.Geometry, menuBackgroundLabel, programmerKind,
+            selectedBucket, edit.Cancellation.Token);
         CompleteGbaRomProgress(protocol);
+        if (selectedBucket == 0) edit.CompletedMenu = scanResult;
     }
 
     private async Task<bool> UpdateGbaMenuCoversAsync(
         WaterCartScanResult scanResult,
         IReadOnlyList<MenuItemConfigInfo> items,
         IReadOnlyList<Bitmap?> covers,
+        IReadOnlyList<bool> changedCovers,
         IReadOnlyDictionary<int, string> gameCodesByBucket)
     {
         string? portName = GetSelectedPortName();
@@ -4730,23 +4688,27 @@ public partial class Form1
             return false;
         }
 
-        GbaMenuCoverPackBuildResult build = await Task.Run(() =>
-            BuildStagedGbaCoverPack(items, covers, gameCodesByBucket));
-        AssignPackedCoverIndexes(items, covers);
-
+        var coverDevice = GetSelectedSerialPort();
+        var edit = await Task.Run(() => PrepareGbaCoverEdits(scanResult, items, covers, changedCovers, gameCodesByBucket));
+        if (!ReferenceEquals(scanResult, currentScanResult) || !HasActiveScanResult() ||
+            !Equals(coverDevice, GetSelectedSerialPort()))
+        {
+            AppendLog(T("error", "select_and_scan_first", "Please select and scan the current cart first."));
+            return false;
+        }
         ProgrammerKind programmerKind = GetRequiredSelectedProgrammerKind();
         SetBusy(true, T("status", "update_menu_covers_busy", "Saving menu covers..."));
         try
         {
-            byte[] menuArea = await Task.Run(() => UpdateGbaMenuCoversOnDevice(
+            var written = await Task.Run(() => UpdateGbaMenuCoversOnDevice(
                 portName,
                 programmerKind,
                 scanResult,
-                items,
-                build.PackData));
+                edit.Items,
+                edit.Pack));
 
-            var preview = GbaMenuFirstScreenPreviewCodec.Decode(menuArea, items);
-            scanResult.MenuConfig.Items = items.Select(WaterMenuConfigCodec.Clone).ToList();
+            var preview = GbaMenuFirstScreenPreviewCodec.Decode(written.MenuArea, written.Items);
+            scanResult.MenuConfig.Items = written.Items;
             foreach (var entry in scanResult.Entries.Where(entry => entry.MenuItem is not null))
                 entry.MenuItem = scanResult.MenuConfig.Items.FirstOrDefault(item => item.Index == entry.MenuItem!.Index);
             scanResult.GbaMenuFirstScreenPreview = preview;
@@ -4765,89 +4727,95 @@ public partial class Form1
         }
     }
 
-    private byte[] UpdateGbaMenuCoversOnDevice(
+    private (byte[] MenuArea, List<MenuItemConfigInfo> Items) UpdateGbaMenuCoversOnDevice(
         string portName,
         ProgrammerKind programmerKind,
         WaterCartScanResult scanResult,
         IReadOnlyList<MenuItemConfigInfo> items,
-        byte[] packData)
+        byte[]? packData)
     {
-        using var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
-        OpenProgrammerProtocol(protocol, programmerKind);
+        var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
+        using var edit = new LegacyCoverBankWindow.Edit(legacyCoverWindow, protocol, default);
+        int bucket = OpenProgrammerProtocol(protocol, programmerKind, coverScan: scanResult,
+            coverCancellation: programmerKind == ProgrammerKind.BeggarLegacy ? edit.Cancellation : null);
+        var result = WriteGbaCoverSectors(protocol, programmerKind, scanResult, items, packData, bucket, edit.Cancellation.Token);
+        if (programmerKind == ProgrammerKind.BeggarLegacy) edit.CompletedMenu = scanResult;
+        return result;
+    }
 
+    private (byte[] MenuArea, List<MenuItemConfigInfo> Items) WriteGbaCoverSectors(WaterDeviceProtocol protocol, ProgrammerKind programmerKind,
+        WaterCartScanResult scanResult, IReadOnlyList<MenuItemConfigInfo> items, byte[]? packData,
+        int selectedBucket, CancellationToken cancellationToken)
+    {
         int menuAreaLength = scanResult.MenuConfig.Status.ItemListAddress;
         int packOffset = scanResult.GbaMenuFirstScreenPreview.PackOffset;
         int allocatedPackSize = scanResult.GbaMenuFirstScreenPreview.PackSize;
         const int trailerSize = 16;
         const int trailerOffset = 0x0AFFF0;
         if (menuAreaLength <= trailerOffset + trailerSize ||
+            (long)menuAreaLength + scanResult.MenuConfig.Status.SectorSize > WaterCartScanner.BucketSizeBytes ||
             packOffset < 0 || allocatedPackSize != trailerOffset - packOffset ||
             allocatedPackSize <= 0)
         {
             throw new InvalidOperationException(T("error", "cover_pack_layout_invalid", "The current cover pack layout is invalid."));
         }
 
-        byte[] currentMenuArea = ReadRomRangeFromDevice(protocol, programmerKind, 0, menuAreaLength);
-        int newPackOffset = ResolveCoverPackOffset(
-            currentMenuArea,
-            packOffset,
-            packData.Length,
-            trailerOffset);
-        int newAllocatedPackSize = trailerOffset - newPackOffset;
-        int clearStart = Math.Min(packOffset, newPackOffset);
-        int clearLength = trailerOffset - clearStart;
-        Array.Fill(currentMenuArea, (byte)0, clearStart, clearLength);
-        Buffer.BlockCopy(packData, 0, currentMenuArea, newPackOffset, packData.Length);
-        "GCVT"u8.CopyTo(currentMenuArea.AsSpan(trailerOffset));
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(currentMenuArea.AsSpan(trailerOffset + 4), 1);
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(currentMenuArea.AsSpan(trailerOffset + 6), trailerSize);
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(currentMenuArea.AsSpan(trailerOffset + 8), (uint)newPackOffset);
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(currentMenuArea.AsSpan(trailerOffset + 12), (uint)newAllocatedPackSize);
-
-        List<MenuItemConfigInfo> updatedItems = items
-            .Select(WaterMenuConfigCodec.Clone)
-            .ToList();
-        if (currentMenuArea.Length >= WaterCartScanner.UniversalImageManifestOffset + WaterCartScanner.UniversalImageManifestSize &&
-            WaterCartScanner.TrySynchronizeUniversalImageManifestEntryCount(
-                currentMenuArea.AsSpan(
-                    WaterCartScanner.UniversalImageManifestOffset,
-                    WaterCartScanner.UniversalImageManifestSize),
-                updatedItems.Count,
-                out int previousManifestEntryCount) &&
-            previousManifestEntryCount != updatedItems.Count)
+        cancellationToken.ThrowIfCancellationRequested();
+        byte[] currentMenuArea = ReadRomRangeInWindow(protocol, programmerKind, 0, menuAreaLength, ref selectedBucket, cancellationToken);
+        // 使用本来就要读取的菜单数据识别窗口，串口重开后不凭旧布局向游戏区擦写。
+        bool legacyCover = programmerKind == ProgrammerKind.BeggarLegacy && protocol.IdentifiedProgrammer is null;
+        if (legacyCover &&
+            !GbaMenuFirstScreenPreviewCodec.MatchesCoverWindow(currentMenuArea, scanResult))
+            throw new InvalidOperationException(T("error", "cover_pack_layout_invalid", "The current cover pack layout is invalid."));
+        int sectorSize = scanResult.Geometry.SectorSizeBytes > 0
+            ? scanResult.Geometry.SectorSizeBytes : WaterWlMappingCodec.SectorSize;
+        List<(uint Address, byte[] Data, string Label)> sectors = [];
+        if (packData is not null)
         {
-            AppendLog(Tf(
-                "log",
-                "universal_image_entry_count_synced",
-                "Synchronized universal menu manifest entry count: {0} -> {1}.",
-                previousManifestEntryCount,
-                updatedItems.Count));
+            int offset = ResolveCoverPackOffset(currentMenuArea, packOffset, packData.Length, trailerOffset);
+            int clearStart = Math.Min(packOffset, offset);
+            Array.Clear(currentMenuArea, clearStart, trailerOffset - clearStart);
+            packData.CopyTo(currentMenuArea, offset);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(currentMenuArea.AsSpan(trailerOffset + 8), offset);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(currentMenuArea.AsSpan(trailerOffset + 12), trailerOffset - offset);
+            int start = AlignDown(clearStart, sectorSize);
+            int end = Math.Min(menuAreaLength, AlignUpToBoundary(trailerOffset + trailerSize, sectorSize));
+            sectors.AddRange(BuildNorSectorWriteBatch((uint)start, currentMenuArea[start..end], sectorSize,
+                T("value", "menu_cover_pack_label", "menu cover pack")));
         }
 
-        int sectorSize = scanResult.Geometry.SectorSizeBytes > 0
-            ? scanResult.Geometry.SectorSizeBytes
-            : WaterWlMappingCodec.SectorSize;
-        int rewriteStart = (clearStart / sectorSize) * sectorSize;
-        int rewriteEnd = AlignUpToBoundary(trailerOffset + trailerSize, sectorSize);
-        byte[] coverRange = currentMenuArea.AsSpan(rewriteStart, rewriteEnd - rewriteStart).ToArray();
-        byte[] itemListSector = WaterMenuConfigCodec.BuildItemListSector(
-            updatedItems,
-            scanResult.MenuConfig.Status.ItemListAddress,
-            scanResult.MenuConfig.Status.SectorSize);
-        List<(uint Address, byte[] Data, string Label)> sectors = BuildNorSectorWriteBatch(
-            (uint)rewriteStart,
-            coverRange,
-            sectorSize,
-            T("value", "menu_cover_pack_label", "menu cover pack"));
-        sectors.Add(((uint)scanResult.MenuConfig.Status.ItemListAddress, itemListSector, T("value", "itemlist_label", "itemlist")));
+        var original = scanResult.MenuConfig.Items;
+        var updatedItems = items.Select(WaterMenuConfigCodec.Clone).ToList();
+        if (items.Count != original.Count) throw new InvalidDataException(T("error", "cover_pack_layout_invalid", "The current cover pack layout is invalid."));
+        if (items.Where((item, i) => item.Title != original[i].Title || item.CoverIndex != original[i].CoverIndex ||
+            item.CoverFlags != original[i].CoverFlags).Any())
+        {
+            // 游戏表是读改写输入：保留当前卡的存档槽、隐藏组、保留字节和扇区剩余内容。
+            byte[] raw = ReadRomRangeInWindow(protocol, programmerKind, (uint)menuAreaLength,
+                scanResult.MenuConfig.Status.SectorSize, ref selectedBucket, cancellationToken);
+            updatedItems = WaterMenuConfigCodec.ReadEditDirectory(raw, menuAreaLength, original);
+            for (int i = 0; i < items.Count; i++)
+            {
+                int pos = i * WaterMenuConfigCodec.EntrySize;
+                var prior = original[i];
+                var live = updatedItems[i];
+                var edit = items[i];
+                if (edit.Title != prior.Title)
+                    WaterMenuConfigCodec.EditTitle(raw.AsSpan(pos), live, edit.Title);
+                if (edit.CoverIndex != prior.CoverIndex) raw[pos + 10] = live.CoverIndex = edit.CoverIndex;
+                if (edit.CoverFlags != prior.CoverFlags) raw[pos + 11] = live.CoverFlags = edit.CoverFlags;
+            }
+            sectors.Add(((uint)menuAreaLength, raw, T("value", "itemlist_label", "itemlist")));
+        }
 
         BeginMeasuredProgress(
             T("ui", "save_cover_changes", "Save Covers"),
             sectors.Sum(sector => CountRewriteSectorProgressWorkBytes(sector.Data, scanResult.Geometry)),
             sectors.Sum(sector => CountRewriteSectorProgressUnits(sector.Data)));
-        RewriteNorSectorBatch(protocol, sectors, scanResult.Geometry, programmerKind);
+        RewriteNorSectorBatch(protocol, sectors, scanResult.Geometry, programmerKind,
+            cancellationToken: cancellationToken, selectedBucket: legacyCover ? selectedBucket : -1);
         CompleteGbaRomProgress(protocol);
-        return currentMenuArea;
+        return (currentMenuArea, updatedItems);
     }
 
     private int ResolveCoverPackOffset(
@@ -5981,7 +5949,7 @@ public partial class Form1
         ProgrammerKind programmerKind,
         NorGeometryInfo geometry,
         int entryCount,
-        List<(uint Address, byte[] Data, string Label)> sectors)
+        List<(uint Address, byte[] Data, string Label)> sectors, ref int selectedBucket)
     {
         if (entryCount < 0)
         {
@@ -6003,7 +5971,7 @@ public partial class Form1
         int existingIndex = sectors.FindIndex(sector => sector.Address == manifestSectorAddress);
         byte[] manifestSector = existingIndex >= 0
             ? sectors[existingIndex].Data.ToArray()
-            : ReadRomRangeFromDevice(protocol, programmerKind, manifestSectorAddress, sectorSize);
+            : ReadRomRangeInWindow(protocol, programmerKind, manifestSectorAddress, sectorSize, ref selectedBucket);
         if (!WaterCartScanner.TrySynchronizeUniversalImageManifestEntryCount(
                 manifestSector.AsSpan(
                     manifestOffsetInSector,
@@ -6039,7 +6007,8 @@ public partial class Form1
         NorGeometryInfo geometry,
         ProgrammerKind programmerKind,
         bool emitLogs = true,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int selectedBucket = -1)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (sectors.Count == 0)
@@ -6079,7 +6048,8 @@ public partial class Form1
                 }
                 cancellationToken.ThrowIfCancellationRequested();
                 byte[] data = covered == sectorSize ? new byte[sectorSize] :
-                    ReadRomRangeFromDevice(protocol, programmerKind, address, sectorSize);
+                    selectedBucket < 0 ? ReadRomRangeFromDevice(protocol, programmerKind, address, sectorSize) :
+                    ReadRomRangeInWindow(protocol, programmerKind, address, sectorSize, ref selectedBucket, cancellationToken);
                 foreach (var piece in pieces) piece.Data.CopyTo(data.AsMemory(piece.Offset));
                 merged.Add((address, data, pieces[0].Label));
             }
@@ -6090,7 +6060,6 @@ public partial class Form1
         BeginMeasuredProgressPhase(sectors.Count, true, T("value", "progress_phase_erase", "Erase"));
 
         long erasePhaseStart = Stopwatch.GetTimestamp();
-        int selectedBucket = -1;
         try
         {
             foreach (var sector in sectors)

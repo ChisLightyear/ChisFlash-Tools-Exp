@@ -59,7 +59,7 @@ public static class WaterRomImportPlanner
         string? displayTitleOverride = null,
         int? plannedRomLengthBytes = null,
         byte? legacyMenuSaveTypeOverride = null,
-        WaterCartEntry? replacementTargetEntry = null)
+        WaterCartEntry? replacementTargetEntry = null, bool retainMappingSector = false)
     {
         ArgumentNullException.ThrowIfNull(scanResult);
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
@@ -87,7 +87,7 @@ public static class WaterRomImportPlanner
         {
             var replacement = scanResult.WlMapping.IsDetected
                 ? PlanWlReplacementImport(scanResult, filePath, romBytes, displayTitle, headerTitle, plannedRomLengthBytes, replacementTargetEntry)
-                : PlanLegacyReplacementImport(scanResult, filePath, romBytes, displayTitle, headerTitle, plannedRomLengthBytes, legacyMenuSaveTypeOverride, replacementTargetEntry);
+                : PlanLegacyReplacementImport(scanResult, filePath, romBytes, displayTitle, headerTitle, plannedRomLengthBytes, legacyMenuSaveTypeOverride, replacementTargetEntry, retainMappingSector);
             return ApplyChm1SaveSlot(scanResult, replacement, legacyMenuSaveTypeOverride, replacementTargetEntry);
         }
 
@@ -96,7 +96,7 @@ public static class WaterRomImportPlanner
             return ApplyChm1SaveSlot(scanResult, PlanWlImport(scanResult, filePath, romBytes, displayTitle, headerTitle, plannedRomLengthBytes), legacyMenuSaveTypeOverride, null);
         }
 
-        return ApplyChm1SaveSlot(scanResult, PlanLegacyImport(scanResult, filePath, romBytes, displayTitle, headerTitle, plannedRomLengthBytes, legacyMenuSaveTypeOverride), legacyMenuSaveTypeOverride, null);
+        return ApplyChm1SaveSlot(scanResult, PlanLegacyImport(scanResult, filePath, romBytes, displayTitle, headerTitle, plannedRomLengthBytes, legacyMenuSaveTypeOverride, retainMappingSector), legacyMenuSaveTypeOverride, null);
     }
 
     private static WaterRomImportPlan ApplyChm1SaveSlot(WaterCartScanResult scan, WaterRomImportPlan plan, byte? saveType, WaterCartEntry? replaced)
@@ -108,7 +108,7 @@ public static class WaterRomImportPlanner
             : plan.UsesWlMode ? saveType ?? replaced?.SaveType ?? 2 : plan.MenuItem.SaveType;
         bool needsSave = type != 0 && (replaced is null || replaced.SaveType is null or 0);
         byte index = plan.MenuItem.SaveIndex;
-        if (plan.UsesWlMode || (needsSave && replaced is not null))
+        if (plan.UsesWlMode)
         {
             int saveLimit = plan.UsesWlMode ? Chm1Layout.MappingOffset : Chm1Layout.BucketBytes;
             int slotCount = (saveLimit - scan.MenuConfig.Status.SaveAreaAddress) / Chm1Layout.SectorBytes;
@@ -175,6 +175,25 @@ public static class WaterRomImportPlanner
         ];
     }
 
+    internal static byte AllocateLegacySaveSlot(MenuFlashStatusInfo status, IReadOnlyList<MenuItemConfigInfo> items,
+        bool retainMappingSector, string title)
+    {
+        int limit = retainMappingSector ? WaterWlMappingCodec.Offset : WaterCartScanner.BucketSizeBytes;
+        int stride = status.SectorSize;
+        var used = items.Where(item => item.SaveType != 0).Select(item => item.SaveIndex).ToHashSet();
+        for (int slot = 0; stride > 0 && slot < 0xFF; slot++)
+        {
+            long start = status.SaveAreaAddress + (long)slot * stride;
+            if (start + stride > limit) break;
+            if (!used.Contains((byte)slot) && !items.Any(item =>
+                (long)item.RomOffsetBlocks * BlockSizeBytes < start + stride &&
+                (long)(item.RomOffsetBlocks + item.RomSizeBlocks) * BlockSizeBytes > start))
+                return (byte)slot;
+        }
+        throw new InvalidOperationException(LocalizedText.Tf("error", "legacy_mode_no_save_slot",
+            "No free legacy save slot remains for {0}.", title));
+    }
+
     private static WaterRomImportPlan PlanLegacyImport(
         WaterCartScanResult scanResult,
         string filePath,
@@ -182,7 +201,7 @@ public static class WaterRomImportPlanner
         string displayTitle,
         string headerTitle,
         int? plannedRomLengthBytes,
-        byte? legacyMenuSaveTypeOverride)
+        byte? legacyMenuSaveTypeOverride, bool retainMappingSector)
     {
         if (!scanResult.MenuConfig.IsDetected)
         {
@@ -217,13 +236,10 @@ public static class WaterRomImportPlanner
         bool[] usedSectors = new bool[sectorCount];
 
         MenuFlashStatusInfo status = scanResult.MenuConfig.Status;
-        int statusSector = status.StatusAddress / geometry.SectorSizeBytes;
-        int saveAreaStartSector = statusSector + 1;
+        int saveAreaStartSector = status.SaveAreaAddress / geometry.SectorSizeBytes;
         int systemReservedSectors = Math.Max(saveAreaStartSector, WaterCartScanner.BucketSizeBytes / geometry.SectorSizeBytes);
 
-        // Legacy save slots live between the status sector and the first 4 MiB game bucket.
-        // Reserve only the menu/head metadata area here; otherwise an empty-menu cart in
-        // battery/FRAM mode incorrectly looks like it has no free save slot or ROM space.
+        // ROM 按物理擦除扇区占位；存档按菜单记录的槽距计算地址，二者的扇区大小可以不同。
         MarkRange(usedSectors, 0, saveAreaStartSector);
 
         int highestSaveSector = systemReservedSectors;
@@ -231,9 +247,11 @@ public static class WaterRomImportPlanner
         {
             if (item.SaveType != 0)
             {
-                int saveSector = saveAreaStartSector + item.SaveIndex;
-                MarkRange(usedSectors, saveSector, 1);
-                highestSaveSector = Math.Max(highestSaveSector, saveSector + 1);
+                int saveAddress = checked(status.SaveAreaAddress + item.SaveIndex * status.SectorSize);
+                int firstSector = saveAddress / geometry.SectorSizeBytes;
+                int endSector = BytesToSector(checked(saveAddress + status.SectorSize), geometry.SectorSizeBytes);
+                MarkRange(usedSectors, firstSector, endSector - firstSector);
+                highestSaveSector = Math.Max(highestSaveSector, endSector);
             }
 
             int itemStartSector = BytesToSector(item.RomOffsetBlocks * BlockSizeBytes, geometry.SectorSizeBytes);
@@ -261,36 +279,8 @@ public static class WaterRomImportPlanner
             byte desiredSaveType = legacyMenuSaveTypeOverride ?? 2;
             if (desiredSaveType != 0)
             {
-                int allocatedSaveSector = saveAreaStartSector;
-                while (allocatedSaveSector < systemReservedSectors && usedSectors[allocatedSaveSector])
-                {
-                    allocatedSaveSector++;
-                }
-
-                if (allocatedSaveSector >= systemReservedSectors)
-                {
-                    throw new InvalidOperationException(
-                        LocalizedText.Tf(
-                            "error",
-                            "legacy_mode_no_save_slot",
-                            "No free legacy save slot remains for {0}.",
-                            displayTitle));
-                }
-
-                int resolvedSaveIndex = allocatedSaveSector - saveAreaStartSector;
-                if (resolvedSaveIndex < 0 || resolvedSaveIndex > byte.MaxValue)
-                {
-                    throw new InvalidOperationException(
-                        LocalizedText.Tf(
-                            "error",
-                            "legacy_mode_save_slot_out_of_range",
-                            "Legacy save slot index is out of range for {0}.",
-                            displayTitle));
-                }
-
-                MarkRange(usedSectors, allocatedSaveSector, 1);
+                saveIndex = AllocateLegacySaveSlot(status, scanResult.MenuConfig.Items, retainMappingSector, displayTitle);
                 saveType = desiredSaveType;
-                saveIndex = checked((byte)resolvedSaveIndex);
             }
         }
 
@@ -374,7 +364,7 @@ public static class WaterRomImportPlanner
         string headerTitle,
         int? plannedRomLengthBytes,
         byte? legacyMenuSaveTypeOverride,
-        WaterCartEntry replacementTargetEntry)
+        WaterCartEntry replacementTargetEntry, bool retainMappingSector)
     {
         if (!scanResult.MenuConfig.IsDetected)
         {
@@ -420,9 +410,9 @@ public static class WaterRomImportPlanner
         byte saveType = status.BatteryPresent
             ? (byte)(legacyMenuSaveTypeOverride ?? replacementTargetEntry.SaveType ?? 2)
             : (byte)0;
-        byte saveIndex = status.BatteryPresent && replacementTargetEntry.SaveIndex.HasValue
-            ? replacementTargetEntry.SaveIndex.Value
-            : (byte)0;
+        byte saveIndex = saveType == 0 ? (byte)0 :
+            replacementTargetEntry.SaveType is > 0 && replacementTargetEntry.SaveIndex is byte existingSlot ? existingSlot :
+            AllocateLegacySaveSlot(status, scanResult.MenuConfig.Items, retainMappingSector, displayTitle);
 
         uint startAddress = replacementTargetEntry.MenuItem is { } originalMenuItem
             ? checked((uint)originalMenuItem.RomOffsetBlocks * BlockSizeBytes)

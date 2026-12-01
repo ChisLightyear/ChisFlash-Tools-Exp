@@ -134,9 +134,16 @@ internal static class GbcFontService
         return fallback;
     }
 
+    private static string ExternalFontBaseDirectory =>
+#if CLIENT_SINGLE_EXE
+        Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
+#else
+        AppContext.BaseDirectory;
+#endif
+
     public static string GetBuiltInFontsDirectory()
     {
-        var directory = Path.Combine(AppContext.BaseDirectory, BuiltInFontsRelativeDirectory);
+        var directory = Path.Combine(ExternalFontBaseDirectory, BuiltInFontsRelativeDirectory);
         Directory.CreateDirectory(directory);
         return directory;
     }
@@ -145,10 +152,11 @@ internal static class GbcFontService
 
     public static IReadOnlyList<GbcBuiltInFontOption> GetBuiltInFontOptions()
     {
-        var directory = GetBuiltInFontsDirectory();
-        var options = Directory
-            .EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly)
+        var options = EnumerateBuiltInFontDirectories()
+            .Where(Directory.Exists)
+            .SelectMany(directory => Directory.EnumerateFiles(directory, "*", SearchOption.TopDirectoryOnly))
             .Where(IsSupportedChineseFont)
+            .DistinctBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
             .Select(path => new GbcBuiltInFontOption(
                 Path.GetFileName(path),
                 GetBuiltInFontDisplayName(Path.GetFileName(path)),
@@ -204,10 +212,10 @@ internal static class GbcFontService
 
     public static GbcFontBitmapFormat DetectBitmapFormat(string fontPath)
     {
-        var glyphSizePx = DetectGlyphSizePx(fontPath);
+        var glyphSizePx = ResolveMenuGlyphSizePx(fontPath);
         if (!IsSupportedBuiltInFontFileName(Path.GetFileName(fontPath)) || glyphSizePx != LargeGlyphSize)
         {
-            throw new InvalidOperationException("GBC Chinese menus require a 12px font. 8px and unspecified font sizes are not supported.");
+            throw new InvalidOperationException("Select a TTF font, a 12px OTF font, or a 12px BDF font for the GBC Chinese menu.");
         }
         var rowBytes = (glyphSizePx + 7) / 8;
         return new GbcFontBitmapFormat(glyphSizePx, glyphSizePx * rowBytes);
@@ -320,9 +328,18 @@ internal static class GbcFontService
         return glyph;
     }
 
-    private static IEnumerable<string> EnumerateSearchBasePaths()
+    private static IEnumerable<string> EnumerateBuiltInFontDirectories()
     {
         yield return GetBuiltInFontsDirectory();
+        yield return Path.Combine(ExternalFontBaseDirectory, "fonts");
+        if (!string.Equals(Path.TrimEndingDirectorySeparator(ExternalFontBaseDirectory),
+            Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), StringComparison.OrdinalIgnoreCase))
+            yield return Path.Combine(AppContext.BaseDirectory, BuiltInFontsRelativeDirectory);
+    }
+
+    private static IEnumerable<string> EnumerateSearchBasePaths()
+    {
+        foreach (var directory in EnumerateBuiltInFontDirectories()) yield return directory;
         yield return AppContext.BaseDirectory;
         yield return Directory.GetCurrentDirectory();
     }
@@ -409,7 +426,7 @@ internal static class GbcFontService
 
         try
         {
-            return DetectGlyphSizePx(path) == LargeGlyphSize;
+            return ResolveMenuGlyphSizePx(path) == LargeGlyphSize;
         }
         catch (IOException)
         {
@@ -461,8 +478,12 @@ internal static class GbcFontService
         }
     }
 
-    private static int DetectGlyphSizePx(string fontPath)
+    private static int ResolveMenuGlyphSizePx(string fontPath)
     {
+        // TTF 按菜单的字格大小光栅化，文件名中的字号不参与筛选。
+        if (string.Equals(Path.GetExtension(fontPath), ".ttf", StringComparison.OrdinalIgnoreCase))
+            return LargeGlyphSize;
+
         if (!string.IsNullOrWhiteSpace(fontPath) &&
             fontPath.EndsWith(".bdf", StringComparison.OrdinalIgnoreCase))
         {

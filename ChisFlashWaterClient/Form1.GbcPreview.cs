@@ -117,7 +117,7 @@ public partial class Form1
             previous?.Dispose();
             try
             {
-                picture.Image = RenderGbcPreviewImage(BuildGbcWorkspacePreviewModel(), 2);
+                picture.Image = RenderWorkspaceGbcPreviewImage(2);
                 SetMenuBackgroundPreviewState((Image)picture.Image.Clone(), true);
                 hint.Text = IsSelectedGbcMenuChinese()
                     ? T("ui", "gbc_preview_settings_hint", "Changes are previewed immediately and will be used the next time you burn or update the menu.")

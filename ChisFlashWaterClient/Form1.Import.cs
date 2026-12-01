@@ -40,8 +40,8 @@ public partial class Form1
         public byte[]? MenuHeaderSector { get; set; }
         public string? MenuHeaderTitle { get; set; }
         public byte[]? StatusSector { get; set; }
-        public WaterWlMappingInfo? WlMapping { get; init; }
-        public byte[]? MappingSector { get; init; }
+        public WaterWlMappingInfo? WlMapping { get; set; }
+        public byte[]? MappingSector { get; set; }
     }
 
     private sealed class WorkspaceHeadAreaRewritePlan
@@ -1156,7 +1156,8 @@ public partial class Form1
                 workspaceSnapshot,
                 burnProfileMode);
 
-            foreach (WorkspaceListRow row in workspaceSnapshot.OrderBy(row => row.CartEntry is null))
+            foreach (WorkspaceListRow row in workspaceSnapshot.OrderBy(row => row.CartEntry is null)
+                         .ThenBy(row => row.CartEntry?.SaveType is not > 0))
             {
                 if (!row.IsPending || row.PendingItem is null)
                 {
@@ -1174,7 +1175,7 @@ public partial class Form1
                     GetWorkspaceRowDisplayTitle(row),
                     plannedRomLengthBytes,
                     legacyMenuSaveTypeOverride,
-                    row.CartEntry);
+                    row.CartEntry, currentScanResult.WlMapping.IsDetected && !HasPendingGbaWorkspaceClear());
                 plannedScan = RebuildImportedScanResult(plannedScan, plan, string.Empty);
             }
 
@@ -1657,8 +1658,15 @@ public partial class Form1
         PendingRomImportItem? singleGbcRom = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
-        OpenProgrammerProtocol(protocol, programmerKind);
+        bool menuEdit = initialScan.MenuConfig.IsDetected && !initialScan.IsBeggarMaxGbcMode &&
+            !UsesWaterLinkTargetMode(burnProfileMode) && gbaDraftMenu is null &&
+            !HasPendingGbaWorkspaceClear() && workspaceSnapshot.All(row => row.PendingItem is null && row.CartEntry?.MenuItem is not null);
+        var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
+        using var regularConnection = menuEdit ? null : protocol;
+        using var edit = menuEdit ? new LegacyCoverBankWindow.Edit(legacyCoverWindow, protocol, cancellationToken) : null;
+        if (edit is not null) cancellationToken = edit.Cancellation.Token;
+        int selectedBucket = OpenProgrammerProtocol(protocol, programmerKind, coverScan: menuEdit ? initialScan : null,
+            coverCancellation: edit?.Cancellation);
         cancellationToken.ThrowIfCancellationRequested();
 
         if (initialScan.IsBeggarMaxGbcMode)
@@ -1690,7 +1698,8 @@ public partial class Form1
         Dictionary<PendingRomImportItem, PendingRomPreparation> pendingPreparations = new();
 
         // 先确定原地替换保留的区块，新增游戏才可以使用释放出来的空间。
-        foreach (int rowIndex in Enumerable.Range(0, workspaceSnapshot.Count).OrderBy(index => workspaceSnapshot[index].CartEntry is null))
+        foreach (int rowIndex in Enumerable.Range(0, workspaceSnapshot.Count).OrderBy(index => workspaceSnapshot[index].CartEntry is null)
+                     .ThenBy(index => workspaceSnapshot[index].CartEntry?.SaveType is not > 0))
         {
             WorkspaceListRow row = workspaceSnapshot[rowIndex];
             if (!row.IsPending || row.PendingItem is null)
@@ -1714,7 +1723,7 @@ public partial class Form1
                 GetWorkspaceRowDisplayTitle(row),
                 plannedRomLengthBytes,
                 legacyMenuSaveTypeOverride,
-                row.CartEntry);
+                row.CartEntry, initialScan.WlMapping.IsDetected && !HasPendingGbaWorkspaceClear());
             LogImportPlan(plan, rowIndex + 1);
             plannedImports.Add(new PlannedWorkspaceImport
             {
@@ -1745,6 +1754,11 @@ public partial class Form1
         WorkspaceMetadataPlan metadataPlan = BuildWorkspaceMetadataPlan(initialScan, workspaceSnapshot, plannedImports, burnProfileMode);
         WorkspaceHeadAreaRewritePlan? headAreaRewritePlan = HasPendingGbaWorkspaceClear() && gbaDraftMenu is null ? null :
             BuildWorkspaceHeadAreaRewritePlan(initialScan, plannedImports, metadataPlan, burnProfileMode, gbaMenuSelection);
+        if (!HasPendingGbaWorkspaceClear())
+            SyncRetainedGbaLaunchMapping(initialScan.WlMapping, metadataPlan, headAreaRewritePlan);
+        if (menuEdit && initialScan.MenuConfig.IsDetected && headAreaRewritePlan is null)
+            PrepareRetainedMenuDirectory(protocol, programmerKind, initialScan, workspaceSnapshot, metadataPlan,
+                ref selectedBucket, cancellationToken);
         PrepareWorkspaceGbaCovers(protocol, programmerKind, initialScan, workspaceSnapshot, metadataPlan, headAreaRewritePlan);
         if (headAreaRewritePlan is null && GetInstalledGbaMenuTitleDraft(initialScan) is { } titleDraft)
         {
@@ -1752,8 +1766,11 @@ public partial class Form1
             if (coverSector >= 0)
                 GbaRomHeaderTitle.Write(metadataPlan.CoverSectors[coverSector].Data, titleDraft);
             else
-                metadataPlan.MenuHeaderSector = ReadGbaRomTitleSector(protocol, programmerKind, 0,
-                    initialScan.Geometry.SectorSizeBytes, titleDraft);
+            {
+                metadataPlan.MenuHeaderSector = ReadRomRangeInWindow(protocol, programmerKind, 0,
+                    initialScan.Geometry.SectorSizeBytes, ref selectedBucket);
+                UpdateGbaRomTitleSector(metadataPlan.MenuHeaderSector, titleDraft);
+            }
             metadataPlan.MenuHeaderTitle = titleDraft;
         }
         ProgramWorkspaceImportBatch(
@@ -1765,8 +1782,11 @@ public partial class Form1
             pendingPreparations,
             headAreaRewritePlan,
             burnProfileMode,
-            cancellationToken);
-        return BuildImportedScanResult(liveScan, metadataPlan, headAreaRewritePlan);
+            cancellationToken, selectedBucket);
+        var refreshed = BuildImportedScanResult(liveScan, metadataPlan, headAreaRewritePlan);
+        if (edit is not null && headAreaRewritePlan is null && programmerKind == ProgrammerKind.BeggarLegacy)
+            edit.CompletedMenu = refreshed;
+        return refreshed;
     }
 
     private WaterCartScanResult BuildWorkspacePlanningScanResult(
@@ -1982,6 +2002,23 @@ public partial class Form1
                !string.Equals(item.SourceImportKey, item.FilePath, StringComparison.OrdinalIgnoreCase);
     }
 
+    private static void SyncRetainedGbaLaunchMapping(WaterWlMappingInfo existing, WorkspaceMetadataPlan metadata,
+        WorkspaceHeadAreaRewritePlan? head)
+    {
+        // 普通卡按连续地址分配 ROM。增量写入或有电池的头部更新会保留卡上的 WLMI，菜单仍按槽号使用它。
+        if (!existing.IsDetected || metadata.WlMapping is not null || head is not null && !metadata.MenuConfig.Status.BatteryPresent)
+            return;
+
+        var mapping = WaterMagicUpgradeBuilder.AlignContiguousLaunchMapping(metadata.MenuConfig, existing);
+        metadata.WlMapping = mapping;
+        if (ReferenceEquals(mapping, existing))
+            return;
+
+        metadata.MappingSector = mapping.RawSector;
+        if (head is not null)
+            mapping.RawSector.CopyTo(head.HeadAreaImage, WaterWlMappingCodec.Offset);
+    }
+
     private static string ResolveMenuHeaderTitle(byte[] menuRomBytes, string fallbackTitle)
     {
         string title = WaterMenuConfigCodec.NormalizeTitle(WaterCartScanner.DecodeGbaHeaderTitle(menuRomBytes));
@@ -1997,7 +2034,7 @@ public partial class Form1
         IReadOnlyDictionary<PendingRomImportItem, PendingRomPreparation> pendingPreparations,
         WorkspaceHeadAreaRewritePlan? headAreaRewritePlan,
         BurnProfileMode burnProfileMode,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, int selectedBucket = -1)
     {
         cancellationToken.ThrowIfCancellationRequested();
         PrepareWorkspaceImportWriteSegments(plannedImports, pendingPreparations, scanResult.Geometry, cancellationToken);
@@ -2009,15 +2046,16 @@ public partial class Form1
             metadataPlan.StatusSector = GbaWorkspaceClearPlan.PreserveStatusSector(originalStatus, updatedStatus);
         }
 
+        bool writeHeadMapping = metadataPlan.MappingSector is not null;
         long totalBytes = plannedImports.Sum(import => import.WriteSegments.Sum(segment => CountSegmentProgressWorkBytes(segment, scanResult.Geometry)))
             + (long)clearSectors.Length * scanResult.Geometry.SectorSizeBytes
             + (headAreaRewritePlan is not null
-                ? CountMenuHeadWriteWorkBytes(headAreaRewritePlan.HeadAreaImage, scanResult.Geometry, metadataPlan.MenuConfig.Status, headAreaRewritePlan.UsesWlMode, headAreaRewritePlan.HeadAreaLabel)
+                ? CountMenuHeadWriteWorkBytes(headAreaRewritePlan.HeadAreaImage, scanResult.Geometry, metadataPlan.MenuConfig.Status, writeHeadMapping, headAreaRewritePlan.HeadAreaLabel)
                 : CountWorkspaceMetadataPlanWorkBytes(metadataPlan, scanResult.Geometry));
         int totalSectors = plannedImports.Sum(import => import.WriteSegments.Sum(segment => CountSegmentProgressUnits(segment, scanResult.Geometry)))
             + clearSectors.Length
             + (headAreaRewritePlan is not null
-                ? CountMenuHeadWriteUnits(headAreaRewritePlan.HeadAreaImage, scanResult.Geometry, metadataPlan.MenuConfig.Status, headAreaRewritePlan.UsesWlMode, headAreaRewritePlan.HeadAreaLabel)
+                ? CountMenuHeadWriteUnits(headAreaRewritePlan.HeadAreaImage, scanResult.Geometry, metadataPlan.MenuConfig.Status, writeHeadMapping, headAreaRewritePlan.HeadAreaLabel)
                 : CountWorkspaceMetadataPlanUnits(metadataPlan));
         string operationTitle = plannedImports.Count == 0
             ? T("value", "import_progress_title_metadata", "Apply Workspace Changes")
@@ -2030,6 +2068,10 @@ public partial class Form1
             UseDirectGbaWorkspaceErase(scanResult, burnProfileMode), cancellationToken,
             removedGbaGames.Count > 0 && !HasPendingGbaWorkspaceClear()
                 ? ShellText("清除游戏启动头", "Clear game boot headers") : null);
+        if (clearSectors.Length > 0 && programmerKind == ProgrammerKind.BeggarLegacy &&
+            !UseDirectGbaWorkspaceErase(scanResult, burnProfileMode))
+            selectedBucket = 0; // 擦除返回前已经成功恢复 bank 0。
+        if (plannedImports.Count > 0) selectedBucket = -1;
 
         foreach (PlannedWorkspaceImport import in plannedImports
                      .OrderBy(item =>
@@ -2071,7 +2113,7 @@ public partial class Form1
                 scanResult.Geometry,
                 headAreaRewritePlan.HeadAreaImage,
                 metadataPlan.MenuConfig.Status,
-                headAreaRewritePlan.UsesWlMode,
+                writeHeadMapping,
                 headAreaRewritePlan.HeadAreaLabel,
                 cancellationToken);
             CompleteGbaRomProgress(protocol);
@@ -2085,7 +2127,7 @@ public partial class Form1
             scanResult.Geometry,
             metadataPlan,
             T("value", "final_metadata_label", "final metadata"),
-            cancellationToken);
+            cancellationToken, selectedBucket);
 
         CompleteGbaRomProgress(protocol);
     }
@@ -2133,15 +2175,13 @@ public partial class Form1
         NorGeometryInfo geometry,
         WorkspaceMetadataPlan metadataPlan,
         string phaseLabel,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, int selectedBucket = -1)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        AppendLog(Tf(
-            "log",
-            "write_status_sector",
-            "Write status sector: 0x{0:X6}-0x{1:X6}",
-            metadataPlan.MenuConfig.Status.StatusAddress,
-            metadataPlan.MenuConfig.Status.StatusAddress + metadataPlan.MenuConfig.Status.SectorSize - 1));
+        if (metadataPlan.StatusSector is not null)
+            AppendLog(Tf("log", "write_status_sector", "Write status sector: 0x{0:X6}-0x{1:X6}",
+                metadataPlan.MenuConfig.Status.StatusAddress,
+                metadataPlan.MenuConfig.Status.StatusAddress + metadataPlan.MenuConfig.Status.SectorSize - 1));
 
         AppendLog(Tf(
             "log",
@@ -2168,14 +2208,14 @@ public partial class Form1
             programmerKind,
             geometry,
             metadataPlan.MenuConfig.ItemCount,
-            sectors);
+            sectors, ref selectedBucket);
 
         RewriteNorSectorBatch(
             protocol,
             sectors,
             geometry,
             programmerKind,
-            cancellationToken: cancellationToken);
+            cancellationToken: cancellationToken, selectedBucket: selectedBucket);
     }
 
     private void PrepareWorkspaceImportWriteSegments(
@@ -2298,10 +2338,8 @@ public partial class Form1
         if (UsesChm1Mode(burnProfileMode) && !status.BatteryPresent)
             foreach (var item in indexedItems) { item.SaveType = 0; item.SaveIndex = 0; }
 
-        if (!usesWlMode && status.BatteryPresent)
-        {
-            NormalizeLegacyWorkspaceSaveSlots(indexedItems, initialScan.Geometry, status);
-        }
+        if (!preserveConfig && initialScan.MenuConfig.IsDetected && (!usesWlMode || UsesChm1Mode(burnProfileMode)))
+            UpdateWorkspaceLastBoot(initialScan.MenuConfig, status, workspaceSnapshot, indexedItems);
 
         WaterMenuConfigInfo menuConfig = new()
         {
@@ -2385,42 +2423,85 @@ public partial class Form1
             SramBankType = source.SramBankType,
         };
 
-    private static void NormalizeLegacyWorkspaceSaveSlots(
-        IReadOnlyList<MenuItemConfigInfo> indexedItems,
-        NorGeometryInfo geometry,
-        MenuFlashStatusInfo status)
+    private void PrepareRetainedMenuDirectory(WaterDeviceProtocol protocol, ProgrammerKind kind, WaterCartScanResult scan,
+        IReadOnlyList<WorkspaceListRow> rows, WorkspaceMetadataPlan plan, ref int bucket, CancellationToken token)
     {
-        if (geometry.SectorSizeBytes <= 0)
+        var status = plan.MenuConfig.Status;
+        var old = scan.MenuConfig;
+        byte[] raw = ReadRomRangeInWindow(protocol, kind, (uint)status.ItemListAddress, status.SectorSize, ref bucket, token);
+        var live = WaterMenuConfigCodec.ReadEditDirectory(raw, status.ItemListAddress, old.Items);
+        byte[] directory = raw.ToArray();
+        directory.AsSpan(0, live.Count * WaterMenuConfigCodec.EntrySize).Fill(0xff);
+        var retained = rows.Where(row => row.CartEntry is not null).ToList();
+        if (retained.Count != plan.MenuConfig.Items.Count) throw WaterMenuConfigCodec.DirectoryChanged();
+        bool reordered = retained.Count != live.Count;
+        for (int i = 0; i < retained.Count; i++)
         {
-            throw new InvalidOperationException(
-                LocalizedText.T("error", "legacy_itemlist_invalid", "Legacy itemlist address is invalid."));
+            int source = retained[i].CartEntry!.MenuItem?.Index ?? -1;
+            if ((uint)source >= live.Count) throw WaterMenuConfigCodec.DirectoryChanged();
+            reordered |= source != i;
+            var planned = plan.MenuConfig.Items[i];
+            var item = WaterMenuConfigCodec.Clone(live[source]);
+            item.Index = planned.Index;
+            item.EntryAddress = planned.EntryAddress;
+            plan.MenuConfig.Items[i] = item;
+            var field = directory.AsSpan(i * WaterMenuConfigCodec.EntrySize, WaterMenuConfigCodec.EntrySize);
+            raw.AsSpan(source * WaterMenuConfigCodec.EntrySize, field.Length).CopyTo(field);
+            // 实卡的槽号属于该游戏；改顺序时连同该条目的其他字段原样移动。
+            if (!status.BatteryPresent)
+            {
+                item.SaveType = planned.SaveType;
+                item.SaveIndex = planned.SaveIndex;
+            }
+            field[6] = item.SaveType;
+            field[7] = item.SaveIndex;
+            if (planned.Title != old.Items[source].Title) WaterMenuConfigCodec.EditTitle(field, item, planned.Title);
         }
-
-        int maxSaveSlotCount = Math.Max(
-            0,
-            (WaterCartScanner.BucketSizeBytes / geometry.SectorSizeBytes) -
-            ((status.StatusAddress / geometry.SectorSizeBytes) + 1));
-
-        foreach (MenuItemConfigInfo item in indexedItems)
+        plan.ItemListSector = directory;
+        if (!reordered && status.BatteryPresent == old.Status.BatteryPresent)
         {
-            if (item.SaveType == 0)
-            {
-                item.SaveIndex = 0;
-                continue;
-            }
-
-            if (item.Index < 0 || item.Index > byte.MaxValue || item.Index >= maxSaveSlotCount)
-            {
-                throw new InvalidOperationException(
-                    LocalizedText.Tf(
-                        "error",
-                        "legacy_mode_save_slot_out_of_range",
-                        "Legacy save slot index is out of range for {0}.",
-                        item.Title));
-            }
-
-            item.SaveIndex = checked((byte)item.Index);
+            plan.StatusSector = null;
+            return;
         }
+        // 修改游标/活动存档关联时只改状态头，保留菜单自己的设置。
+        byte[] state = ReadRomRangeInWindow(protocol, kind, (uint)status.StatusAddress, status.SectorSize, ref bucket, token);
+        if (!WaterCartScanner.TryDecodeMenuFlashStatus(state, status.StatusAddress, status.SectorSize, out var previous))
+            throw WaterMenuConfigCodec.DirectoryChanged();
+        status.Version = previous.Version;
+        status.SramBankType = previous.SramBankType;
+        status.LastBootSaveIndex = status.BatteryPresent ? previous.LastBootSaveIndex : (byte)0xff;
+        status.LastBootSaveType = status.BatteryPresent ? previous.LastBootSaveType : (byte)0;
+        UpdateWorkspaceLastBoot(new WaterMenuConfigInfo { Items = live, Status = previous }, status, rows, plan.MenuConfig.Items);
+        state[5] = status.BatteryPresent ? (byte)1 : (byte)0;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(state.AsSpan(6), status.LastBootMenuIndex);
+        state[8] = status.LastBootSaveIndex;
+        state[9] = status.LastBootSaveType;
+        plan.StatusSector = state;
+    }
+
+    private static void UpdateWorkspaceLastBoot(WaterMenuConfigInfo original, MenuFlashStatusInfo status,
+        IReadOnlyList<WorkspaceListRow> rows, IReadOnlyList<MenuItemConfigInfo> items)
+    {
+        var last = WaterMenuConfigCodec.FindLastBootItem(original);
+        int index = 0;
+        foreach (var row in rows)
+        {
+            if (row.CartEntry is null && row.PendingItem is null) continue;
+            if (last is not null && row.CartEntry?.MenuItem?.Index == last.Index)
+            {
+                status.LastBootMenuIndex = (ushort)WaterMenuConfigCodec.IndexWithinGroup(items, index);
+                if (items[index].SaveType == 0 || items[index].SaveIndex != original.Status.LastBootSaveIndex)
+                {
+                    status.LastBootSaveType = 0;
+                    status.LastBootSaveIndex = 0xFF;
+                }
+                return;
+            }
+            index++;
+        }
+        status.LastBootMenuIndex = 0xFFFF;
+        status.LastBootSaveIndex = 0xFF;
+        status.LastBootSaveType = 0;
     }
 
     private MenuFlashStatusInfo CreateWorkspaceStatusForBurn(

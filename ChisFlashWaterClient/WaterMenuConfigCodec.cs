@@ -67,6 +67,57 @@ public static class WaterMenuConfigCodec
         return result;
     }
 
+    internal static int IndexWithinGroup(IReadOnlyList<MenuItemConfigInfo> items, int index)
+    {
+        int first = index;
+        while (first > 0 && items[first - 1].HiddenKeysMask == items[index].HiddenKeysMask) first--;
+        return index - first;
+    }
+
+    internal static List<MenuItemConfigInfo> ReadEditDirectory(byte[] sector, int address, IReadOnlyList<MenuItemConfigInfo> original)
+    {
+        List<MenuItemConfigInfo> live = [];
+        foreach (var item in original)
+        {
+            if (!WaterCartScanner.TryDecodeMenuItemConfig(sector, live.Count * EntrySize, address, live.Count, out var entry) ||
+                entry.RomOffsetBlocks != item.RomOffsetBlocks || entry.RomSizeBlocks != item.RomSizeBlocks ||
+                entry.HiddenKeysMask != item.HiddenKeysMask || entry.CoverIndex != item.CoverIndex || entry.CoverFlags != item.CoverFlags)
+                throw DirectoryChanged();
+            live.Add(entry);
+        }
+        int next = live.Count * EntrySize;
+        if (live.Count < MaxEntries && next + EntrySize <= sector.Length &&
+            WaterCartScanner.TryDecodeMenuItemConfig(sector, next, address, live.Count, out _)) throw DirectoryChanged();
+        return live;
+    }
+
+    internal static InvalidDataException DirectoryChanged() => new(LocalizedText.T(
+        "error", "cover_directory_changed", "The game directory changed. Analyze the cartridge again."));
+
+    internal static void EditTitle(Span<byte> entry, MenuItemConfigInfo item, string title)
+    {
+        item.Title = NormalizeTitle(title);
+        entry[1] = item.TitleLength = (byte)item.Title.Length;
+        var field = entry.Slice(0x10, 0x60);
+        field.Clear();
+        Encoding.Unicode.GetBytes(item.Title, field);
+    }
+
+    internal static MenuItemConfigInfo? FindLastBootItem(WaterMenuConfigInfo menu)
+    {
+        var status = menu.Status;
+        if (status.LastBootMenuIndex == 0xFFFF) return null;
+        // 菜单记的是组内行号。有活动存档时，存档槽可区分不同行组中的同一行号。
+        bool hasSave = status.LastBootSaveType != 0 && status.LastBootSaveIndex != 0xFF;
+        for (int i = 0; i < menu.Items.Count; i++)
+        {
+            var item = menu.Items[i];
+            if ((!hasSave || item.SaveType != 0 && item.SaveIndex == status.LastBootSaveIndex) &&
+                IndexWithinGroup(menu.Items, i) == status.LastBootMenuIndex) return item;
+        }
+        return null;
+    }
+
     public static byte[] EncodeMenuItem(MenuItemConfigInfo item)
     {
         ArgumentNullException.ThrowIfNull(item);

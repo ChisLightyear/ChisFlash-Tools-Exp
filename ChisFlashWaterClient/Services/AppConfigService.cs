@@ -14,7 +14,7 @@ public static class AppConfigService
     internal static string ConfigPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChisFlashWaterClient", ConfigFileName);
 #else
-    private static string ConfigPath => Path.Combine(AppContext.BaseDirectory, ConfigFileName);
+    internal static string ConfigPath => Path.Combine(AppContext.BaseDirectory, ConfigFileName);
 #endif
 
     public static string LoadLastProgrammerPort() => IniDocument.Load(ConfigPath).Get(UiSection, "last_programmer_port", string.Empty);
@@ -53,6 +53,16 @@ public static class AppConfigService
 
     internal static bool HasSeenReleaseNotes(string version) =>
         IniDocument.Load(ConfigPath).Get(ReleaseNotesSection, version) == "true";
+
+    internal static bool LoadClientAutoUpdate() =>
+        !IniDocument.Load(ConfigPath).Get(UiSection, "auto_update_client", "true").Equals("false", StringComparison.OrdinalIgnoreCase);
+
+    internal static void SaveClientAutoUpdate(bool enabled)
+    {
+        var document = IniDocument.Load(ConfigPath);
+        document.Set(UiSection, "auto_update_client", enabled ? "true" : "false");
+        document.Save(ConfigPath);
+    }
 
     internal static void MarkReleaseNotesSeen(string version)
     {

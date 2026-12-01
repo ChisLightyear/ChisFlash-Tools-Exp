@@ -267,6 +267,7 @@ public static class WaterCartScanner
             standardWaterLinkId = WaterDeviceProtocol.GetStandardWaterLinkId(identifier);
         }
         if (isChm1) log?.Invoke(T("log", "chm1_detected", "Standalone 01G/02G fragment management cartridge detected."));
+        if (isChwq || standardWaterLinkId is not null) device.BankSaveRestore = null;
 
         geometry.IsS70Gl02GsDualDie = IsS70Gl02GsDualDieNorId(norId);
         string? recognizedChipName = GetChipName(norId, geometry.DeviceSizeBytes, geometry.BufferWriteBytes);
@@ -2505,6 +2506,39 @@ public static class WaterCartScanner
                wlMapping.Header.Magic == WaterWlMappingCodec.Magic;
     }
 
+    // 存档传输只需要菜单布局、游戏目录和活动槽；沿用分析已有的解析器。
+    internal static WaterMenuConfigInfo ReadCurrentSaveMenu(WaterDeviceProtocol device, WaterCartScanResult scanned)
+    {
+        var known = scanned.MenuConfig.Status;
+        int directory = known.ItemListAddress, address = known.StatusAddress, size = known.SectorSize;
+        byte[] manifest = new byte[UniversalImageManifestSize];
+        byte[] map = new byte[WaterWlMappingCodec.HeaderSize];
+        if (!device.TryReadRom(UniversalImageManifestOffset, manifest, LegacyBeggarTimeoutMs) ||
+            !device.TryReadRom(WaterWlMappingCodec.Offset, map, LegacyBeggarTimeoutMs)) throw WaterMenuConfigCodec.DirectoryChanged();
+        int saveBase = checked(address + size);
+        if (BinaryPrimitives.ReadUInt32LittleEndian(manifest) == UniversalImageManifestMagic)
+        {
+            if (!TryDecodeUniversalImageManifest(manifest, out var layout) || layout is null)
+                throw WaterMenuConfigCodec.DirectoryChanged();
+            directory = layout.ItemListOffset;
+            address = layout.StatusOffset;
+            size = layout.StatusSize;
+            saveBase = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(manifest.AsSpan(28)));
+        }
+        bool localMap = WaterWlMappingCodec.TryReadHeader(map, out var header) && header.Magic == WaterWlMappingCodec.Magic &&
+            header.Version == WaterWlMappingCodec.Version && (header.Flags & GbaMultiMenuBuilder.Services.Chm1Layout.LocalSaveFlag) != 0;
+        if (localMap) saveBase = GbaMultiMenuBuilder.Services.Chm1Layout.SaveAreaOffset;
+        if (directory != known.ItemListAddress || address != known.StatusAddress || size != known.SectorSize ||
+            saveBase != known.SaveAreaAddress || localMap != scanned.UsesChm1Layout) throw WaterMenuConfigCodec.DirectoryChanged();
+        byte[] rawStatus = new byte[16];
+        if (!device.TryReadRom((uint)address, rawStatus, LegacyBeggarTimeoutMs) ||
+            !TryDecodeMenuFlashStatus(rawStatus, address, size, out var status) || !status.BatteryPresent ||
+            !TryReadMenuItems(device, directory, out var items, LegacyBeggarTimeoutMs)) throw WaterMenuConfigCodec.DirectoryChanged();
+        status.ExplicitItemListAddress = directory;
+        status.ExplicitSaveAreaAddress = saveBase;
+        return new WaterMenuConfigInfo { IsDetected = true, Status = status, Items = items };
+    }
+
     private static WaterMenuConfigInfo? ReadUniversalImageMenuConfig(
         WaterDeviceProtocol device,
         HashSet<int> knownGameStartBuckets,
@@ -2994,14 +3028,10 @@ public static class WaterCartScanner
             return false;
         }
 
-        int high = ((bucket / 8) & 0x0F) << 4;
-        int low = 0x40 | ((bucket % 8) << 3);
-
-        return device.TryWriteRam(2, [(byte)high], timeoutMs) &&
-               device.TryWriteRam(3, [(byte)low], timeoutMs);
+        return device.SelectLegacyRomBucket(bucket, timeoutMs);
     }
 
-    private static bool TryDecodeMenuFlashStatus(byte[] payload, int statusAddress, int sectorSize, out MenuFlashStatusInfo statusInfo)
+    internal static bool TryDecodeMenuFlashStatus(byte[] payload, int statusAddress, int sectorSize, out MenuFlashStatusInfo statusInfo)
     {
         statusInfo = new MenuFlashStatusInfo();
 
@@ -3026,7 +3056,7 @@ public static class WaterCartScanner
         return true;
     }
 
-    private static bool TryDecodeMenuItemConfig(byte[] payload, int offset, int baseAddress, int index, out MenuItemConfigInfo itemInfo)
+    internal static bool TryDecodeMenuItemConfig(byte[] payload, int offset, int baseAddress, int index, out MenuItemConfigInfo itemInfo)
     {
         itemInfo = new MenuItemConfigInfo();
 

@@ -21,6 +21,7 @@ public partial class Form1
 
     private void OnSerialPortSelectionChanged(object? sender, EventArgs e)
     {
+        legacyCoverWindow.Invalidate();
         SyncProgrammerTypeChoices();
         analyzedPort = null;
         keepMulticartList = false;
@@ -242,6 +243,7 @@ public partial class Form1
 
     private void ResetCurrentCartAnalysisView()
     {
+        legacyCoverWindow.Invalidate();
         lastScannedPortName = string.Empty;
         currentScanResult = null;
         if (GetSelectedBeggarCartMode() == BeggarCartMode.Gba)
@@ -561,10 +563,17 @@ public partial class Form1
             }
             catch (ScanSaveBackupException ex)
             {
+                legacyCoverWindow.Invalidate(cancelActiveCover: false);
+                return new ScanReadAttempt(null, ex.Message);
+            }
+            catch (LegacySramRestoreException ex)
+            {
+                legacyCoverWindow.Invalidate(cancelActiveCover: false);
                 return new ScanReadAttempt(null, ex.Message);
             }
             catch (Exception ex)
             {
+                legacyCoverWindow.Invalidate(cancelActiveCover: false);
                 if (hardware?.HasNorId == true)
                 {
                     AppendLog(GetFriendlyScanFailureMessage(ex, portName));
@@ -594,7 +603,7 @@ public partial class Form1
         string path;
         try
         {
-            byte[] save = ReadBeggarChipSave(protocol, 0x20000);
+            byte[] save = ReadBeggarChipSave(protocol, 0x20000, useForRomBankRestore: true);
             string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "ChisFlashWaterClient", "GBA-01G-Save-Backups");
             Directory.CreateDirectory(folder);
@@ -654,6 +663,8 @@ public partial class Form1
         result.GbaMenuFirstScreenPreview = GbaMenuFirstScreenPreviewCodec.Decode(
             currentMenuArea,
             result.MenuConfig.Items);
+        if (programmerKind == ProgrammerKind.BeggarLegacy)
+            legacyCoverWindow.Finish(protocol, result);
 
         if (!TryResolveMenuBackgroundRegion(currentMenuArea, UsesWlMode(result), out int backgroundOffset))
         {
@@ -1309,7 +1320,8 @@ public partial class Form1
         byte[] buffer,
         ref int selectedBucket,
         int timeoutMsPerChunk = Timeout.Infinite,
-        Action<int>? onRead = null)
+        Action<int>? onRead = null,
+        CancellationToken cancellationToken = default)
     {
         if (programmerKind != ProgrammerKind.BeggarLegacy)
         {
@@ -1320,6 +1332,7 @@ public partial class Form1
         int written = 0;
         while (written < buffer.Length)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             uint absoluteAddress = startAddress + (uint)written;
             int bucket = (int)(absoluteAddress / WaterCartScanner.BucketSizeBytes);
             int bucketOffset = (int)(absoluteAddress % WaterCartScanner.BucketSizeBytes);
@@ -1360,11 +1373,7 @@ public partial class Form1
             return false;
         }
 
-        int high = ((bucket / 8) & 0x0F) << 4;
-        int low = 0x40 | ((bucket % 8) << 3);
-
-        return protocol.TryWriteRam(2, [(byte)high], timeoutMs) &&
-               protocol.TryWriteRam(3, [(byte)low], timeoutMs);
+        return protocol.SelectLegacyRomBucket(bucket, timeoutMs);
     }
 
     private static string? ExtractComPortName(string? text)

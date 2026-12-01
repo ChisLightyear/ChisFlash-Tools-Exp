@@ -23,6 +23,33 @@ public static class GbaMenuFirstScreenPreviewCodec
         int UsedSize,
         int CoverCount);
 
+    internal static bool MatchesCoverWindow(byte[] menuArea, WaterCartScanResult scan)
+    {
+        var preview = scan.GbaMenuFirstScreenPreview;
+        if (!TryReadCoverPackLayout(menuArea, out var layout) ||
+            layout.PackOffset != preview.PackOffset || layout.AllocatedSize != preview.PackSize)
+            return false;
+
+        if (!MatchesMenuHeader(menuArea, scan)) return false;
+
+        var pack = menuArea.AsSpan(layout.PackOffset);
+        int entriesOffset = (int)BinaryPrimitives.ReadUInt32LittleEndian(pack[24..]);
+        foreach (var (index, code) in preview.GameCodesByIndex)
+        {
+            if ((uint)index >= layout.CoverCount ||
+                System.Text.Encoding.ASCII.GetString(pack.Slice(entriesOffset + index * PackEntrySize, 4)) != code)
+                return false;
+        }
+        return true;
+    }
+
+    internal static bool MatchesMenuHeader(byte[] menuArea, WaterCartScanResult scan)
+    {
+        var head = scan.Games.FirstOrDefault(game => game.IsMenu && game.StartBucket == 0);
+        return head is null || (WaterCartScanner.DecodeGbaHeaderTitle(menuArea) == head.Title &&
+            (string.IsNullOrEmpty(head.GameCode) || WaterCartScanner.DecodeGbaHeaderGameCode(menuArea) == head.GameCode));
+    }
+
     public static bool TryCopyCoverPack(
         ReadOnlySpan<byte> sourceMenuArea,
         Span<byte> targetHeadArea,

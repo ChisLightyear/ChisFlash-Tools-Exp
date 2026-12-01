@@ -1142,8 +1142,7 @@ public partial class Form1
 
         try
         {
-            MenuPreviewModel preview = BuildGbcWorkspacePreviewModel();
-            return RenderGbcPreviewImage(preview, 2);
+            return RenderWorkspaceGbcPreviewImage(2);
         }
         catch
         {
@@ -1151,50 +1150,43 @@ public partial class Form1
         }
     }
 
-    private MenuPreviewModel BuildGbcWorkspacePreviewModel()
+    private Bitmap RenderWorkspaceGbcPreviewImage(int scale)
     {
         if (!IsSelectedGbcMenuChinese())
-        {
-            return BuildEnglishGbcWorkspacePreviewModel();
-        }
+            return RenderEnglishGbcPreviewImage(BuildEnglishGbcWorkspacePreviewModel(), scale);
 
-        string fontPath = ResolveSelectedGbcFontPath()
-            ?? GbcFontService.FindFontPath(null)
-            ?? throw new InvalidOperationException(T("error", "gbc_layer_font_required", "A 12px Chinese font is required. 8px fonts are not supported."));
-        GbcFontGlyphCacheResult glyphResult = GbcFontService.BuildGlyphCacheDetailed(
-            CollectGbcPreviewCodepoints(),
-            fontPath);
-        Dictionary<ushort, byte[]> glyphMap = glyphResult.Glyphs
-            .Where(pair => pair.Key is >= 0 and <= ushort.MaxValue)
-            .ToDictionary(pair => (ushort)pair.Key, pair => pair.Value);
+        string fontPath = ResolveSelectedGbcFontPath() ?? GbcFontService.FindFontPath(null)
+            ?? throw new InvalidOperationException(T("error", "gbc_layer_font_required", "Choose a TTF font of any size, or a 12px OTF or BDF font. Place the file in Assets/Fonts."));
+        var titles = workspaceRows
+            .Where(row => !row.IsLoadingPlaceholder && row.CartEntry?.IsMenu != true && (row.PendingItem is not null || row.CartEntry is not null))
+            .Select(GetWorkspaceRowDisplayTitle)
+            .Where(title => !string.IsNullOrWhiteSpace(title))
+            .Select(WaterMenuConfigCodec.NormalizeTitle)
+            .ToArray();
+        return RenderChineseGbcPreviewImage(titles, fontPath, scale);
+    }
 
-        List<MenuPreviewEntry> entries = [];
-        int previewIndex = 0;
-        foreach (WorkspaceListRow row in workspaceRows.Where(row => !row.IsLoadingPlaceholder))
-        {
-            if (!TryCreateGbcPreviewEntry(row, previewIndex, glyphMap, glyphResult.Format.GlyphSizePx, out MenuPreviewEntry? entry))
-            {
-                continue;
-            }
+    private static Bitmap RenderChineseGbcPreviewImage(IReadOnlyList<string> titles, string fontPath, int scale)
+    {
+        byte[,] pixels = GbcMenuLayerBuilder.BuildFirstPagePreview(titles, fontPath);
+        int width = pixels.GetLength(1), height = pixels.GetLength(0);
+        var image = new Bitmap(width * scale, height * scale);
+        using var graphics = Graphics.FromImage(image);
+        using var ink = new SolidBrush(Color.FromArgb(25, 31, 37));
+        using var selection = new SolidBrush(Color.FromArgb(214, 228, 243));
+        graphics.Clear(Color.FromArgb(247, 248, 243));
+        const int rowTop = 24, rowHeight = 12;
+        if (titles.Count > 0)
+            graphics.FillRectangle(selection, 0, rowTop * scale, image.Width, rowHeight * scale);
 
-            if (entry is null)
-            {
-                continue;
-            }
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                if (pixels[y, x] != 0)
+                    graphics.FillRectangle(ink, x * scale, y * scale, scale, scale);
 
-            entries.Add(entry);
-            previewIndex++;
-        }
-
-        return new MenuPreviewModel(
-            "GBC Menu Preview",
-            string.Empty,
-            CompilationFamily.Gbc,
-            "zh_CN",
-            glyphResult.Format.GlyphSizePx,
-            8,
-            0,
-            entries);
+        if (titles.Count > 0)
+            DrawGbcArrow(graphics, new Rectangle(Point.Empty, image.Size), 0, rowTop, rowHeight, scale, ink);
+        return image;
     }
 
     private MenuPreviewModel BuildEnglishGbcWorkspacePreviewModel()
@@ -1223,100 +1215,18 @@ public partial class Form1
             entries);
     }
 
-    private static Bitmap RenderGbcPreviewImage(MenuPreviewModel preview, int scale)
+    private static Bitmap RenderEnglishGbcPreviewImage(MenuPreviewModel preview, int scale)
     {
         Bitmap bitmap = new(GbcPreviewScreenWidth * scale, GbcPreviewScreenHeight * scale);
         using Graphics graphics = Graphics.FromImage(bitmap);
         graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.None;
         graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
         graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
-
-        Rectangle screenRect = new(0, 0, bitmap.Width, bitmap.Height);
-        using SolidBrush backgroundBrush = new(Color.FromArgb(247, 248, 243));
-        using SolidBrush textBrush = new(Color.FromArgb(25, 31, 37));
-        using SolidBrush mutedBrush = new(Color.FromArgb(108, 118, 128));
         using SolidBrush selectedBrush = new(Color.FromArgb(214, 228, 243));
-        using Font asciiFont = new(FontFamily.GenericMonospace, Math.Max(8F, scale * 1.15F), FontStyle.Regular, GraphicsUnit.Pixel);
-        using Font asciiFontBold = new(FontFamily.GenericMonospace, Math.Max(8F, scale * 1.15F), FontStyle.Bold, GraphicsUnit.Pixel);
-
-        graphics.FillRectangle(backgroundBrush, screenRect);
+        graphics.Clear(Color.FromArgb(247, 248, 243));
         graphics.DrawRectangle(Pens.Black, 0, 0, bitmap.Width - 1, bitmap.Height - 1);
-
-        if (string.Equals(preview.LanguageCode, "en_US", StringComparison.OrdinalIgnoreCase))
-        {
-            DrawEnglishGbcPreview(graphics, preview, scale, selectedBrush);
-            return bitmap;
-        }
-
-        int pageCount = preview.Entries.Count == 0 ? 1 : preview.Entries.Max(entry => entry.PageIndex) + 1;
-        IReadOnlyDictionary<ushort, byte[]>? previewGlyphs = preview.Entries.FirstOrDefault()?.GlyphBitmaps;
-        string versionText = GbcMenuLayerBuilder.PreviewVersionText;
-        string pageText = $"01/{pageCount:D2}";
-        int versionX = GbcPreviewScreenWidth - 8 - MeasureGbcCompactTextWidth(previewGlyphs, preview.FontSizePx, versionText);
-        int pageTextX = GbcPreviewScreenWidth - 8 - MeasureGbcCompactTextWidth(previewGlyphs, preview.FontSizePx, pageText);
-
-        int footerY = 132;
-        DrawGbcCompactText(graphics, previewGlyphs, preview.FontSizePx, GbcMenuLayerBuilder.PreviewHeaderText, 8 * scale, 2 * scale, scale, asciiFontBold, textBrush);
-        DrawGbcCompactText(graphics, previewGlyphs, preview.FontSizePx, versionText, versionX * scale, 2 * scale, scale, asciiFont, mutedBrush);
-        DrawGbcCompactText(graphics, previewGlyphs, preview.FontSizePx, GbcMenuLayerBuilder.PreviewFooterText, 8 * scale, footerY * scale, scale, asciiFont, mutedBrush);
-        DrawGbcCompactText(graphics, previewGlyphs, preview.FontSizePx, pageText, pageTextX * scale, footerY * scale, scale, asciiFont, mutedBrush);
-
-        List<MenuPreviewEntry> entries = preview.Entries
-            .Where(entry => entry.PageIndex == 0)
-            .OrderBy(entry => entry.RowIndex)
-            .ToList();
-        if (entries.Count == 0)
-        {
-            DrawGbcCompactText(graphics, previewGlyphs, preview.FontSizePx, "No Game Found!", 52 * scale, 24 * scale, scale, asciiFont, textBrush);
-            return bitmap;
-        }
-
-        int rowTopStartPx = 24;
-        int rowStepPx = 12;
-        DrawGbcArrow(graphics, screenRect, 0, rowTopStartPx, rowStepPx, scale, textBrush);
-
-        foreach (MenuPreviewEntry entry in entries)
-        {
-            int rowTopPx = rowTopStartPx + (entry.RowIndex * rowStepPx);
-            if (entry.RowIndex == 0)
-            {
-                graphics.FillRectangle(selectedBrush, 0, rowTopPx * scale, bitmap.Width, Math.Max(1, rowStepPx * scale));
-            }
-
-            string limitedMainTitle = GbcMenuLayerBuilder.LimitPreviewMainMenuTitle(entry.DisplayTitle);
-            DrawGbcMenuIndexText(graphics, entry.GlyphBitmaps, entry.GlyphSizePx, entry.Index + 1, 28 * scale, rowTopPx * scale, scale, asciiFont, textBrush);
-            DrawGbcCompactText(graphics, entry.GlyphBitmaps, entry.GlyphSizePx, limitedMainTitle, 52 * scale, rowTopPx * scale, scale, asciiFont, textBrush);
-        }
-
+        DrawEnglishGbcPreview(graphics, preview, scale, selectedBrush);
         return bitmap;
-    }
-
-    private IEnumerable<int> CollectGbcPreviewCodepoints()
-    {
-        HashSet<int> codepoints = [];
-        foreach (string text in GbcMenuLayerBuilder.GetPreviewUiTexts())
-        {
-            foreach (char ch in text)
-            {
-                codepoints.Add(ch);
-            }
-        }
-
-        foreach (char ch in "0123456789/.")
-        {
-            codepoints.Add(ch);
-        }
-
-        foreach (WorkspaceListRow row in workspaceRows.Where(row => !row.IsLoadingPlaceholder))
-        {
-            string limitedTitle = GbcMenuLayerBuilder.LimitPreviewMainMenuTitle(GetWorkspaceRowDisplayTitle(row));
-            foreach (char ch in limitedTitle)
-            {
-                codepoints.Add(ch);
-            }
-        }
-
-        return codepoints;
     }
 
     private bool TryCreateGbcPreviewEntry(
@@ -1413,179 +1323,6 @@ public partial class Form1
         graphics.FillPolygon(brush, points);
     }
 
-    private static void DrawGbcMenuIndexText(
-        Graphics graphics,
-        IReadOnlyDictionary<ushort, byte[]>? glyphBitmaps,
-        int preferredGlyphSizePx,
-        int value,
-        int x,
-        int y,
-        int scale,
-        Font fallbackFont,
-        Brush brush)
-    {
-        string digits = value.ToString("D2", CultureInfo.InvariantCulture);
-        if (glyphBitmaps is null || glyphBitmaps.Count == 0)
-        {
-            graphics.DrawString($"{digits}.", fallbackFont, brush, x, y);
-            return;
-        }
-
-        const int targetSizePx = 12;
-        int digitStepPx = MeasurePreviewDigitStepPx(glyphBitmaps, preferredGlyphSizePx, targetSizePx);
-        for (int i = 0; i < digits.Length; i++)
-        {
-            if (!glyphBitmaps.TryGetValue(digits[i], out byte[]? digitBitmap))
-            {
-                graphics.DrawString(digits[i].ToString(), fallbackFont, brush, x + (i * digitStepPx * scale), y);
-                continue;
-            }
-
-            DrawGlyphBitmapExact(graphics, digitBitmap, x + (i * digitStepPx * scale), y, targetSizePx, scale, preferredGlyphSizePx);
-        }
-
-        if (glyphBitmaps.TryGetValue('.', out byte[]? dotBitmap))
-        {
-            DrawGlyphBitmapExact(graphics, dotBitmap, x + (digits.Length * digitStepPx * scale), y, targetSizePx, scale, preferredGlyphSizePx);
-        }
-        else
-        {
-            graphics.DrawString(".", fallbackFont, brush, x + (digits.Length * digitStepPx * scale), y);
-        }
-    }
-
-    private static int MeasurePreviewDigitStepPx(
-        IReadOnlyDictionary<ushort, byte[]> glyphBitmaps,
-        int preferredGlyphSizePx,
-        int targetSizePx)
-    {
-        int maxAdvancePx = 0;
-        for (char ch = '0'; ch <= '9'; ch++)
-        {
-            if (!glyphBitmaps.TryGetValue(ch, out byte[]? glyphBitmap))
-            {
-                continue;
-            }
-
-            maxAdvancePx = Math.Max(maxAdvancePx, MeasurePreviewGlyphAdvancePx(glyphBitmap, preferredGlyphSizePx, targetSizePx));
-        }
-
-        return Math.Max(1, maxAdvancePx) + 2;
-    }
-
-    private static int MeasureGbcCompactTextWidth(
-        IReadOnlyDictionary<ushort, byte[]>? glyphBitmaps,
-        int preferredGlyphSizePx,
-        string text)
-    {
-        if (string.IsNullOrEmpty(text))
-        {
-            return 0;
-        }
-
-        const int targetSizePx = 12;
-        const int asciiGapPx = 2;
-        const int cjkGapPx = 1;
-        int widthPx = 0;
-        for (int i = 0; i < text.Length; i++)
-        {
-            ushort code = text[i];
-            if (glyphBitmaps is not null && glyphBitmaps.TryGetValue(code, out byte[]? glyphBitmap))
-            {
-                widthPx += code < 0x80
-                    ? MeasurePreviewGlyphAdvancePx(glyphBitmap, preferredGlyphSizePx, targetSizePx)
-                    : targetSizePx;
-            }
-            else
-            {
-                widthPx += code < 0x80 ? Math.Max(6, targetSizePx / 2) : targetSizePx;
-            }
-
-            if (i + 1 < text.Length)
-            {
-                widthPx += code < 0x80 ? asciiGapPx : cjkGapPx;
-            }
-        }
-
-        return widthPx;
-    }
-
-    private static int MeasurePreviewGlyphAdvancePx(IReadOnlyList<byte> glyphBitmap, int preferredGlyphSizePx, int targetSizePx)
-    {
-        int glyphSizePx = ResolveGlyphBitmapSizePx(glyphBitmap, preferredGlyphSizePx);
-        if (glyphSizePx <= 0)
-        {
-            return Math.Max(1, targetSizePx / 2);
-        }
-
-        int right = -1;
-        for (int row = 0; row < glyphSizePx; row++)
-        {
-            int rowBits = ReadGlyphBitmapRow(glyphBitmap, glyphSizePx, row);
-            for (int column = 0; column < glyphSizePx; column++)
-            {
-                if ((rowBits & (1 << (glyphSizePx - 1 - column))) != 0 && column > right)
-                {
-                    right = column;
-                }
-            }
-        }
-
-        if (right < 0)
-        {
-            return Math.Max(1, targetSizePx / 2);
-        }
-
-        return ((right + 1) * targetSizePx + glyphSizePx - 1) / glyphSizePx;
-    }
-
-    private static void DrawGbcCompactText(
-        Graphics graphics,
-        IReadOnlyDictionary<ushort, byte[]>? glyphBitmaps,
-        int preferredGlyphSizePx,
-        string text,
-        int x,
-        int y,
-        int scale,
-        Font fallbackFont,
-        Brush brush)
-    {
-        if (string.IsNullOrEmpty(text))
-        {
-            return;
-        }
-
-        if (glyphBitmaps is null || glyphBitmaps.Count == 0)
-        {
-            graphics.DrawString(text, fallbackFont, brush, x, y);
-            return;
-        }
-
-        const int targetSizePx = 12;
-        const int asciiGapPx = 2;
-        const int cjkGapPx = 1;
-        int cursorX = x;
-        for (int i = 0; i < text.Length; i++)
-        {
-            ushort code = text[i];
-            if (!glyphBitmaps.TryGetValue(code, out byte[]? glyphBitmap))
-            {
-                graphics.DrawString(text[i].ToString(), fallbackFont, brush, cursorX, y);
-                cursorX += Math.Max(6, scale * 6);
-                continue;
-            }
-
-            DrawGlyphBitmapExact(graphics, glyphBitmap, cursorX, y, targetSizePx, scale, preferredGlyphSizePx);
-            int advancePx = code < 0x80
-                ? MeasurePreviewGlyphAdvancePx(glyphBitmap, preferredGlyphSizePx, targetSizePx)
-                : targetSizePx;
-            cursorX += advancePx * scale;
-            if (i + 1 < text.Length)
-            {
-                cursorX += (code < 0x80 ? asciiGapPx : cjkGapPx) * scale;
-            }
-        }
-    }
 
     private static int ResolveGlyphBitmapSizePx(IReadOnlyList<byte> glyphBitmap, int preferredSizePx)
     {
@@ -2964,7 +2701,7 @@ public partial class Form1
             {
                 saveButton.Enabled = false;
                 autoMatchButton.Enabled = false;
-                bool saved = await UpdateGbaMenuCoversAsync(result, items, stagedCovers, gameCodesByBucket);
+                bool saved = await UpdateGbaMenuCoversAsync(result, items, stagedCovers, coverChanged, gameCodesByBucket);
                 if (saved)
                 {
                     dialog.DialogResult = DialogResult.OK;

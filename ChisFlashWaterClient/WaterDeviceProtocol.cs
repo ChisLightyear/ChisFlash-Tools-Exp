@@ -23,6 +23,14 @@ public sealed class WaterDeviceProtocol : IDisposable
     internal ProgrammerModule? IdentifiedProgrammer { get; private set; }
     private LkCartTransport? GbxTransport => IdentifiedProgrammer?.Protocol == ProgrammerProtocol.Gbx ? lkTransport : null;
     public string PortName => port.PortName;
+    internal LegacySramRestore? BankSaveRestore { get; set; }
+
+    internal bool SelectLegacyRomBucket(int bucket, int timeout) =>
+        bucket >= 0 && (BankSaveRestore?.Select(this, bucket, timeout) ?? WriteLegacyRomBucket(bucket, timeout));
+
+    internal bool WriteLegacyRomBucket(int bucket, int timeout) =>
+        WriteRamCommand(2, [(byte)(((bucket / 8) & 0x0f) << 4)], timeout) &&
+        WriteRamCommand(3, [(byte)(0x40 | ((bucket % 8) << 3))], timeout);
 
     public WaterDeviceProtocol(string portName, Action<int>? transferObserver = null)
     {
@@ -58,10 +66,18 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public void Dispose()
     {
-        if (port.IsOpen)
-            port.Close();
-
-        port.Dispose();
+        var restore = BankSaveRestore;
+        BankSaveRestore = null;
+        LegacySramRestoreException? failure = null;
+        try { restore?.Finish(this); }
+        catch (LegacySramRestoreException ex) { failure = ex; throw; }
+        finally
+        {
+            try { try { if (port.IsOpen) port.Close(); } finally { port.Dispose(); } }
+            // 拔线时不能用串口关闭错误覆盖原值和未还原提示。
+            catch (Exception close) when (failure is not null && close is IOException or InvalidOperationException or UnauthorizedAccessException)
+            { throw new LegacySramRestoreException(failure.Message, new AggregateException(failure, close)); }
+        }
     }
 
     public void OpenGbFlash()
@@ -297,6 +313,8 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryWriteRom(uint wordAddress, byte[] bytes, int timeoutMs = Timeout.Infinite)
     {
+        if (wordAddress == 0x800000) BankSaveRestore?.BeforeChangingSavePage();
+        else BankSaveRestore?.RequirePowerConfirmation(changingBucket: false);
         if (GbxTransport is { } transport) { transport.WriteBus(false, wordAddress << 1, bytes); return true; }
         byte[] pack = new byte[1 + 4 + bytes.Length];
         pack[0] = 0xF5;
@@ -357,6 +375,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryEraseLegacyRomChip(int timeoutMs = Timeout.Infinite)
     {
+        BankSaveRestore?.RequirePowerConfirmation(changingBucket: false);
         if (GbxTransport is { } transport)
         {
             transport.WriteGbaNorCommands([
@@ -399,6 +418,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryProgramRom(uint byteAddress, byte[] bytes, ushort bufferWriteBytes, int timeoutMs = Timeout.Infinite)
     {
+        BankSaveRestore?.RequirePowerConfirmation(changingBucket: false);
         if (GbxTransport is { } transport) { transport.ProgramRom(false, byteAddress, bytes, bufferWriteBytes); return true; }
         byte[] pack = new byte[1 + 4 + 2 + bytes.Length];
         pack[0] = 0xF4;
@@ -411,6 +431,13 @@ public sealed class WaterDeviceProtocol : IDisposable
     }
 
     public bool TryWriteRam(uint byteAddress, byte[] bytes, int timeoutMs = Timeout.Infinite)
+    {
+        if (byteAddress <= 3 && (long)byteAddress + bytes.Length > 2)
+            BankSaveRestore?.BeforeChangingSavePage();
+        return WriteRamCommand(byteAddress, bytes, timeoutMs);
+    }
+
+    internal bool WriteRamCommand(uint byteAddress, byte[] bytes, int timeoutMs)
     {
         if (GbxTransport is { } transport) { transport.WriteRam(false, byteAddress, bytes); return true; }
         byte[] pack = new byte[1 + 4 + bytes.Length];
@@ -469,7 +496,8 @@ public sealed class WaterDeviceProtocol : IDisposable
         return TryReadPayload(buffer, Timeout.Infinite);
     }
 
-    public bool TryReadRamRange(uint byteAddress, byte[] buffer, int chunkSize = 4096, int timeoutMsPerChunk = Timeout.Infinite)
+    public bool TryReadRamRange(uint byteAddress, byte[] buffer, int chunkSize = 4096, int timeoutMsPerChunk = Timeout.Infinite,
+        CancellationToken cancellationToken = default)
     {
         if (buffer.Length == 0)
             return true;
@@ -478,6 +506,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
         for (int offset = 0; offset < buffer.Length; offset += chunkSize)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             int readLength = Math.Min(chunkSize, buffer.Length - offset);
             byte[] chunk = new byte[readLength];
 

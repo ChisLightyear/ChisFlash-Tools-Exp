@@ -201,10 +201,11 @@ internal static class GbcMenuLayerBuilder
     {
         var glyphs = glyphCache.Glyphs;
         var glyphFormat = glyphCache.Format;
+        var listTitles = displayGames.Select(game => game.TitleCn).ToArray();
         var pageCanvases = new byte[pageCount][,];
         for (var page = 0; page < pageCount; page++)
         {
-            pageCanvases[page] = CreateFullPageCanvas(page, pageCount, displayGames, glyphs, glyphFormat);
+            pageCanvases[page] = CreateFullPageCanvas(page, pageCount, listTitles, glyphs, glyphFormat);
         }
 
         var detailCanvases = new byte[fullGames.Count][,];
@@ -947,16 +948,31 @@ internal static class GbcMenuLayerBuilder
         return usesDedicatedSave ? MenuDetailSaveDedicatedText : MenuDetailSaveSharedText;
     }
 
+    internal static byte[,] BuildFirstPagePreview(IReadOnlyList<string> titles, string fontPath)
+    {
+        var firstPage = titles.Take(GamesPerPage).Select(LimitPreviewMainMenuTitle).ToArray();
+        const string emptyMessage = "No Game Found!";
+        var texts = firstPage.Concat([MenuHeaderText, MenuFooterText, MenuVersionText, "0123456789/."]);
+        if (firstPage.Length == 0) texts = texts.Append(emptyMessage);
+        var cache = GbcFontService.BuildGlyphCacheDetailed(texts.SelectMany(text => text).Select(ch => (int)ch).Distinct(), fontPath);
+        ApplyMenuPunctuationOverrides(cache.Glyphs, cache.Format);
+        int pages = Math.Max(1, (titles.Count + GamesPerPage - 1) / GamesPerPage);
+        var canvas = CreateFullPageCanvas(0, pages, firstPage, cache.Glyphs, cache.Format);
+        if (firstPage.Length == 0)
+            DrawMainMenuTitleText(canvas, cache.Glyphs, cache.Format, emptyMessage, ChineseMenuNameX, RowTopStartPx);
+        return canvas;
+    }
+
     private static byte[,] CreateFullPageCanvas(
         int pageIndex,
         int pageCount,
-        IReadOnlyList<GbcMenuGameInfo> games,
+        IReadOnlyList<string> titles,
         Dictionary<int, byte[]> glyphs,
         GbcFontBitmapFormat format)
     {
         var canvas = MakeCanvas();
         var startIndex = pageIndex * GamesPerPage;
-        var endIndex = Math.Min(startIndex + GamesPerPage, games.Count);
+        var endIndex = Math.Min(startIndex + GamesPerPage, titles.Count);
 
         var pageLabel = $"{pageIndex + 1:D2}/{pageCount:D2}";
         var pageLabelWidth = MeasureCompactMarkerText(glyphs, format, pageLabel);
@@ -974,7 +990,7 @@ internal static class GbcMenuLayerBuilder
             var row = i - startIndex;
             var rowY = RowTopStartPx + row * RowStepPx;
             DrawMenuIndex(canvas, glyphs, format, i + 1, MenuIndexX, rowY);
-            DrawMainMenuTitleText(canvas, glyphs, format, games[i].TitleCn, ChineseMenuNameX, rowY);
+            DrawMainMenuTitleText(canvas, glyphs, format, titles[i], ChineseMenuNameX, rowY);
         }
 
         return canvas;

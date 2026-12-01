@@ -177,7 +177,7 @@ public sealed class CompilationBuilder
                     textResolver,
                     "error",
                     "gbc_layer_font_required",
-                    "A valid 12px GBC font is required for layered MBCX menu generation. 8px fonts are not supported."));
+                    "Choose a TTF font of any size, or a 12px OTF or BDF font. Place the file in Assets/Fonts."));
         }
         if (usedRomBytes <= 0)
         {
@@ -1856,7 +1856,7 @@ public sealed class CompilationBuilder
                     textResolver,
                     "error",
                     "gbc_layer_font_required",
-                    "A valid built-in 8px/12px GBC font is required for layered MBCX menu generation."));
+                    "Choose a TTF font of any size, or a 12px OTF or BDF font. Place the file in Assets/Fonts."));
         }
 
         if (!string.IsNullOrWhiteSpace(request.BackgroundPath) && !File.Exists(request.BackgroundPath))
@@ -2252,7 +2252,7 @@ public sealed class CompilationBuilder
         if (string.IsNullOrWhiteSpace(fontPath) || !File.Exists(fontPath))
         {
             throw new InvalidOperationException(
-                $"Required GBC font source was not found. Expected a 12px BDF/TTF/OTF font for {orderedCodepoints.Count} glyphs.");
+                $"No GBC font was found for {orderedCodepoints.Count} glyphs. Choose a TTF font of any size, or a 12px OTF or BDF font. Place the file in Assets/Fonts.");
         }
 
         var glyphCache = GbcFontService.BuildGlyphCacheDetailed(orderedCodepoints.Select(static codepoint => (int)codepoint), fontPath);
@@ -3704,7 +3704,7 @@ public sealed class CompilationBuilder
         var fontPath = GbcFontService.FindFontPath(explicitFontPath);
         if (string.IsNullOrWhiteSpace(fontPath) || !File.Exists(fontPath))
         {
-            throw new InvalidOperationException("Unable to resolve the required 12px GBC font for layered MBCX menu generation.");
+            throw new InvalidOperationException("Choose a TTF font of any size, or a 12px OTF or BDF font. Place the file in Assets/Fonts.");
         }
 
         return fontPath;

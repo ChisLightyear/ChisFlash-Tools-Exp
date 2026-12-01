@@ -1084,8 +1084,10 @@ public partial class Form1 : DpiAwareForm
             return false;
         }
 
+        var last = WaterMenuConfigCodec.FindLastBootItem(currentScanResult.MenuConfig);
+        if (last is null) return false;
         entry = currentScanResult.Entries
-            .Where(item => !item.IsMenu && item.MenuItem?.Index == status.LastBootMenuIndex)
+            .Where(item => !item.IsMenu && item.MenuItem?.Index == last.Index)
             .OrderBy(item => item.SortKey)
             .FirstOrDefault();
         if (entry is null)
@@ -1397,11 +1399,45 @@ public partial class Form1 : DpiAwareForm
         return BurnProfileMode.WaterLinkSram;
     }
 
-    private void OpenProgrammerProtocol(WaterDeviceProtocol protocol, ProgrammerKind? programmerKind = null, bool initializeCartPower = false)
+    private readonly LegacyCoverBankWindow legacyCoverWindow = new();
+
+    private int OpenProgrammerProtocol(WaterDeviceProtocol protocol, ProgrammerKind? programmerKind = null, bool initializeCartPower = false,
+        WaterCartScanResult? coverScan = null, CancellationTokenSource? coverCancellation = null)
     {
-        if (!serialPorts.TryGetValue(protocol.PortName, out var entry) || entry.Module is not { } module)
+        serialPorts.TryGetValue(protocol.PortName, out var entry);
+        int bucket = legacyCoverWindow.Begin(protocol, protocol.PortName, entry,
+            programmerKind == ProgrammerKind.BeggarLegacy && entry?.Module?.Protocol == ProgrammerProtocol.Chis &&
+            !initializeCartPower ? coverScan : null, coverCancellation);
+        if (entry?.Module is not { } module)
             throw new InvalidOperationException(T("error", "programmer_not_recognized", "Select a programmer type for the selected serial port."));
         module.Open(protocol, initializeCartPower);
+        if (entry.Kind == ProgrammerKind.BeggarLegacy && module.Protocol == ProgrammerProtocol.Chis)
+            ConfigureLegacySramRestore(protocol, entry, initializeCartPower);
+        return bucket;
+    }
+
+    private void ConfigureLegacySramRestore(WaterDeviceProtocol protocol, SerialPortEntry entry, bool analyzing)
+    {
+        if (!analyzing && string.Equals(lastScannedPortName, protocol.PortName, StringComparison.OrdinalIgnoreCase) && currentScanResult is { } scan &&
+            (scan.IsChwq || scan.StandardWaterLinkId is not null || scan.IsBeggarMaxGbcMode)) return;
+        string id = string.IsNullOrWhiteSpace(entry.PnpDeviceId) ? entry.PortName : entry.PnpDeviceId;
+        protocol.BankSaveRestore = new LegacySramRestore(LegacySramRestore.MarkerPath(id),
+            message => ConfirmLegacyRepower(protocol.PortName + "\n\n" + message), AppendLog);
+    }
+
+    protected virtual bool ConfirmLegacyRepower(string message)
+    {
+        if (InvokeRequired) return (bool)Invoke(new Func<string, bool>(ConfirmLegacyRepower), message);
+        return MessageBox.Show(this, message, ShellText("卡带重新上电", "Cartridge power cycle"),
+            MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        // 设备树变化后即使 Windows 重新分配了同一 COM 号，也不能沿用旧窗口。
+        if (message.Msg == 0x0219 && message.WParam.ToInt64() is 0x0007 or 0x8000 or 0x8003 or 0x8004)
+            legacyCoverWindow?.Invalidate(cancelActiveCover: false);
+        base.WndProc(ref message);
     }
 
     private void UpdateProgrammerModeSelectorUi(bool allowInteraction)

@@ -606,7 +606,7 @@ public partial class Form1
         byte[] rangeData,
         NorGeometryInfo geometry,
         string label,
-        ProgrammerKind programmerKind)
+        ProgrammerKind programmerKind, int selectedBucket = -1, CancellationToken cancellationToken = default)
     {
         if (rangeData.Length == 0)
         {
@@ -628,7 +628,7 @@ public partial class Form1
             protocol,
             BuildNorSectorWriteBatch(startAddress, rangeData, sectorSize, label),
             geometry,
-            programmerKind);
+            programmerKind, selectedBucket: selectedBucket, cancellationToken: cancellationToken);
     }
 
     private List<WaterNorWriteSegment> BuildMenuHeadWriteSegments(

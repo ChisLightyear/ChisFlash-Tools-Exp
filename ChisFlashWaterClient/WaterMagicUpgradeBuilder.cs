@@ -670,27 +670,40 @@ public static class WaterMagicUpgradeBuilder
                 LocalizedText.T("error", "legacy_menu_empty", "Legacy menu config is empty; cannot build the WL mapping sector."));
         }
 
-        List<WlRomMapRecordInfo> records = menuConfig.Items
-            .OrderBy(item => item.Index)
-            .Select(item => new WlRomMapRecordInfo
-            {
-                EntrySlot = item.Index,
-                LogicalBucketCount = item.CoveredBucketCount,
-                PhysicalBuckets = Enumerable.Range(item.StartBucket, item.CoveredBucketCount).ToList(),
-            })
-            .ToList();
+        return BuildMappingSector(CreateMappingRecords(menuConfig), bucketCount, chimeraLayout);
+    }
 
-        return BuildMappingSector(records, bucketCount, chimeraLayout);
+    internal static WaterWlMappingInfo AlignContiguousLaunchMapping(WaterMenuConfigInfo menuConfig, WaterWlMappingInfo existing)
+    {
+        var records = CreateMappingRecords(menuConfig);
+        if (records.Count == existing.RecordCount && records.Zip(existing.Records).All(pair =>
+                pair.First.EntrySlot == pair.Second.EntrySlot &&
+                pair.First.PhysicalBuckets.SequenceEqual(pair.Second.PhysicalBuckets)))
+            return existing;
+
+        int bucketCount = Math.Max(existing.Header.BucketOwnerCount, menuConfig.Items.Select(item => item.EndBucket + 1).DefaultIfEmpty().Max());
+        byte[] sector = BuildMappingSector(records, bucketCount, existing.Header.Flags, out var owners);
+        WaterWlMappingCodec.TryReadHeader(sector, out var header);
+        return new WaterWlMappingInfo
+        {
+            IsDetected = true, SourceAddress = WaterWlMappingCodec.Offset,
+            HasChecksum = true, IsChecksumValid = true, ComputedChecksum = header.MappingChecksum,
+            Header = header, Records = records, BucketOwners = owners, RawSector = sector,
+        };
     }
 
     public static byte[] BuildMappingSector(IReadOnlyList<WlRomMapRecordInfo> records, int bucketCount = WaterWlMappingCodec.DefaultBucketCount, bool chimeraLayout = false)
+        => BuildMappingSector(records, bucketCount, Flags |
+            (chimeraLayout ? GbaMultiMenuBuilder.Services.WaterLinkLayout.ChimeraFlag : 0), out _);
+
+    private static byte[] BuildMappingSector(IReadOnlyList<WlRomMapRecordInfo> records, int bucketCount, uint flags, out ushort[] bucketOwners)
     {
         ArgumentNullException.ThrowIfNull(records);
         if (bucketCount < WaterWlMappingCodec.MinimumBucketCount || bucketCount > WaterWlMappingCodec.BucketCount)
             throw new InvalidOperationException(ClientText.T("client", "water_mapping_capacity", "The WaterLink mapping table capacity is outside the supported range."));
 
         byte[] mappingSector = Enumerable.Repeat((byte)0xFF, WaterWlMappingCodec.SectorSize).ToArray();
-        ushort[] bucketOwners = Enumerable.Repeat(WaterWlMappingCodec.BucketOwnerFree, bucketCount).ToArray();
+        bucketOwners = Enumerable.Repeat(WaterWlMappingCodec.BucketOwnerFree, bucketCount).ToArray();
         bucketOwners[0] = WaterWlMappingCodec.BucketOwnerSystem;
 
         int bucketOwnerOffset = WaterWlMappingCodec.HeaderSize;
@@ -753,8 +766,7 @@ public static class WaterMagicUpgradeBuilder
         BinaryPrimitives.WriteUInt32LittleEndian(header[0x00..0x04], WaterWlMappingCodec.Magic);
         BinaryPrimitives.WriteUInt16LittleEndian(header[0x04..0x06], WaterWlMappingCodec.Version);
         BinaryPrimitives.WriteUInt16LittleEndian(header[0x06..0x08], WaterWlMappingCodec.HeaderSize);
-        BinaryPrimitives.WriteUInt32LittleEndian(header[0x08..0x0C], Flags |
-            (chimeraLayout ? GbaMultiMenuBuilder.Services.WaterLinkLayout.ChimeraFlag : 0));
+        BinaryPrimitives.WriteUInt32LittleEndian(header[0x08..0x0C], flags);
         BinaryPrimitives.WriteUInt32LittleEndian(header[0x0C..0x10], (uint)bucketOwnerOffset);
         BinaryPrimitives.WriteUInt16LittleEndian(header[0x10..0x12], BucketOwnerEntrySize);
         BinaryPrimitives.WriteUInt16LittleEndian(header[0x12..0x14], (ushort)bucketCount);

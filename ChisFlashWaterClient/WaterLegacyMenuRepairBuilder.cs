@@ -176,7 +176,7 @@ public static class WaterLegacyMenuRepairBuilder
 
         if (batteryPresent)
         {
-            repairedMenuConfig.Items = BuildLegacyBatterySaveMetadataItems(repairedMenuConfig.Items);
+            repairedMenuConfig.Items = BuildLegacyBatterySaveMetadataItems(repairedMenuConfig.Items, status);
         }
 
         return new WaterLegacyMenuRepairPlan
@@ -222,7 +222,7 @@ public static class WaterLegacyMenuRepairBuilder
 
         if (batteryPresent)
         {
-            installedMenuConfig.Items = BuildLegacyBatterySaveMetadataItems(installedMenuConfig.Items);
+            installedMenuConfig.Items = BuildLegacyBatterySaveMetadataItems(installedMenuConfig.Items, status);
         }
 
         byte[] itemListSector = WaterMenuConfigCodec.BuildItemListSector(
@@ -251,15 +251,14 @@ public static class WaterLegacyMenuRepairBuilder
             throw new InvalidOperationException(reason);
         }
 
-        List<MenuItemConfigInfo> repairedItems = BuildLegacyBatterySaveMetadataItems(scanResult.MenuConfig.Items);
+        List<MenuItemConfigInfo> repairedItems = BuildLegacyBatterySaveMetadataItems(scanResult.MenuConfig.Items, scanResult.MenuConfig.Status);
         MenuFlashStatusInfo status = CloneLegacyStatus(scanResult.MenuConfig.Status);
 
-        if (status.LastBootMenuIndex != 0xFFFF &&
-            status.LastBootMenuIndex < repairedItems.Count &&
-            repairedItems[status.LastBootMenuIndex].SaveType != 0)
+        if (WaterMenuConfigCodec.FindLastBootItem(scanResult.MenuConfig) is { } last &&
+            repairedItems[last.Index].SaveType != 0)
         {
-            status.LastBootSaveType = repairedItems[status.LastBootMenuIndex].SaveType;
-            status.LastBootSaveIndex = repairedItems[status.LastBootMenuIndex].SaveIndex;
+            status.LastBootSaveType = repairedItems[last.Index].SaveType;
+            status.LastBootSaveIndex = repairedItems[last.Index].SaveIndex;
         }
         else
         {
@@ -412,7 +411,7 @@ public static class WaterLegacyMenuRepairBuilder
             .ToList();
     }
 
-    private static List<MenuItemConfigInfo> BuildLegacyBatterySaveMetadataItems(IReadOnlyList<MenuItemConfigInfo> items)
+    private static List<MenuItemConfigInfo> BuildLegacyBatterySaveMetadataItems(IReadOnlyList<MenuItemConfigInfo> items, MenuFlashStatusInfo status)
     {
         List<MenuItemConfigInfo> repairedItems = items
             .Select(WaterMenuConfigCodec.Clone)
@@ -425,18 +424,8 @@ public static class WaterLegacyMenuRepairBuilder
                 continue;
             }
 
-            if (item.Index < 0 || item.Index > byte.MaxValue)
-            {
-                throw new InvalidOperationException(
-                    LocalizedText.Tf(
-                        "error",
-                        "legacy_mode_save_slot_out_of_range",
-                        "Legacy save slot index is out of range for {0}.",
-                        item.Title));
-            }
-
+            item.SaveIndex = WaterRomImportPlanner.AllocateLegacySaveSlot(status, repairedItems, false, item.Title);
             item.SaveType = LegacyBatterySaveType;
-            item.SaveIndex = checked((byte)item.Index);
         }
 
         return repairedItems;
