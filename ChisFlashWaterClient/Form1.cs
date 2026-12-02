@@ -992,7 +992,7 @@ public partial class Form1 : DpiAwareForm
     private bool UsesSelectedMagicTargetMode() => UsesWlTargetPlanningMode(GetSelectedBurnProfileMode());
 
     private static ushort GetEffectiveBufferWriteBytes(NorGeometryInfo geometry) =>
-        (ushort)Math.Clamp(geometry.BufferWriteBytes > 0 ? geometry.BufferWriteBytes : 256, 1, ushort.MaxValue);
+        (ushort)Math.Clamp(geometry.BufferWriteBytes > 0 ? geometry.BufferWriteBytes : geometry.DefaultBufferWriteBytes, 1, ushort.MaxValue);
 
     private int GetPendingAllocatedSizeBytes(PendingRomImportItem item)
     {

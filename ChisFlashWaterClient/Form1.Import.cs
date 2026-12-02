@@ -1663,6 +1663,7 @@ public partial class Form1
             !HasPendingGbaWorkspaceClear() && workspaceSnapshot.All(row => row.PendingItem is null && row.CartEntry?.MenuItem is not null);
         var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
         using var regularConnection = menuEdit ? null : protocol;
+        protocol.GbcProgramLimit = initialScan.Geometry.ByteProgramLimit;
         using var edit = menuEdit ? new LegacyCoverBankWindow.Edit(legacyCoverWindow, protocol, cancellationToken) : null;
         if (edit is not null) cancellationToken = edit.Cancellation.Token;
         int selectedBucket = OpenProgrammerProtocol(protocol, programmerKind, coverScan: menuEdit ? initialScan : null,

@@ -1,3 +1,13 @@
+2.046 r38 - 2026-12-02
+
+- The client now uses 54 NOR identification rules across GBA and GB/GBC. It matches the chip ID first, then uses the measured CFI fields to distinguish variants, including Macronix MX68GL1G0F/G and Spansion S29GL256N/P/S. Conflicting measurements keep the family name on screen.
+- GB/GBC writes use the byte-mode buffer limit for the identified chip. The limit is applied to the existing programming command.
+- Offline simulations reproduced the complete programmed image for three 32 MiB GL256 variants and both 128 MiB MX68 variants. Banked-write tests covered all 32 banks of a 128 MiB cartridge. Physical cartridge verification is pending.
+
+- 上位机统一使用 54 条 GBA、GB/GBC NOR 识别规则。先匹配芯片 ID，再用 CFI 实测字段区分旺宏 MX68GL1G0F/G、Spansion S29GL256N/P/S 等型号。读数矛盾时显示家族名。
+- GB/GBC 烧录使用对应芯片的字节模式写缓冲上限，继续通过现有编程命令发送。
+- 离线仿真中，三种 32 MiB GL256 和两种 128 MiB MX68 的整片写入结果均与输入镜像一致。128 MiB 分桶写入测试覆盖全部 32 个 bank。实卡验证待完成。
+
 2.046 r37 - 2026-12-01
 
 - **GBA game order and saves.** Reordering or renaming games on a battery-backed multicart keeps each game’s save slot. Removing the active game clears its association with SRAM. The client also updates the launch map when editing a fragment-managed cartridge in Ordinary Card mode.

@@ -154,8 +154,9 @@ public static class WaterCartScanner
         var hardware = CreateNorProbeResult(norId, new(), string.Empty, false);
         onNorRead?.Invoke(hardware);
         NorGeometryInfo geometry = ReadNorGeometry(device, WaterProbeTimeoutMs, log);
+        geometry.DefaultBufferWriteBytes = GetGbaWriteBufferDefault(norId);
         hardware.Geometry = geometry;
-        // 完整 NOR ID 决定型号、分类及双 die；容量与写缓冲仍使用现有 CFI 读取。
+        // 先用单片的 CFI 细分型号，再计算整卡多片容量。
         geometry.IsS70Gl02GsDualDie = IsS70Gl02GsDualDieNorId(norId);
         WaterRuntimeStatusInfo runtimeStatus = ReadWaterRuntimeStatus(device, log);
         bool detectedWaterLinkMultiNor = isChwq || standardWaterLinkId is null && ResolveWaterLinkMultiNorMode(
@@ -163,12 +164,12 @@ public static class WaterCartScanner
             runtimeStatus,
             useWaterLinkMultiNor,
             log);
+        string? recognizedChipName = GetChipName(norId, geometry);
         if (detectedWaterLinkMultiNor)
         {
             ApplyWaterLinkMultiNorGeometry(geometry, runtimeStatus, log);
         }
         if (scanContent && !IsSingleGameGbaNor(norId)) LogWaterDirectAddressDiagnostics(device, log);
-        string? recognizedChipName = GetChipName(norId, geometry.DeviceSizeBytes, geometry.BufferWriteBytes);
         bool chipRecognized = !string.IsNullOrWhiteSpace(recognizedChipName);
         int detectedPhysicalChipCount = GetDetectedPhysicalNorChipCount(geometry, runtimeStatus);
         string chipName = detectedWaterLinkMultiNor
@@ -252,6 +253,7 @@ public static class WaterCartScanner
         var hardware = CreateNorProbeResult(norId, new(), string.Empty, false);
         onNorRead?.Invoke(hardware);
         NorGeometryInfo geometry = ReadNorGeometry(device, LegacyBeggarTimeoutMs, log);
+        geometry.DefaultBufferWriteBytes = GetGbaWriteBufferDefault(norId);
         hardware.Geometry = geometry;
 
         bool isChm1 = false;
@@ -270,7 +272,7 @@ public static class WaterCartScanner
         if (isChwq || standardWaterLinkId is not null) device.BankSaveRestore = null;
 
         geometry.IsS70Gl02GsDualDie = IsS70Gl02GsDualDieNorId(norId);
-        string? recognizedChipName = GetChipName(norId, geometry.DeviceSizeBytes, geometry.BufferWriteBytes);
+        string? recognizedChipName = GetChipName(norId, geometry);
         bool chipRecognized = !string.IsNullOrWhiteSpace(recognizedChipName);
         string chipName = recognizedChipName ?? T("value", "chip_unknown", "Unknown / Needs confirmation");
         // 盖中盖口径：容量读不到也不设写保护，读写照跑。
@@ -378,19 +380,23 @@ public static class WaterCartScanner
         return result;
     }
 
-    private static WaterCartScanResult CreateNorProbeResult(byte[] norId, NorGeometryInfo geometry, string chipName, bool recognized) => new()
+    private static WaterCartScanResult CreateNorProbeResult(byte[] norId, NorGeometryInfo geometry, string chipName, bool recognized)
     {
-        IsNorProbeOnly = true,
-        NorId = norId,
-        RawNorIdHex = BitConverter.ToString(norId).Replace("-", " "),
-        IsChipRecognized = recognized,
-        ChipName = chipName,
-        CapacitySummary = FormatMiBSize(geometry.DeviceSizeBytes),
-        SectorSummary = BuildSectorSummary(geometry),
-        Geometry = geometry,
-        IsWriteProtected = false,
-        WriteProtectionReason = string.Empty,
-    };
+        geometry.DefaultBufferWriteBytes = GetGbaWriteBufferDefault(norId);
+        return new()
+        {
+            IsNorProbeOnly = true,
+            NorId = norId,
+            RawNorIdHex = BitConverter.ToString(norId).Replace("-", " "),
+            IsChipRecognized = recognized,
+            ChipName = chipName,
+            CapacitySummary = FormatMiBSize(geometry.DeviceSizeBytes),
+            SectorSummary = BuildSectorSummary(geometry),
+            Geometry = geometry,
+            IsWriteProtected = false,
+            WriteProtectionReason = string.Empty,
+        };
+    }
 
     private static void PopulateOfflineGbaMenuImageState(
         byte[] imageBytes,
@@ -506,12 +512,11 @@ public static class WaterCartScanner
             result.NorId = expandedNorId;
             result.RawNorIdHex = rawFlashIdHex;
             NorGeometryInfo resolvedGeometry = ReadGbcNorGeometry(device, log);
-            bool flashIdRecognized = flashIdRead && LooksLikeSupportedBeggarMaxId(flashId);
-            string chipName = flashIdRecognized
-                ? GetBeggarMaxChipName(flashId, resolvedGeometry.DeviceSizeBytes)
-                    ?? GetChipName(expandedNorId, resolvedGeometry.DeviceSizeBytes, resolvedGeometry.BufferWriteBytes)
-                    ?? T("value", "chip_unknown", "Unknown / Needs confirmation")
-                : T("value", "chip_unknown", "Unknown / Needs confirmation");
+            var nor = flashIdRead ? NorChipCatalog.FromByteId(flashId) : null;
+            resolvedGeometry.DefaultBufferWriteBytes = nor?.WriteDefault ?? NorGeometryInfo.StandardBufferWriteDefault;
+            resolvedGeometry.ByteProgramLimit = nor?.ByteProgramLimit ?? ushort.MaxValue;
+            string? recognizedName = nor?.ByteName(resolvedGeometry.DeviceSizeBytes, resolvedGeometry.IdentityFields);
+            string chipName = recognizedName ?? T("value", "chip_unknown", "Unknown / Needs confirmation");
             List<DetectedNorGameInfo> games=[];
             List<WaterCartEntry> entries=[];
             bool isFcContent=false,isMdContent=false;
@@ -521,7 +526,7 @@ public static class WaterCartScanner
                 IsNorProbeOnly = !scanContent,
                 IsFcMbcxContent = isFcContent,
                 IsMdMbcxContent = isMdContent,
-                IsChipRecognized = flashIdRecognized,
+                IsChipRecognized = flashIdRead && NorChipCatalog.IsGbcFamilyResponse(flashId),
                 NorId = expandedNorId,
                 GbcFlashId = flashIdRead ? flashId.ToArray() : [],
                 RawNorIdHex = rawFlashIdHex,
@@ -751,7 +756,10 @@ public static class WaterCartScanner
                 IsCfiWindowBlank = source.Geometry.IsCfiWindowBlank,
                 SectorCount = source.Geometry.SectorCount,
                 SectorSizeBytes = source.Geometry.SectorSizeBytes,
+                IdentityFields = source.Geometry.IdentityFields,
+                ByteProgramLimit = source.Geometry.ByteProgramLimit,
                 BufferWriteBytes = source.Geometry.BufferWriteBytes,
+                DefaultBufferWriteBytes = source.Geometry.DefaultBufferWriteBytes,
                 LargestSectorSizeBytes = source.Geometry.LargestSectorSizeBytes,
                 RegionCount = source.Geometry.RegionCount,
                 PrimaryCommandSetId = source.Geometry.PrimaryCommandSetId,
@@ -830,6 +838,7 @@ public static class WaterCartScanner
 
         geometry = new NorGeometryInfo
         {
+            IdentityFields = NorCfiFields.Decode(cfi.RawWindow, cfi.BufferWriteBytes),
             DeviceSizeBytes = cfi.DeviceSizeBytes,
             IsCfiWindowBlank = IsBlankNorCfiWindow(cfi.RawWindow),
             SectorCount = cfi.SectorCount,
@@ -1932,101 +1941,25 @@ public static class WaterCartScanner
     public static string? GetChipName(byte[] id, int deviceSize) =>
         GetChipName(id, deviceSize, 0);
 
-    // 保留现有调用签名；容量和写缓冲不参与型号匹配。
+    private static int GetGbaWriteBufferDefault(byte[] id) =>
+        NorChipCatalog.FromWordId(id)?.WriteDefault ?? NorGeometryInfo.StandardBufferWriteDefault;
+
     public static string? GetChipName(byte[] id, int deviceSize, int bufferWriteBytes) =>
-        MatchGbaNorId(id).Name;
+        NorChipCatalog.FromWordId(id)?.Name(deviceSize, new(bufferWriteBytes));
 
-    public static GbaNorCategory ClassifyGbaNor(byte[] id) => MatchGbaNorId(id).Category;
+    internal static string? GetChipName(byte[] id, NorGeometryInfo geometry) =>
+        NorChipCatalog.FromWordId(id)?.Name(geometry.DeviceSizeBytes, geometry.IdentityFields with { BufferBytes = geometry.BufferWriteBytes });
 
-    internal static bool IsGba01GNor(byte[] id) =>
-        MatchGbaNorId(id).Is01G;
+    public static GbaNorCategory ClassifyGbaNor(byte[] id) =>
+        NorChipCatalog.FromWordId(id)?.Category ?? GbaNorCategory.Unknown;
 
-    private readonly record struct GbaNorIdentity(string? Name, GbaNorCategory Category, bool IsDualDie = false, bool Is01G = false);
+    internal static bool IsGba01GNor(byte[] id) => NorChipCatalog.FromWordId(id)?.Is01G == true;
 
-    // ????? 8 ?? ID ??????????? ID ???? CFI ?????
-    private static GbaNorIdentity MatchGbaNorId(byte[] id) => Convert.ToHexString(id) switch
-    {
-        "01007E2221220122" => new("S29GL128N/P/S", GbaNorCategory.SingleGame),
-        "89007E2221220122" => new("JS28F128M29EWL/EWH / MT28EW128ABA", GbaNorCategory.SingleGame),
-        "01007E2222220122" => new("S29GL256N/P", GbaNorCategory.SingleGame),
-        "89007E2222220122" => new("JS28F256M29EWL/EWH / MT28EW256ABA", GbaNorCategory.SingleGame),
-        "C2007E2222220122" => new("MX29GL256E/F", GbaNorCategory.SingleGame),
-        "20007E2222220122" => new("M29W256G", GbaNorCategory.SingleGame),
-        "01007E2223220122" => new("S29GL512N/P/S", GbaNorCategory.Multicart),
-        "01007E2228220122" => new("S29GL01GP/GS", GbaNorCategory.Multicart, Is01G: true),
-        "89007E2228220122" => new("Intel/Micron 01G", GbaNorCategory.Multicart, Is01G: true),
-        "01007E2248220122" => new("S70GL02GS", GbaNorCategory.Multicart, true),
-        "89007E2248220122" => new("MT28FW02GBBA", GbaNorCategory.Multicart, true),
-        _ => default,
-    };
+    public static string? GetBeggarMaxChipName(byte[] id, int deviceSize) =>
+        GetBeggarMaxChipName(id, deviceSize, 0);
 
-    public static string? GetBeggarMaxChipName(byte[] id, int deviceSize)
-    {
-        if (id.Length < 4)
-        {
-            return null;
-        }
-
-        // 一级类按 CFI 容量分流；8M / 32M 各查自己的收录表。
-        // ID 只给型号，扇区布局一律由 CFI region 表动态生成，不按 ID 推。
-        if (deviceSize == GbcNorIdCatalog.EightMiBBytes &&
-            GbcNorIdCatalog.TryMatch(id, out string eightMiBName, out _))
-        {
-            return eightMiBName;
-        }
-
-        // 32M 档按手册全部均匀 128 KiB 扇区，擦除与其他 GBC 单卡一样走 CFI 动态表；这里只按 ID 给型号。
-        if (deviceSize == GbcNorIdCatalog.ThirtyTwoMiBBytes &&
-            GbcNorIdCatalog.TryMatch32MiB(id, out string thirtyTwoMiBName))
-        {
-            return thirtyTwoMiBName;
-        }
-
-        if (id[0] == 0x01 && id[1] == 0x7E)
-        {
-            return id[2] switch
-            {
-                0x21 => "S29GL128N/P/S",
-                0x22 => "S29GL256N/P",
-                0x23 => "S29GL512N/P/S",
-                0x28 => "S29GL01GP/GS",
-                0x48 => "S70GL02GS",
-                _ => deviceSize == 128 * 1024 * 1024 ? "S29GL01G-family" : "Spansion/Infineon NOR family",
-            };
-        }
-
-        if (id[0] == 0x89 && id[1] == 0x7E)
-        {
-            return id[2] switch
-            {
-                0x22 => "JS28F256M29EWL/EWH / MT28EW256ABA",
-                0x28 when deviceSize == 128 * 1024 * 1024 => "MT28EW01G-family",
-                _ => "Intel/Micron NOR family",
-            };
-        }
-
-        if (id[0] == 0xC2 && id[1] == 0x7E && id[2] == 0x22)
-        {
-            return "MX29GL256E/F";
-        }
-
-        if (id[0] == 0xC2 && id[1] == 0xCB)
-        {
-            return "MX29LV640EB";
-        }
-
-        if (id[0] == 0xC2 && id[1] == 0xC9)
-        {
-            return "MX29LV640ET";
-        }
-
-        if (id[0] == 0x20 && id[1] == 0x7E && id[2] == 0x22)
-        {
-            return "M29W256GH/GL";
-        }
-
-        return null;
-    }
+    public static string? GetBeggarMaxChipName(byte[] id, int deviceSize, int bufferWriteBytes) =>
+        NorChipCatalog.FromByteId(id)?.ByteName(deviceSize, new(bufferWriteBytes));
 
     private static void ApplyWaterLinkMultiNorGeometry(
         NorGeometryInfo geometry,
@@ -2126,7 +2059,7 @@ public static class WaterCartScanner
         return count;
     }
 
-    private static bool IsS70Gl02GsDualDieNorId(byte[] norId) => MatchGbaNorId(norId).IsDualDie;
+    private static bool IsS70Gl02GsDualDieNorId(byte[] norId) => NorChipCatalog.FromWordId(norId)?.IsDualDie == true;
 
     public static WaterRuntimeStatusInfo ParseExtendedRuntimeStatus(byte[] extendedPayload)
     {
@@ -3521,6 +3454,7 @@ public static class WaterCartScanner
                 CommandSetName = commandSetName,
                 IsS70Gl02GsDualDie = false,
                 EraseRegions = eraseRegions.ToArray(),
+                IdentityFields = NorCfiFields.Decode(cfiBuffer, bufferWriteBytes),
                 GbcBootBlockFlag = bootBlockFlag,
             };
         }
@@ -3574,25 +3508,6 @@ public static class WaterCartScanner
             RegionCount = 1,
             CommandSetName = "Unknown",
         };
-    }
-
-    private static bool LooksLikeSupportedBeggarMaxId(byte[] id)
-    {
-        if (id.Length < 4)
-        {
-            return false;
-        }
-
-        if (id.All(value => value == 0x00 || value == 0xFF))
-        {
-            return false;
-        }
-
-        return (id[0] == 0x01 && (id[1] == 0x7E || id[1] == 0x01)) ||
-               (id[0] == 0x89 && id[1] == 0x7E) ||
-               (id[0] == 0xC2 && (id[1] == 0xCB || id[1] == 0xC9 || id[1] == 0x7E)) ||
-               (id[0] == 0x20 && id[1] == 0x7E) ||
-               (id[0] == 0x9D && id[1] == 0x7E);
     }
 
     private static byte[] ExpandBeggarMaxIdToLegacyNorId(byte[] id)

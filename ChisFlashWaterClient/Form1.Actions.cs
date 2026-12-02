@@ -5488,9 +5488,7 @@ public partial class Form1
     private string BuildPpbDetectedTargetDescription(WaterCartScanResult scanResult, int commandTargetCount)
     {
         string chipName = WaterCartScanner.GetChipName(
-                scanResult.NorId,
-                scanResult.Geometry.DeviceSizeBytes,
-                scanResult.Geometry.BufferWriteBytes)
+                scanResult.NorId, scanResult.Geometry)
             ?? scanResult.ChipName;
         if (string.IsNullOrWhiteSpace(chipName))
         {

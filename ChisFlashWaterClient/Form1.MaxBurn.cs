@@ -1299,7 +1299,8 @@ public partial class Form1
             return;
         }
 
-        ushort bufferWriteBytes = (ushort)Math.Clamp(geometry.BufferWriteBytes > 0 ? geometry.BufferWriteBytes : 256, 1, ushort.MaxValue);
+        protocol.GbcProgramLimit = geometry.ByteProgramLimit;
+        ushort bufferWriteBytes = GetEffectiveBufferWriteBytes(geometry);
         int offset = 0;
         while (offset < sectorData.Length)
         {

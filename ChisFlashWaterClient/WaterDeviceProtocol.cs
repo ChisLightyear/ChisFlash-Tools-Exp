@@ -548,8 +548,11 @@ public sealed class WaterDeviceProtocol : IDisposable
         return TryReadPayload(buffer, timeoutMs);
     }
 
+    internal int GbcProgramLimit { get; set; } = ushort.MaxValue;
+
     public bool TryProgramGbcRom(uint byteAddress, byte[] bytes, ushort bufferWriteBytes, int timeoutMs = Timeout.Infinite)
     {
+        bufferWriteBytes = (ushort)Math.Min((int)bufferWriteBytes, GbcProgramLimit);
         if (GbxTransport is { } transport) { transport.ProgramRom(true, byteAddress, bytes, bufferWriteBytes); return true; }
         byte[] pack = new byte[1 + 4 + 2 + bytes.Length];
         pack[0] = 0xFC;

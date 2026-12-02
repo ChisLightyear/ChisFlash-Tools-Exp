@@ -648,6 +648,7 @@ public partial class Form1
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var protocol = new WaterDeviceProtocol(port, ReportTransferredBytes);
+        protocol.GbcProgramLimit = expected.Geometry.ByteProgramLimit;
         OpenProgrammerProtocol(protocol, ProgrammerKind.BeggarLegacy);
         // 现场读数为空时，按所选镜像的布局擦写。
         GbcCfiBurnGeometry burn = ReadGbcBurnGeometry(protocol, expected.Geometry, image.Length);

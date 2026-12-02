@@ -41,6 +41,11 @@ public enum GbaNorCategory
 
 public sealed class NorGeometryInfo
 {
+    internal NorCfiFields IdentityFields { get; init; }
+    internal int ByteProgramLimit { get; set; } = ushort.MaxValue;
+    internal const int StandardBufferWriteDefault = 256;
+    internal int DefaultBufferWriteBytes { get; set; } = StandardBufferWriteDefault;
+
     internal NorGeometryInfo CopyForWrite(int capacity, int sector)
     {
         var copy = (NorGeometryInfo)MemberwiseClone();

@@ -1647,7 +1647,7 @@ public partial class Form1
         labelNorIdValue.Text = result.RawNorIdHex;
         labelChipNameValue.Text = !string.IsNullOrWhiteSpace(result.ChipName)
             ? result.ChipName
-            : WaterCartScanner.GetChipName(result.NorId, result.Geometry.DeviceSizeBytes)
+            : WaterCartScanner.GetChipName(result.NorId, result.Geometry)
             ?? T("value", "chip_unknown", "Unknown / Needs confirmation");
         labelCapacityValue.Text = BuildCapacityValueText(result);
         labelSectorInfoValue.Text = FormatSectorSummary(result.Geometry);

@@ -22,7 +22,7 @@ public enum GbcNorSectorLayout
 }
 
 /// <summary>
-/// GB/GBC 单卡 NOR ID 收录表，8 位 byte 模式 [X00, X02, X1C, X1E]。ID 只决定型号与收录，
+/// GB/GBC 单卡的扇区布局兼容接口，ID 条目由 NorChipCatalog 统一维护。
 /// 容量一律由 CFI 单次读给出，扇区布局一律由 GbcCfiSectorMap 从 CFI region 表动态生成。
 /// 11-18 定案：GBC 换到丐中盖的动态路，本文件里的 GbcNorSectorLayout / GetSectors /
 /// ResolveSectorLayout 降级为离线对照与取证数据，产品擦写路径不再调用。
@@ -44,87 +44,19 @@ public static class GbcNorIdCatalog
     public const int ThirtyTwoMiBSectorSizeBytes = 128 * 1024;
     public const int ThirtyTwoMiBSectorCount = 256;
 
-    private readonly record struct GbcNorIdEntry(
-        byte[] Id,
-        int MatchLength,
-        string Name,
-        GbcNorSectorLayout Layout);
-
-    // LV 系 autoselect 只定义 X00/X02，X1C/X1E 未定义，故只按前 2 字节精确匹配；
-    // GL / Spansion 系定义完整 4 字节。手册取证见 .workbuddy/memory/2026-11-17.md。
-    private static readonly GbcNorIdEntry[] Entries =
-    [
-        new([0xC2, 0xCB, 0x00, 0x00], 2, "MX29LV640EB", GbcNorSectorLayout.BootAtStart),
-        new([0xC2, 0x7E, 0x10, 0x00], 4, "MX29GL640E T/B Bottom", GbcNorSectorLayout.BootAtStart),
-        new([0x01, 0x7E, 0x10, 0x00], 4, "S29GL064N Model 04", GbcNorSectorLayout.BootAtStart),
-        new([0xC2, 0xC9, 0x00, 0x00], 2, "MX29LV640ET", GbcNorSectorLayout.BootAtEnd),
-        new([0xC2, 0x7E, 0x10, 0x01], 4, "MX29GL640E T/B Top", GbcNorSectorLayout.BootAtEnd),
-        new([0x01, 0x7E, 0x10, 0x01], 4, "S29GL064N Model 03", GbcNorSectorLayout.BootAtEnd),
-        new([0xC2, 0x7E, 0x0C, 0x01], 4, "MX29GL640E H/L", GbcNorSectorLayout.Uniform),
-        new([0x01, 0x7E, 0x0C, 0x01], 4, "S29GL064N 01/02/V1/V2", GbcNorSectorLayout.Uniform),
-        new([0x01, 0x7E, 0x13, 0x01], 4, "S29GL064N 06/07/V6/V7", GbcNorSectorLayout.Uniform),
-    ];
-
-    private readonly record struct GbcThirtyTwoMiBIdEntry(byte[] Id, string Name);
-
-    // 32 MiB 档（256 Mbit）：只收支持 x8（BYTE#=0）的型号。
-    // S29GL256S（GL-S 全系）、JS28F256P30 / 28F256P30、28F256G18 均为 x16-only，不收录。
-    // S29GL256S 的 x16 word ID 与 S29GL256N/P 完全相同，ID 分不出来，按 11-18 定案不处理；
-    // 型号名也不写 S。取证见 .workbuddy/memory/2026-11-18.md。
-    private static readonly GbcThirtyTwoMiBIdEntry[] Entries32MiB =
-    [
-        new([0x01, 0x7E, 0x22, 0x01], "S29GL256N/P"),
-        new([0x89, 0x7E, 0x22, 0x01], "JS28F256M29EWL/EWH / MT28EW256ABA"),
-        new([0xC2, 0x7E, 0x22, 0x01], "MX29GL256E/F"),
-        new([0x20, 0x7E, 0x22, 0x01], "M29W256GH/GL"),
-        new([0x9D, 0x7E, 0x22, 0x01], "IS29GL256"),
-    ];
-
-    /// <summary>
-    /// 32 MiB 单卡按完整 4 字节 byte ID 精确查收录表。只给型号，不给容量、不给扇区布局。
-    /// 未收录返回 false，不按前缀猜、不放宽、不拿 CFI 反推。
-    /// </summary>
     public static bool TryMatch32MiB(byte[] id, out string name)
     {
-        name = string.Empty;
-        if (!IsPlausibleFlashId(id))
-            return false;
-
-        foreach (GbcThirtyTwoMiBIdEntry entry in Entries32MiB)
-        {
-            if (id.AsSpan(0, 4).SequenceEqual(entry.Id))
-            {
-                name = entry.Name;
-                return true;
-            }
-        }
-
-        return false;
+        var entry = NorChipCatalog.FromByteId(id);
+        name = entry is { CapacityMiB: 32 } ? entry.ByteFamily ?? entry.Family : string.Empty;
+        return name.Length != 0;
     }
 
-    /// <summary>
-    /// 按完整 ID 查收录条目。未收录返回 false，不猜、不按相似字节放宽、不拿 CFI 反推。
-    /// </summary>
     public static bool TryMatch(byte[] id, out string name, out GbcNorSectorLayout layout)
     {
-        name = string.Empty;
-        layout = GbcNorSectorLayout.Unknown;
-        if (id.Length < 4 || id.All(value => value is 0x00 or 0xFF))
-        {
-            return false;
-        }
-
-        foreach (GbcNorIdEntry entry in Entries)
-        {
-            if (id.AsSpan(0, entry.MatchLength).SequenceEqual(entry.Id.AsSpan(0, entry.MatchLength)))
-            {
-                name = entry.Name;
-                layout = entry.Layout;
-                return true;
-            }
-        }
-
-        return false;
+        var entry = NorChipCatalog.FromByteId(id);
+        layout = entry?.Layout ?? GbcNorSectorLayout.Unknown;
+        name = layout != GbcNorSectorLayout.Unknown ? entry!.Family : string.Empty;
+        return layout != GbcNorSectorLayout.Unknown;
     }
 
     public static GbcNorSectorLayout GetSectorLayout(byte[] id) =>
