@@ -8,6 +8,8 @@ Windows tools for managing ChisFlash cartridges and building multicarts.
 
 [Release notes](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r39)
 
+[Download the English GBA game index (CSV)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/raw/refs/heads/main/docs/gba-game-index.csv) — look up games by four-character code, title and version.
+
 ## Latest update
 
 **Water Client 2.046 r39 · December 3, 2026**
