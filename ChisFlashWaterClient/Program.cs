@@ -111,9 +111,9 @@ internal static class AppDisplayInfo
 {
     public static string Version { get; } = ResolveVersion();
 
-    public static string EnglishTitle => $"ChisFlash Water Client v{Version} Test Build";
+    public static string EnglishTitle => $"ChisFlash Water Client v{Version}";
 
-    public static string ChineseTitle => $"ChisFlash 水线客户端 v{Version} 测试版";
+    public static string ChineseTitle => $"ChisFlash 水线客户端 v{Version}";
 
     private static string ResolveVersion()
     {
