@@ -73,7 +73,7 @@ public sealed class WaterDeviceProtocol : IDisposable
         catch (LegacySramRestoreException ex) { failure = ex; throw; }
         finally
         {
-            try { try { if (port.IsOpen) port.Close(); } finally { port.Dispose(); } }
+            try { try { lkTransport?.CloseJoeyJr(); } finally { port.Dispose(); } }
             // 拔线时不能用串口关闭错误覆盖原值和未还原提示。
             catch (Exception close) when (failure is not null && close is IOException or InvalidOperationException or UnauthorizedAccessException)
             { throw new LegacySramRestoreException(failure.Message, new AggregateException(failure, close)); }
@@ -86,6 +86,13 @@ public sealed class WaterDeviceProtocol : IDisposable
         connection.OpenGbFlash();
         lkTransport = connection;
         IdentifiedProgrammer = ProgrammerModules.GbFlash;
+    }
+
+    internal void OpenJoeyJr()
+    {
+        lkTransport = new LkCartTransport(port, transferObserver, joeyJr: true);
+        lkTransport.OpenJoeyJr();
+        IdentifiedProgrammer = ProgrammerModules.JoeyJr;
     }
 
     internal bool TryOpenGbFlash()

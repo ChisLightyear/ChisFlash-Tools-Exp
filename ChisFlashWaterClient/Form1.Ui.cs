@@ -113,6 +113,7 @@ public partial class Form1
     private void BuildInterface()
     {
         SuspendLayout();
+        Icon = new Icon(typeof(Form1), "ChisFlash-Cartridge.ico");
 
         Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
         MinimumSize = new Size(1080, 760);

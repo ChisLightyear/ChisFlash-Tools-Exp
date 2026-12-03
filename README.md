@@ -4,34 +4,39 @@ Windows tools for managing ChisFlash cartridges and building multicarts.
 
 ## Download
 
-**[Download ChisFlash Water Client 2.046 r38 for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r38/ChisFlashWaterClient_2.046-r38_win-x64.zip)**
+**[Download ChisFlash Water Client 2.046 r39 for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r39/ChisFlashWaterClient_2.046-r39_win-x64.zip)**
 
-[Release notes](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r38)
+[Release notes](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r39)
 
 ## Latest update
 
-**Water Client 2.046 r38 · December 2, 2026**
+**Water Client 2.046 r39 · December 3, 2026**
 
-- The client now uses 54 NOR identification rules across GBA and GB/GBC. It matches the chip ID first, then uses the measured CFI fields to distinguish variants, including Macronix MX68GL1G0F/G and Spansion S29GL256N/P/S. Conflicting measurements keep the family name on screen.
-- GB/GBC writes use the byte-mode buffer limit for the identified chip. The limit is applied to the existing programming command.
-- Offline simulations reproduced the complete programmed image for three 32 MiB GL256 variants and both 128 MiB MX68 variants. Banked-write tests covered all 32 banks of a 128 MiB cartridge. Physical cartridge verification is pending.
+- Renamed the Beggar programmer to chisburner.
+- Renamed ChisFlash Carbonate to chisflash newflasher. Select this entry for the native Carbonate protocol.
+- Hid ChisFlash Carbonate (FlashGBX compatible) and removed it from automatic detection.
+- Added Joey Jr as a separate programmer for GB/GBC and GBA cartridges. It requires LK firmware. If Windows lists a generic COM port, select Joey Jr manually. Simulated GB/GBA reads and NOR writes passed. Physical cartridge testing is pending.
+- The Windows executable and main window now show the ChisFlash cartridge icon.
 
-Users on r37 can install this update from Help. On older versions, extract the ZIP and run `ChisFlashWaterClient.exe`. The package includes the Windows x64 client and an empty `covers/` folder.
+r37 and r38 users can install this update from Help. For a manual installation, extract the ZIP and run `ChisFlashWaterClient.exe`.
 
 <details>
 <summary>中文</summary>
 
-- 上位机统一使用 54 条 GBA、GB/GBC NOR 识别规则。先匹配芯片 ID，再用 CFI 实测字段区分旺宏 MX68GL1G0F/G、Spansion S29GL256N/P/S 等型号。读数矛盾时显示家族名。
-- GB/GBC 烧录使用对应芯片的字节模式写缓冲上限，继续通过现有编程命令发送。
-- 离线仿真中，三种 32 MiB GL256 和两种 128 MiB MX68 的整片写入结果均与输入镜像一致。128 MiB 分桶写入测试覆盖全部 32 个 bank。实卡验证待完成。
+- 原「盖中盖」（Beggar）改名为 chisburner。
+- 原「碳酸钙」（ChisFlash Carbonate）改名为 chisflash newflasher。使用碳酸钙原生协议时选这一项。
+- 原「碳酸钙（FlashGBX兼容）」（ChisFlash Carbonate (FlashGBX compatible)）已隐藏，并移出自动识别列表。
+- 新增独立的 Joey Jr 烧录器选项，适用于运行 LK 固件的 JR，支持 GB/GBC 和 GBA 卡带。若 Windows 只显示通用 COM 口，可手动选择 Joey Jr。GB/GBA 读取及 NOR 写入已通过模拟串口测试，实卡烧录待验证。
+- Windows 上位机 EXE 和主窗口现已显示 ChisFlash 卡带图标。
 
-r37 用户可从「帮助」中安装更新。较早版本请下载并解压 ZIP，运行 `ChisFlashWaterClient.exe`。包内包含 Windows x64 上位机和空的 `covers/` 文件夹。
+r37、r38 用户可从「帮助」安装更新。手动安装请解压 ZIP，运行 `ChisFlashWaterClient.exe`。
 
 </details>
 
 <details>
 <summary>Previous versions / 历史版本</summary>
 
+- [v2.046-r38](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r38)
 - [v2.046-r37](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r37)
 - [v2.046-r36](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r36)
 - [v2.046-r35](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r35)

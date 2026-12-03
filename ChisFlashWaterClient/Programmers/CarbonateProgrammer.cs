@@ -20,7 +20,7 @@ internal sealed class CarbonateProgrammer(bool flashGbxCompatibility) : Programm
 
     internal override string DisplayName(string? pnpDeviceId) => flashGbxCompatibility
         ? ClientText.T("value", "programmer_carbonate_flashgbx", "ChisFlash Carbonate (FlashGBX compatible)")
-        : ClientText.T("value", "programmer_carbonate", "ChisFlash Carbonate");
+        : ClientText.T("value", "programmer_carbonate", "chisflash newflasher");
 
     internal override void Open(WaterDeviceProtocol protocol, bool initializeCartPower) =>
         protocol.Open(carbonateFlashGbxCompatibility: flashGbxCompatibility, initializeCartPower: initializeCartPower,

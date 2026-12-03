@@ -1,3 +1,17 @@
+2.046 r39 - 2026-12-03
+
+- Renamed the Beggar programmer to chisburner.
+- Renamed ChisFlash Carbonate to chisflash newflasher. Select this entry for the native Carbonate protocol.
+- Hid ChisFlash Carbonate (FlashGBX compatible) and removed it from automatic detection.
+- Added Joey Jr as a separate programmer for GB/GBC and GBA cartridges. It requires LK firmware. If Windows lists a generic COM port, select Joey Jr manually. Simulated GB/GBA reads and NOR writes passed. Physical cartridge testing is pending.
+- The Windows executable and main window now show the ChisFlash cartridge icon.
+
+- 原「盖中盖」（Beggar）改名为 chisburner。
+- 原「碳酸钙」（ChisFlash Carbonate）改名为 chisflash newflasher。使用碳酸钙原生协议时选这一项。
+- 原「碳酸钙（FlashGBX兼容）」（ChisFlash Carbonate (FlashGBX compatible)）已隐藏，并移出自动识别列表。
+- 新增独立的 Joey Jr 烧录器选项，适用于运行 LK 固件的 JR，支持 GB/GBC 和 GBA 卡带。若 Windows 只显示通用 COM 口，可手动选择 Joey Jr。GB/GBA 读取及 NOR 写入已通过模拟串口测试，实卡烧录待验证。
+- Windows 上位机 EXE 和主窗口现已显示 ChisFlash 卡带图标。
+
 2.046 r38 - 2026-12-02
 
 - The client now uses 54 NOR identification rules across GBA and GB/GBC. It matches the chip ID first, then uses the measured CFI fields to distinguish variants, including Macronix MX68GL1G0F/G and Spansion S29GL256N/P/S. Conflicting measurements keep the family name on screen.

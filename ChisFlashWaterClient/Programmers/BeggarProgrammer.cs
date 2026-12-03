@@ -10,10 +10,7 @@ internal sealed class BeggarProgrammer() : ProgrammerModule(
     internal override bool Matches(string? pnpDeviceId, string? productName) => UsbId.Matches(pnpDeviceId);
 
     internal override string DisplayName(string? pnpDeviceId) =>
-        ClientText.T("value", "programmer_beggar", "ChisFlash Beggar");
-
-    internal override string LogName(string? pnpDeviceId) =>
-        ClientText.T("value", "programmer_beggar", "Beggar");
+        ClientText.T("value", "programmer_beggar", "chisburner");
 
     internal override void Open(WaterDeviceProtocol protocol, bool initializeCartPower) =>
         protocol.Open(useOriginalBeggarBufferHandling: true);

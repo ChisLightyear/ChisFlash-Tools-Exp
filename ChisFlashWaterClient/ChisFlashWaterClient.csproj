@@ -2,6 +2,7 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <ApplicationIcon>Assets\ChisFlash-Cartridge.ico</ApplicationIcon>
     <TargetFramework>net9.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <UseWindowsForms>true</UseWindowsForms>
@@ -9,8 +10,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>2.0.46</Version>
     <AssemblyVersion>2.0.46.0</AssemblyVersion>
-    <FileVersion>2.0.46.38</FileVersion>
-    <InformationalVersion>2.046 r38</InformationalVersion>
+    <FileVersion>2.0.46.39</FileVersion>
+    <InformationalVersion>2.046 r39</InformationalVersion>
     <AssemblyName>ChisFlashWaterClient</AssemblyName>
     <RootNamespace>ChisFlashWaterClient</RootNamespace>
   </PropertyGroup>
@@ -97,6 +98,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="ChisFlashWaterClient.ChisFlash-Cartridge.ico" />
     <None Remove="covers\**\*" />
     <Content Include="Assets\lk_multimenu.gba">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
