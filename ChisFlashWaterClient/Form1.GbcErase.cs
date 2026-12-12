@@ -23,6 +23,15 @@ public partial class Form1
         BeginMeasuredProgressPhase(1, true, T("status", "erase_entire_nor_busy", "Erasing entire NOR…"));
         try
         {
+            if (protocol.GbLinkGbc is { } link)
+            {
+                long started = StartLandscapeErase();
+                link.UseMbcx = capacity == 0x2000000;
+                link.Erase(null);
+                FinishLandscapeErase(started, capacity);
+                CompleteMeasuredProgress(T("ui", "erase_entire_nor", "Erase Entire NOR"));
+                return;
+            }
             if (!TrySwitchBeggarMaxRomBank(protocol, 0))
                 throw new IOException(T("error", "gbc_erase_prepare_failed", "Failed to prepare the GB NOR chip for erase."));
 

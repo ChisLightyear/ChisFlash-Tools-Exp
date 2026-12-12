@@ -8,6 +8,8 @@ public partial class Form1
     /// </summary>
     private static GbcCfiBurnGeometry ReadGbcBurnGeometry(WaterDeviceProtocol protocol, NorGeometryInfo measured, int imageLength)
     {
+        if (protocol.GbLinkGbc is { } link)
+            return GbcCfiSectorMap.ReadBurnGeometry(link.ReadCfi(), measured, imageLength);
         byte[] cfi = new byte[GbcCfiSectorMap.CfiWindowBytes];
         protocol.TryWriteGbc(0x00AA, [0x98], BeggarMaxWriteTimeoutMs);
         protocol.TryReadGbc(0x0000, cfi, BeggarMaxWriteTimeoutMs);

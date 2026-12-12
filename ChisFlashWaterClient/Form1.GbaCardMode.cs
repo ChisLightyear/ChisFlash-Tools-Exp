@@ -235,9 +235,11 @@ public partial class Form1
         var cancel = new Button { Text = ClientText.T("client", "cancel", "Cancel"), DialogResult = DialogResult.Cancel, Left = 124, Top = 58 };
         lengthDialog.Controls.AddRange([length, ok, cancel]); lengthDialog.AcceptButton = ok; lengthDialog.CancelButton = cancel;
         bool mapped = head.FoundInMenuConfig || head.FoundInWlMapping;
-        if (!mapped && lengthDialog.ShowDialog(this) != DialogResult.OK) return false;
+        bool automatic = !mapped && head.StartAddress == 0 && GetSelectedSerialPort()?.Module is Programmers.GbLinkProgrammer &&
+            currentScanResult is { } scan && WaterCartScanner.IsSingleGameGbaNor(scan.NorId);
+        if (!mapped && !automatic && lengthDialog.ShowDialog(this) != DialogResult.OK) return false;
         int bytes = mapped ? checked(head.LogicalBucketCount * WaterCartScanner.BucketSizeBytes) : sizes[length.SelectedIndex];
-        if (currentScanResult?.Geometry is { IsCfiWindowBlank: false, DeviceSizeBytes: > 0 } geometry && bytes > geometry.DeviceSizeBytes)
+        if (!automatic && currentScanResult?.Geometry is { IsCfiWindowBlank: false, DeviceSizeBytes: > 0 } geometry && bytes > geometry.DeviceSizeBytes)
             throw new InvalidDataException(ClientText.T("client", "read_exceeds_nor", "The read length exceeds the detected NOR capacity."));
         using var destination = new SaveFileDialog { Filter = "GBA ROM (*.gba)|*.gba", FileName = SanitizeSaveFileName(head.Title) + ".gba" };
         if (destination.ShowDialog(this) != DialogResult.OK) return false;
@@ -250,6 +252,7 @@ public partial class Form1
             {
                 using var protocol = new WaterDeviceProtocol(port, ReportTransferredBytes);
                 OpenProgrammerProtocol(protocol, kind);
+                if (automatic && protocol.GbLinkGba is { } link) return link.DumpRom();
                 return mapped ? ReadMappedGbaRomFromDevice(protocol, kind, head) : ReadRomRangeFromDevice(protocol, kind, head.StartAddress, bytes);
             });
             string path = Path.GetFullPath(destination.FileName);
@@ -260,7 +263,7 @@ public partial class Form1
                 File.Move(temp, path, overwrite: true);
             }
             finally { File.Delete(temp); }
-            AppendLog(ClientText.Tf("client", "single_game_exported", "Exported {0} ({1}) to {2}.", head.Title, FormatMiBSize(bytes), path));
+            AppendLog(ClientText.Tf("client", "single_game_exported", "Exported {0} ({1}) to {2}.", head.Title, FormatMiBSize(data.Length), path));
             return true;
         }
         finally { SetBusy(false, ClientText.T("client", "rom_export_ended", "ROM export ended")); }

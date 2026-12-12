@@ -627,6 +627,8 @@ public partial class Form1 : DpiAwareForm
         }
 
         string romCapacityText = FormatMiBSize(scanResult.Geometry.DeviceSizeBytes);
+        if (scanResult.IsBeggarMaxGbcMode && (IsMbc5FixedSlotMode() || IsGbcProfileUnselected()))
+            return romCapacityText;
         WorkspaceUsageSummary? usage = GetWorkspaceUsageSummary();
         if (usage is not null)
         {
@@ -1410,8 +1412,15 @@ public partial class Form1 : DpiAwareForm
             !initializeCartPower ? coverScan : null, coverCancellation);
         if (entry?.Module is not { } module)
             throw new InvalidOperationException(T("error", "programmer_not_recognized", "Select a programmer type for the selected serial port."));
+        if (module is GbLinkProgrammer && lastSelectedBeggarCartMode == BeggarCartMode.Gb)
+        {
+            int capacity = !initializeCartPower && string.Equals(lastScannedPortName, protocol.PortName, StringComparison.OrdinalIgnoreCase)
+                ? currentScanResult?.Geometry.DeviceSizeBytes ?? 0 : 0;
+            protocol.OpenGbLinkGbc(capacity);
+            return bucket;
+        }
         module.Open(protocol, initializeCartPower);
-        if (entry.Kind == ProgrammerKind.BeggarLegacy && module.Protocol == ProgrammerProtocol.Chis)
+        if (entry.Kind == ProgrammerKind.BeggarLegacy && module.Protocol is ProgrammerProtocol.Chis or ProgrammerProtocol.GbLink)
             ConfigureLegacySramRestore(protocol, entry, initializeCartPower);
         return bucket;
     }
@@ -1421,8 +1430,11 @@ public partial class Form1 : DpiAwareForm
         if (!analyzing && string.Equals(lastScannedPortName, protocol.PortName, StringComparison.OrdinalIgnoreCase) && currentScanResult is { } scan &&
             (scan.IsChwq || scan.StandardWaterLinkId is not null || scan.IsBeggarMaxGbcMode)) return;
         string id = string.IsNullOrWhiteSpace(entry.PnpDeviceId) ? entry.PortName : entry.PnpDeviceId;
+        string gbLinkHint = entry.Module is GbLinkProgrammer
+            ? ShellText("请保持 GBA 开机，拔出再插回卡带即可给卡带重新上电。", "Keep the GBA on. Remove and reinsert the cartridge to power-cycle it.") + "\n\n"
+            : string.Empty;
         protocol.BankSaveRestore = new LegacySramRestore(LegacySramRestore.MarkerPath(id),
-            message => ConfirmLegacyRepower(protocol.PortName + "\n\n" + message), AppendLog);
+            message => ConfirmLegacyRepower(protocol.PortName + "\n\n" + gbLinkHint + message), AppendLog);
     }
 
     protected virtual bool ConfirmLegacyRepower(string message)
@@ -1442,7 +1454,10 @@ public partial class Form1 : DpiAwareForm
 
     private void UpdateProgrammerModeSelectorUi(bool allowInteraction)
     {
-        ProgrammerModeSupport? modeSupport = GetSelectedSerialPort()?.Module?.ModeSupport;
+        var selectedModule = GetSelectedSerialPort()?.Module;
+        ProgrammerModeSupport? modeSupport = selectedModule?.ModeSupport;
+        if (selectedModule is GbLinkProgrammer)
+            lastSelectedBeggarCartMode = GetSelectedBeggarCartMode();
         // 专属设备自动选中其模式；双模式设备保留用户选择。
         if (modeSupport is ProgrammerModeSupport.GbaOnly or ProgrammerModeSupport.GbcOnly)
         {

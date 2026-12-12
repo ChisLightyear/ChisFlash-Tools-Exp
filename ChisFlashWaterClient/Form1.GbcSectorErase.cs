@@ -16,6 +16,13 @@ public partial class Form1
         {
             // 盖中盖口径：扇区地址与大小不校验，读到的值直接下发，不因异常读数中止擦写。
             long eraseStart = StartLandscapeErase();
+            if (protocol.GbLinkGbc is { } link)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                link.Erase(sectorOffset);
+                FinishLandscapeErase(eraseStart, sectorSize);
+                return;
+            }
             int bank = GbcNorImageWriter.SectorRomBank(sectorOffset);
             if (!selectBank(bank))
                 throw new InvalidOperationException(T("error", "erase_segment_failed", "Failed to switch GB ROM bank before erase."));

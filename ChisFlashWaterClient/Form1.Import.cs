@@ -3095,7 +3095,8 @@ public partial class Form1
         {
             Point location = dataGridViewRoms.PointToClient(new Point(e.X, e.Y));
             int slot = dataGridViewRoms.HitTest(location.X, location.Y).RowIndex;
-            e.Effect = !isBusy && slot >= 0 && ActiveMbc5Layout.GetSlot(slot).Enabled && e.Data?.GetDataPresent(DataFormats.FileDrop) == true ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Effect = !isBusy && slot >= 0 && slot < Mbc5VisibleSlotCount && ActiveMbc5Layout.GetSlot(slot).Enabled &&
+                e.Data?.GetDataPresent(DataFormats.FileDrop) == true ? DragDropEffects.Copy : DragDropEffects.None;
             return;
         }
         if (isBusy)
@@ -3156,7 +3157,7 @@ public partial class Form1
         {
             Point location = dataGridViewRoms.PointToClient(new Point(e.X, e.Y));
             int slot = dataGridViewRoms.HitTest(location.X, location.Y).RowIndex;
-            if (slot >= 0 && e.Data?.GetData(DataFormats.FileDrop) is string[] paths)
+            if (slot >= 0 && slot < Mbc5VisibleSlotCount && e.Data?.GetData(DataFormats.FileDrop) is string[] paths)
                 await RunUiActionSafelyAsync(() => AddMbc5FilesAsync(paths, slot));
             return;
         }
@@ -3263,9 +3264,11 @@ public partial class Form1
     private void DataGridViewRoms_CellClick(object? sender, DataGridViewCellEventArgs e)
     {
         if (e.ColumnIndex == dataGridViewRoms.Columns["WaitcntPatch"]?.Index || e.RowIndex < 0) return;
-        if (IsMbc5MaxMode() && e.RowIndex == FindEmptyMbc5GameSlot() && e.ColumnIndex == dataGridViewRoms.Columns["Title"]?.Index)
+        if (IsMbc5FixedSlotMode() && e.ColumnIndex == dataGridViewRoms.Columns["Title"]?.Index &&
+            dataGridViewRoms.Rows[e.RowIndex].Tag is int slot && ActiveMbc5Layout.GetSlot(slot).Enabled &&
+            ActiveMbc5Layout.GetContent(slot) is null)
         {
-            _ = RunUiActionSafelyAsync(() => SelectMbc5SlotFilesAsync(e.RowIndex));
+            _ = RunUiActionSafelyAsync(() => SelectMbc5SlotFilesAsync(slot));
             return;
         }
         if (!SupportsGbaCardMode())

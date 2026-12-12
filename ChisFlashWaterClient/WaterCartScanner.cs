@@ -512,6 +512,9 @@ public static class WaterCartScanner
             result.NorId = expandedNorId;
             result.RawNorIdHex = rawFlashIdHex;
             NorGeometryInfo resolvedGeometry = ReadGbcNorGeometry(device, log);
+            if (device.GbLinkGbc is { } link)
+                link.UseMbcx = resolvedGeometry.DeviceSizeBytes == 0x2000000 ||
+                    resolvedGeometry.IsCfiWindowBlank && link.UseMbcx;
             var nor = flashIdRead ? NorChipCatalog.FromByteId(flashId) : null;
             resolvedGeometry.DefaultBufferWriteBytes = nor?.WriteDefault ?? NorGeometryInfo.StandardBufferWriteDefault;
             resolvedGeometry.ByteProgramLimit = nor?.ByteProgramLimit ?? ushort.MaxValue;
@@ -562,7 +565,7 @@ public static class WaterCartScanner
             }
             return true;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (device.GbLinkGbc is null)
         {
             log?.Invoke(Tf(
                 "log",
@@ -1619,7 +1622,7 @@ public static class WaterCartScanner
         {
             int currentAddress = absoluteAddress + offset;
             int bank = currentAddress >> 14;
-            int cartAddress = (bank == 0 ? 0x0000 : 0x4000) + (currentAddress & 0x3FFF);
+            int cartAddress = (bank == 0 && device.GbLinkGbc?.UseMbcx != true ? 0 : 0x4000) + (currentAddress & 0x3FFF);
             int availableInBank = 0x4000 - (currentAddress & 0x3FFF);
             int readLength = Math.Min(buffer.Length - offset, availableInBank);
 
@@ -1645,6 +1648,7 @@ public static class WaterCartScanner
 
     private static bool TrySwitchBeggarMaxRomBank(WaterDeviceProtocol device, int bank)
     {
+        if (device.GbLinkGbc is { } link) { link.SelectBank(bank); return true; }
         byte low = (byte)(bank & 0xFF);
         byte high = (byte)((bank >> 8) & 0xFF);
 
@@ -3335,6 +3339,7 @@ public static class WaterCartScanner
 
     private static bool TryGbcReadFlashId(WaterDeviceProtocol device, Action<string>? log, out byte[] id)
     {
+        if (device.GbLinkGbc is { } link) { id = link.ReadFlashId(); return true; }
         id = new byte[4];
 
         if (!TryWriteGbcProbeStep(device, 0x0AAA, [0xAA], "write 0xAA -> 0x0AAA", log) ||
@@ -3377,12 +3382,13 @@ public static class WaterCartScanner
     /// </summary>
     private static NorGeometryInfo ReadGbcNorGeometry(WaterDeviceProtocol device, Action<string>? log)
     {
-        TryWriteGbcProbeStep(device, 0x00AA, [0x98], "write 0x98 -> 0x00AA", log);
+        var link = device.GbLinkGbc;
+        if (link is null) TryWriteGbcProbeStep(device, 0x00AA, [0x98], "write 0x98 -> 0x00AA", log);
 
         try
         {
-            byte[] cfiBuffer = new byte[NorCfiReadWindowBytes];
-            TryReadGbcProbeStep(device, 0x0000, cfiBuffer, "read CFI 0x0000..0x00FF", log);
+            byte[] cfiBuffer = link?.ReadCfi() ?? new byte[NorCfiReadWindowBytes];
+            if (link is null) TryReadGbcProbeStep(device, 0x0000, cfiBuffer, "read CFI 0x0000..0x00FF", log);
 
             int deviceSizeBytes = (int)Math.Pow(2, cfiBuffer[0x4E]);
 
@@ -3460,7 +3466,7 @@ public static class WaterCartScanner
         }
         finally
         {
-            device.TryWriteGbc(0x0000, [0xF0], GbcProbeTimeoutMs);
+            if (link is null) device.TryWriteGbc(0x0000, [0xF0], GbcProbeTimeoutMs);
         }
     }
 

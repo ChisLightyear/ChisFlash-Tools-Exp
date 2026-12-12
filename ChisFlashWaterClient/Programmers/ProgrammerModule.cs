@@ -20,6 +20,7 @@ internal enum ProgrammerProtocol
 {
     Chis,
     Gbx,
+    GbLink,
     Mori,
 }
 

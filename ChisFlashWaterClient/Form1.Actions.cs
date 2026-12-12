@@ -19,6 +19,7 @@ public partial class Form1
         public int ReadLength { get; init; }
         public int ExportLength { get; init; }
         public bool IsGbc { get; init; }
+        public bool IsStandaloneGbc { get; init; }
         public bool IsTrimmedAfterRead { get; init; }
         public string SourceDescription { get; init; } = string.Empty;
         public string SuggestedExtension { get; init; } = "gba";
@@ -577,6 +578,7 @@ public partial class Form1
 
     private sealed class SelectedSaveTargetInfo
     {
+        public bool IsStandaloneGbc { get; init; }
         public WaterCartScanResult? MenuAtSelection { get; init; }
         public bool ResolveActiveChip { get; init; }
         public bool PendingChipArchive { get; init; }
@@ -676,6 +678,7 @@ public partial class Form1
             ReadLength = readLength,
             ExportLength = exportLength,
             IsGbc = isGbc,
+            IsStandaloneGbc = isGbc && startAddress == 0 && !scanSnapshot.HasBeggarMaxDirectoryHeaders,
             IsTrimmedAfterRead = isTrimmedAfterRead,
             SourceDescription = sourceDescription,
             SuggestedExtension = isGbc ? "gbc" : "gba",
@@ -806,15 +809,16 @@ public partial class Form1
 
         ProgrammerKind programmerKind = GetRequiredSelectedProgrammerKind();
         WaterCartScanResult scanSnapshot = currentScanResult ?? throw new InvalidOperationException("No active scan result.");
-        int importCapacityBytes = GetSelectedSaveImportCapacityBytes(target, scanSnapshot);
-        int bytesToWrite = Math.Min(sourceData.Length, importCapacityBytes);
-        if (target.Kind == SelectedSaveStorageKind.BeggarFlash && bytesToWrite is not (0x10000 or 0x20000))
+        bool nativeGbLink = UsesGbLinkNativeSave(target);
+        int bytesToWrite = nativeGbLink ? sourceData.Length : Math.Min(sourceData.Length, GetSelectedSaveImportCapacityBytes(target, scanSnapshot));
+        if (target.Kind == SelectedSaveStorageKind.BeggarFlash && !nativeGbLink &&
+            bytesToWrite is not (0x10000 or 0x20000))
         {
             ShowSaveFailure(ShellText("FLASH 存档需要 64 KiB 或 128 KiB 的原始 .sav 文件。", "FLASH saves require a 64 KiB or 128 KiB raw .sav file."));
             return;
         }
 
-        byte[] importData = sourceData.AsSpan(0, bytesToWrite).ToArray();
+        byte[] importData = bytesToWrite == sourceData.Length ? sourceData : sourceData[..bytesToWrite];
         string title = string.IsNullOrWhiteSpace(target.Entry.Title)
             ? Tf("value", "untitled_entry_slot", "Untitled Entry #{0:000}", target.Entry.EntrySlot + 1)
             : target.Entry.Title;
@@ -953,6 +957,7 @@ public partial class Form1
         using var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
         OpenProgrammerProtocol(protocol, programmerKind);
 
+        if (target.IsStandaloneGbc && protocol.GbLinkGbc is { } gbc) return gbc.TransferSave(null);
         byte[] saveData = target.Kind switch
         {
             SelectedSaveStorageKind.WaterLinkLogicalSlot => ReadWaterLinkSelectedSave(protocol, target.EntrySlot),
@@ -984,6 +989,8 @@ public partial class Form1
         OpenProgrammerProtocol(protocol, programmerKind);
 
         byte[] romData;
+        if (target.IsStandaloneGbc && protocol.GbLinkGbc is { } gbc)
+            return gbc.DumpRom();
         if (target.IsGbc)
         {
             romData = ReadBeggarMaxRomFromDevice(protocol, target.Entry, target.StartAddress, target.ReadLength);
@@ -1362,7 +1369,7 @@ public partial class Form1
             return [];
         }
 
-        if (entry.RomOffsetBank >= 0 && !TryConfigureBeggarMaxGameMapping(protocol, entry))
+        if (protocol.GbLinkGbc is null && entry.RomOffsetBank >= 0 && !TryConfigureBeggarMaxGameMapping(protocol, entry))
         {
             throw new InvalidOperationException(T("error", "save_slot_summary_unavailable", "The device did not respond to the save-slot request."));
         }
@@ -1391,7 +1398,7 @@ public partial class Form1
                 }
 
                 byte[] chunk = new byte[chunkLength];
-                int cartAddress = GetBeggarMaxBankBaseAddress(bank) + bankOffset;
+                int cartAddress = GetBeggarMaxBankBaseAddress(protocol, bank) + bankOffset;
                 if (!protocol.TryReadGbc((uint)cartAddress, chunk, Timeout.Infinite))
                 {
                     throw new InvalidOperationException(T("error", "beggar_max_read_sector_failed", "Failed to read the existing MAX flash sector image."));
@@ -1645,6 +1652,11 @@ public partial class Form1
         using var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
         OpenProgrammerProtocol(protocol, programmerKind);
 
+        if (target.IsStandaloneGbc && protocol.GbLinkGbc is { } gbc)
+        {
+            gbc.TransferSave(saveData);
+            return;
+        }
         switch (target.Kind)
         {
             case SelectedSaveStorageKind.BeggarChipRam:
@@ -1976,6 +1988,7 @@ public partial class Form1
         out int exportLengthBytes)
     {
         exportLengthBytes = target.SaveLength;
+        if (UsesGbLinkNativeSave(target)) return true;
         bool shouldPrompt =
             programmerKind == ProgrammerKind.BeggarLegacy ||
             target.Kind == SelectedSaveStorageKind.WaterLinkLogicalSlot;
@@ -2170,6 +2183,11 @@ public partial class Form1
 
         if (scanSnapshot.IsBeggarMaxGbcMode)
         {
+            if (IsGbLinkSingleGbc(entry, scanSnapshot))
+            {
+                target = CreateGbcRamSaveTarget(entry.Title, 0, entry.SaveLengthBytes, "GB-Link SRAM", standalone: true);
+                return true;
+            }
             if (entry.EntrySlot < 0)
             {
                 reason = T("error", "save_not_available_for_entry", "The selected game does not currently have an accessible save slot.");
@@ -2249,11 +2267,15 @@ public partial class Form1
         };
     }
 
-    private static bool HasEntryAccessibleSave(WaterCartEntry entry, WaterCartScanResult scanSnapshot)
+    private bool IsGbLinkSingleGbc(WaterCartEntry entry, WaterCartScanResult scan) =>
+        scan.IsBeggarMaxGbcMode && !scan.HasBeggarMaxDirectoryHeaders && entry.RomOffsetBank == 0 &&
+        GetSelectedSerialPort()?.Module is Programmers.GbLinkProgrammer;
+
+    private bool HasEntryAccessibleSave(WaterCartEntry entry, WaterCartScanResult scanSnapshot)
     {
         if (scanSnapshot.IsBeggarMaxGbcMode)
         {
-            return entry.EntrySlot >= 0 &&
+            return (entry.EntrySlot >= 0 || IsGbLinkSingleGbc(entry, scanSnapshot)) &&
                 entry.HasBattery &&
                 entry.SaveLengthBytes > 0;
         }

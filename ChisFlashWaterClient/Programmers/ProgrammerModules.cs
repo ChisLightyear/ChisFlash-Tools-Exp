@@ -9,16 +9,17 @@ internal static class ProgrammerModules
     private static readonly BeggarProgrammer Beggar = new();
     private static readonly CarbonateProgrammer Carbonate = new(flashGbxCompatibility: false);
     internal static readonly JoeyJrProgrammer JoeyJr = new();
+    internal static readonly GbLinkProgrammer GbLink = new();
     private static readonly WaterLinkProgrammer WaterLink = new();
     private static readonly Dmg02Programmer Dmg02 = new();
 
     internal static IReadOnlyList<ProgrammerModule> Choices { get; } =
-        [Beggar, Carbonate, JoeyJr, WaterLink, GbFlash, GbXCartV13, GbXCartV14, Dmg02];
+        [Beggar, Carbonate, JoeyJr, GbLink, WaterLink, GbFlash, GbXCartV13, GbXCartV14, Dmg02];
 
     // CHISBOY-DMG02 和碳酸钙按产品名识别，优先于使用相同 USB ID 的盖中盖。
     private static readonly ProgrammerModule[] Modules =
     [
-        Dmg02, WaterLink, Carbonate, JoeyJr, Beggar, GbFlash,
+        Dmg02, WaterLink, Carbonate, JoeyJr, GbLink, Beggar, GbFlash,
     ];
 
     internal static ProgrammerModule? Resolve(string? pnpDeviceId, string? productName) =>

@@ -1112,7 +1112,7 @@ public partial class Form1
             }
 
             byte[] chunk = new byte[readLength];
-            int cartAddress = GetBeggarMaxBankBaseAddress(bank) + bankOffset;
+            int cartAddress = GetBeggarMaxBankBaseAddress(protocol, bank) + bankOffset;
             if (!protocol.TryReadGbc((uint)cartAddress, chunk, Timeout.Infinite))
             {
                 AppendLog(Tf(
@@ -1311,11 +1311,18 @@ public partial class Form1
             int writeLength = Math.Min(4096, sectorData.Length - offset);
             writeLength = Math.Min(writeLength, 0x4000 - bankOffset);
 
+            if (protocol.GbLinkGbc is { } agent)
+            {
+                selectedBank = -1;
+                agent.ProgramBank(bank, bankOffset, sectorData.AsSpan(offset, writeLength));
+                offset += writeLength;
+                continue;
+            }
             if (!TrySelectBeggarMaxRomBank(protocol, bank, ref selectedBank))
                 throw new InvalidOperationException(T("error", "segment_program_begin_failed", "Failed to switch MAX ROM bank before programming."));
 
             byte[] chunk = sectorData.AsSpan(offset, writeLength).ToArray();
-            int cartAddress = GetBeggarMaxBankBaseAddress(bank) + bankOffset;
+            int cartAddress = GetBeggarMaxBankBaseAddress(protocol, bank) + bankOffset;
             if (!protocol.TryProgramGbcRom((uint)cartAddress, chunk, bufferWriteBytes, BeggarMaxWriteTimeoutMs))
             {
                 throw new InvalidOperationException(T("error", "segment_program_write_failed", "Failed to program MAX ROM data."));
@@ -1391,6 +1398,14 @@ public partial class Form1
         {
             long eraseStart = StartLandscapeErase();
             cancellationToken.ThrowIfCancellationRequested();
+            if (protocol.GbLinkGbc is { } link)
+            {
+                selectedBank = -1;
+                link.Erase(sectorAddress);
+                FinishLandscapeErase(eraseStart, sectorSize);
+                afterSectorErased?.Invoke(sectorAddress);
+                continue;
+            }
             if (!TrySelectBeggarMaxRomBank(protocol, sectorAddress >> 14, ref selectedBank))
             {
                 throw new InvalidOperationException(T("error", "erase_segment_failed", "Failed to switch MAX ROM bank before erase."));
@@ -1436,12 +1451,13 @@ public partial class Form1
 
     private static bool TrySwitchBeggarMaxRomBank(WaterDeviceProtocol protocol, int bank)
     {
+        if (protocol.GbLinkGbc is { } link) { link.SelectBank(bank); return true; }
         byte low = (byte)(bank & 0xFF);
         byte high = (byte)((bank >> 8) & 0xFF);
         return protocol.TryWriteGbc(0x3000, [high], Timeout.Infinite) &&
                protocol.TryWriteGbc(0x2000, [low], Timeout.Infinite);
     }
 
-    private static int GetBeggarMaxBankBaseAddress(int bank) =>
-        bank == 0 ? 0x0000 : 0x4000;
+    private static int GetBeggarMaxBankBaseAddress(WaterDeviceProtocol protocol, int bank) =>
+        bank == 0 && protocol.GbLinkGbc?.UseMbcx != true ? 0 : 0x4000;
 }

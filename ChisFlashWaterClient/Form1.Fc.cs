@@ -104,7 +104,7 @@ public partial class Form1
                 ct.ThrowIfCancellationRequested();int absolute=address+offset,bank=absolute>>14,within=absolute&0x3fff;
                 int size=Math.Min(4096,Math.Min(length-offset,16384-within));var chunk=new byte[size];
                 if(selectedRomBank!=bank){if(!TrySwitchBeggarMaxRomBank(protocol,bank))throw new IOException("MIX ROM bank selection failed.");selectedRomBank=bank;}
-                if(!protocol.TryReadGbc((uint)(GetBeggarMaxBankBaseAddress(bank)+within),chunk, Timeout.Infinite))throw new IOException("MIX MBCX read failed.");
+                if(!protocol.TryReadGbc((uint)(GetBeggarMaxBankBaseAddress(protocol,bank)+within),chunk, Timeout.Infinite))throw new IOException("MIX MBCX read failed.");
                 chunk.CopyTo(data,offset);offset+=size;
             }
             return data;

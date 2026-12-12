@@ -10,8 +10,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Version>2.0.46</Version>
     <AssemblyVersion>2.0.46.0</AssemblyVersion>
-    <FileVersion>2.0.46.39</FileVersion>
-    <InformationalVersion>2.046 r39</InformationalVersion>
+    <FileVersion>2.0.46.41</FileVersion>
+    <InformationalVersion>2.046 r41</InformationalVersion>
     <AssemblyName>ChisFlashWaterClient</AssemblyName>
     <RootNamespace>ChisFlashWaterClient</RootNamespace>
   </PropertyGroup>
@@ -99,6 +99,10 @@
 
   <ItemGroup>
     <EmbeddedResource Include="$(ApplicationIcon)" LogicalName="ChisFlashWaterClient.ChisFlash-Cartridge.ico" />
+    <EmbeddedResource Include="Assets\gba-cart-dumper_mb.gba" LogicalName="ChisFlashWaterClient.gba-cart-dumper_mb.gba" />
+    <EmbeddedResource Include="Assets\gba-switch-to-gbc_mb.gba" LogicalName="ChisFlashWaterClient.gba-switch-to-gbc_mb.gba" />
+    <EmbeddedResource Include="Assets\gbc-agent.bin" LogicalName="ChisFlashWaterClient.gbc-agent.bin" />
+    <Content Include="Assets\GB-Link-NOTICE.txt" Link="LICENSES\GB-Link-NOTICE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <None Remove="covers\**\*" />
     <Content Include="Assets\lk_multimenu.gba">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

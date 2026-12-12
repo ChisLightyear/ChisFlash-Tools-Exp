@@ -20,6 +20,11 @@ public sealed class WaterDeviceProtocol : IDisposable
     private bool carbonateFlashGbxCompatibility;
     private bool useOriginalBeggarBufferHandling;
     private LkCartTransport? lkTransport;
+    private GbLinkCartTransport? gbLink;
+    private GbLinkGbcTransport? gbLinkGbc;
+    internal GbLinkGbcTransport? GbLinkGbc => gbLinkGbc;
+    internal GbLinkCartTransport? GbLinkGba => gbLink;
+    internal bool GbLinkBooted { get; private set; }
     internal ProgrammerModule? IdentifiedProgrammer { get; private set; }
     private LkCartTransport? GbxTransport => IdentifiedProgrammer?.Protocol == ProgrammerProtocol.Gbx ? lkTransport : null;
     public string PortName => port.PortName;
@@ -28,9 +33,12 @@ public sealed class WaterDeviceProtocol : IDisposable
     internal bool SelectLegacyRomBucket(int bucket, int timeout) =>
         bucket >= 0 && (BankSaveRestore?.Select(this, bucket, timeout) ?? WriteLegacyRomBucket(bucket, timeout));
 
-    internal bool WriteLegacyRomBucket(int bucket, int timeout) =>
-        WriteRamCommand(2, [(byte)(((bucket / 8) & 0x0f) << 4)], timeout) &&
-        WriteRamCommand(3, [(byte)(0x40 | ((bucket % 8) << 3))], timeout);
+    internal bool WriteLegacyRomBucket(int bucket, int timeout)
+    {
+        if (gbLink is not null) return gbLink.SelectBucket(bucket);
+        return WriteRamCommand(2, [(byte)(((bucket / 8) & 0x0f) << 4)], timeout) &&
+            WriteRamCommand(3, [(byte)(0x40 | ((bucket % 8) << 3))], timeout);
+    }
 
     public WaterDeviceProtocol(string portName, Action<int>? transferObserver = null)
     {
@@ -73,11 +81,25 @@ public sealed class WaterDeviceProtocol : IDisposable
         catch (LegacySramRestoreException ex) { failure = ex; throw; }
         finally
         {
-            try { try { lkTransport?.CloseJoeyJr(); } finally { port.Dispose(); } }
+            try
+            {
+                try { CloseTransport(); }
+                finally { port.Dispose(); }
+            }
             // 拔线时不能用串口关闭错误覆盖原值和未还原提示。
             catch (Exception close) when (failure is not null && close is IOException or InvalidOperationException or UnauthorizedAccessException)
             { throw new LegacySramRestoreException(failure.Message, new AggregateException(failure, close)); }
         }
+    }
+
+    private void CloseTransport()
+    {
+        lkTransport?.CloseJoeyJr();
+        if (gbLinkGbc is not { } agent) return;
+        gbLinkGbc = null;
+        // 与 Cart Doctor 一致，返回菜单失败时保留原操作的结果。
+        try { agent.Disconnect(); }
+        catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException) { }
     }
 
     public void OpenGbFlash()
@@ -86,6 +108,34 @@ public sealed class WaterDeviceProtocol : IDisposable
         connection.OpenGbFlash();
         lkTransport = connection;
         IdentifiedProgrammer = ProgrammerModules.GbFlash;
+    }
+
+    private GbLinkSession OpenGbLinkPort(int readTimeout)
+    {
+        port.BaudRate = 115200;
+        port.ReadTimeout = readTimeout;
+        port.WriteTimeout = 3000;
+        port.DtrEnable = true;
+        port.Open();
+        return new GbLinkSession(port.BaseStream);
+    }
+
+    internal void BootGbLinkGbc() => OpenGbLinkPort(3000).BootGbc();
+
+    internal void OpenGbLinkGbc(int capacity)
+    {
+        var agent = new GbLinkGbcTransport(OpenGbLinkPort(5000), transferObserver) { UseMbcx = capacity == 0x2000000 };
+        agent.Connect();
+        gbLinkGbc = agent;
+        IdentifiedProgrammer = ProgrammerModules.GbLink;
+    }
+
+    internal void OpenGbLink(bool allowMultiboot)
+    {
+        var session = OpenGbLinkPort(3000);
+        GbLinkBooted = session.Configure(allowMultiboot);
+        gbLink = new GbLinkCartTransport(session, transferObserver);
+        IdentifiedProgrammer = ProgrammerModules.GbLink;
     }
 
     internal void OpenJoeyJr()
@@ -139,6 +189,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryReadLegacyNorId(out byte[] id, int timeoutMs = Timeout.Infinite)
     {
+        if (gbLink is not null) { id = gbLink.ReadNorId(); return true; }
         if (GbxTransport is { } transport)
         {
             id = new byte[8];
@@ -182,7 +233,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryReadExtendedId(out byte[] payload)
     {
-        if (GbxTransport is not null) { payload = []; return false; }
+        if (GbxTransport is not null || gbLink is not null) { payload = []; return false; }
         SendPackage([0xA4]);
         payload = new byte[32];
         return TryReadPayload(payload, Timeout.Infinite);
@@ -322,6 +373,7 @@ public sealed class WaterDeviceProtocol : IDisposable
     {
         if (wordAddress == 0x800000) BankSaveRestore?.BeforeChangingSavePage();
         else BankSaveRestore?.RequirePowerConfirmation(changingBucket: false);
+        if (gbLink is not null) { gbLink.WriteRom(wordAddress, bytes); return true; }
         if (GbxTransport is { } transport) { transport.WriteBus(false, wordAddress << 1, bytes); return true; }
         byte[] pack = new byte[1 + 4 + bytes.Length];
         pack[0] = 0xF5;
@@ -334,6 +386,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     internal bool TryWriteGbaNorCommands(ReadOnlySpan<(uint WordAddress, ushort Value)> commands, int timeoutMs)
     {
+        if (gbLink is not null) { gbLink.WriteNorCommands(commands); return true; }
         if (GbxTransport is { } transport)
         {
             transport.WriteGbaNorCommands(commands);
@@ -347,6 +400,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryReadRom(uint byteAddress, byte[] buffer, int timeoutMs = Timeout.Infinite)
     {
+        if (gbLink is not null) { gbLink.Read(false, byteAddress, buffer); return true; }
         if (GbxTransport is { } transport) { transport.Read(false, false, byteAddress, buffer); return true; }
         byte[] pack = new byte[1 + 4 + 2];
         pack[0] = 0xF6;
@@ -383,13 +437,12 @@ public sealed class WaterDeviceProtocol : IDisposable
     public bool TryEraseLegacyRomChip(int timeoutMs = Timeout.Infinite)
     {
         BankSaveRestore?.RequirePowerConfirmation(changingBucket: false);
-        if (GbxTransport is { } transport)
+        if (GbxTransport is not null || gbLink is not null)
         {
-            transport.WriteGbaNorCommands([
+            return TryWriteGbaNorCommands([
                 (0x555u, 0xAA), (0x2AAu, 0x55), (0x555u, 0x80),
                 (0x555u, 0xAA), (0x2AAu, 0x55), (0x555u, 0x10),
-            ]);
-            return true;
+            ], timeoutMs);
         }
         SendPackage([0xF1]);
         return TryReadAck(timeoutMs);
@@ -426,6 +479,7 @@ public sealed class WaterDeviceProtocol : IDisposable
     public bool TryProgramRom(uint byteAddress, byte[] bytes, ushort bufferWriteBytes, int timeoutMs = Timeout.Infinite)
     {
         BankSaveRestore?.RequirePowerConfirmation(changingBucket: false);
+        if (gbLink is not null) { gbLink.ProgramRom(byteAddress, bytes, bufferWriteBytes); return true; }
         if (GbxTransport is { } transport) { transport.ProgramRom(false, byteAddress, bytes, bufferWriteBytes); return true; }
         byte[] pack = new byte[1 + 4 + 2 + bytes.Length];
         pack[0] = 0xF4;
@@ -446,6 +500,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     internal bool WriteRamCommand(uint byteAddress, byte[] bytes, int timeoutMs)
     {
+        if (gbLink is not null) { gbLink.WriteRam(byteAddress, bytes); return true; }
         if (GbxTransport is { } transport) { transport.WriteRam(false, byteAddress, bytes); return true; }
         byte[] pack = new byte[1 + 4 + bytes.Length];
         pack[0] = 0xF7;
@@ -458,6 +513,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryReadRam(uint byteAddress, byte[] buffer, int timeoutMs = Timeout.Infinite)
     {
+        if (gbLink is not null) { gbLink.Read(true, byteAddress, buffer); return true; }
         if (GbxTransport is { } transport) { transport.Read(false, true, byteAddress, buffer); return true; }
         byte[] pack = new byte[1 + 4 + 2];
         pack[0] = 0xF8;
@@ -481,7 +537,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryWriteFramSave(uint byteAddress, byte[] data)
     {
-        if (GbxTransport is not null) return TryWriteRam(byteAddress, data);
+        if (GbxTransport is not null || gbLink is not null) return TryWriteRam(byteAddress, data);
         byte[] packet = new byte[6 + data.Length];
         packet[0] = 0xE7;
         BitConverter.GetBytes(byteAddress).CopyTo(packet, 1);
@@ -493,7 +549,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryReadFramSave(uint byteAddress, byte[] buffer)
     {
-        if (GbxTransport is not null) return TryReadRam(byteAddress, buffer);
+        if (GbxTransport is not null || gbLink is not null) return TryReadRam(byteAddress, buffer);
         byte[] packet = new byte[8];
         packet[0] = 0xE8;
         BitConverter.GetBytes(byteAddress).CopyTo(packet, 1);
@@ -528,6 +584,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryWriteGbc(uint byteAddress, byte[] bytes, int timeoutMs = Timeout.Infinite)
     {
+        if (gbLinkGbc is not null) { gbLinkGbc.Write(byteAddress, bytes); return true; }
         if (GbxTransport is { } transport)
         {
             if (bytes.Length > 1 && byteAddress is >= 0xA000 and < 0xC000) transport.WriteRam(true, byteAddress, bytes);
@@ -545,6 +602,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryReadGbc(uint byteAddress, byte[] buffer, int timeoutMs = Timeout.Infinite)
     {
+        if (gbLinkGbc is not null) { gbLinkGbc.Read(byteAddress, buffer); return true; }
         if (GbxTransport is { } transport) { transport.Read(true, byteAddress is >= 0xA000 and < 0xC000, byteAddress, buffer); return true; }
         byte[] pack = new byte[1 + 4 + 2];
         pack[0] = 0xFB;
@@ -559,6 +617,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryProgramGbcRom(uint byteAddress, byte[] bytes, ushort bufferWriteBytes, int timeoutMs = Timeout.Infinite)
     {
+        if (gbLinkGbc is not null) { gbLinkGbc.ProgramRom(byteAddress, bytes); return true; }
         bufferWriteBytes = (ushort)Math.Min((int)bufferWriteBytes, GbcProgramLimit);
         if (GbxTransport is { } transport) { transport.ProgramRom(true, byteAddress, bytes, bufferWriteBytes); return true; }
         byte[] pack = new byte[1 + 4 + 2 + bytes.Length];
@@ -573,6 +632,8 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     private void SendPackage(byte[] bytes)
     {
+        if (gbLink is not null || gbLinkGbc is not null)
+            throw new NotSupportedException(ClientText.Tf("client", "gblink_unsupported", "GB-Link does not support command 0x{0:X2}.", bytes[0]));
         if (GbxTransport is not null)
             throw new NotSupportedException(IdentifiedProgrammer is GbXCartProgrammer
                 ? ClientText.Tf("client", "gbxcart_waterlink_command", "GBxCart RW does not support WaterLink command 0x{0:X2}.", bytes[0])

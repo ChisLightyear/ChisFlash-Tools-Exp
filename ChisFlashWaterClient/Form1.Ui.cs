@@ -727,6 +727,7 @@ public partial class Form1
         };
         components.Add(dataGridViewRoms);
         dataGridViewRoms.SizeChanged += (_, _) => ResizeMbc5Rows();
+        dataGridViewRoms.RowPostPaint += DrawMbc5SingleGameHint;
         dataGridViewRoms.SelectionChanged += (_, _) => { if (!rebuildingMbc5Grid && !rebuildingGbaSingleGrid) UpdateActionButtons(isBusy); };
         dataGridViewRoms.CellMouseDown += DataGridViewRoms_CellMouseDown;
         dataGridViewRoms.CellClick += DataGridViewRoms_CellClick;

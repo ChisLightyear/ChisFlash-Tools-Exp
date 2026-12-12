@@ -17,6 +17,11 @@ public partial class Form1
     private Mbc5EightMiBLayout? mbc5MaxAppliedLayout;
     private bool IsMbc5MaxMode() => GetSelectedBurnProfileMode() == BurnProfileMode.GbcSixteenInOne;
     private bool IsMbc5FixedSlotMode() => IsMbc5EightMiBMode() || IsMbc5MaxMode();
+    private static readonly object Mbc5SingleGameHintTag = new();
+    private int Mbc5VisibleSlotCount => ActiveMbc5Layout.HasMenu ? ActiveMbc5Layout.NumberOfSlots : 2;
+    private string Mbc5SingleGameHint => ShellText(
+        "游戏 1 超过 1 MiB，只能制作单卡。换成 1 MiB 以内的游戏后可添加菜单。",
+        "Game 1 exceeds 1 MiB. Only a single game fits this layout. Use a game of 1 MiB or less to add a menu.");
     private Mbc5EightMiBLayout ActiveMbc5Layout
     {
         get => IsMbc5MaxMode() ? mbc5MaxLayout : mbc5Layout;
@@ -83,25 +88,33 @@ public partial class Form1
 
     private void ResizeMbc5Rows()
     {
-        if (rebuildingMbc5Grid || resizingMbc5Rows || !IsMbc5FixedSlotMode() || dataGridViewRoms.Rows.Count != ActiveMbc5Layout.NumberOfSlots) return;
+        if (rebuildingMbc5Grid || resizingMbc5Rows || !IsMbc5FixedSlotMode() || dataGridViewRoms.Rows.Count == 0) return;
         resizingMbc5Rows = true;
         try
         {
             int available = dataGridViewRoms.ClientSize.Height - dataGridViewRoms.ColumnHeadersHeight - SystemInformation.HorizontalScrollBarHeight - 4;
-            int height = Math.Clamp(available / ActiveMbc5Layout.NumberOfSlots, Math.Max(22, dataGridViewRoms.Font.Height + 6), 46);
+            int minHeight = Math.Max(22, dataGridViewRoms.Font.Height + 2);
+            int height = Math.Clamp(available / dataGridViewRoms.Rows.Count, minHeight, Math.Max(46, minHeight));
             foreach (DataGridViewRow row in dataGridViewRoms.Rows) row.Height = height;
-            dataGridViewRoms.FirstDisplayedScrollingRowIndex = 0;
+            if (dataGridViewRoms.Rows.Count * height <= available)
+                dataGridViewRoms.FirstDisplayedScrollingRowIndex = 0;
         }
         finally { resizingMbc5Rows = false; }
     }
 
-    private string Mbc5LayoutDescription() => IsMbc5MaxMode()
-        ? !ActiveMbc5Layout.HasMenu ? Mbc5Text("single_layout", "单卡：游戏1可放32K～32M；添加菜单后进入16合1", "Single ROM: Game 1 accepts 32 KiB–32 MiB; add a menu for 16in1")
-        : Mbc5Text("fixed_layout", "16in1：游戏1为1M，游戏2～16各2M；菜单预留1M", "16in1: Game 1 = 1 MiB, Games 2–16 = 2 MiB each; 1 MiB for menu")
-        : !ActiveMbc5Layout.HasMenu
-        ? Mbc5Text("single_layout", "单卡：游戏1可放32K～8M；添加菜单后进入固定合卡", "Single ROM: Game 1 accepts 32 KiB–8 MiB; add a menu for fixed multicart")
-        : ActiveMbc5Layout.IsThreeInOne ? "3in1: 1M + 2M + 4M · " + Mbc5Text("menu_reserved", "菜单另预留1M", "1 MiB reserved for menu")
-        : "4in1: 1M + 2M + 2M + 2M · " + Mbc5Text("menu_reserved", "菜单另预留1M", "1 MiB reserved for menu");
+    private string Mbc5LayoutDescription()
+    {
+        if (ActiveMbc5Layout.GameOneExceedsMenuLimit)
+            return ShellText("单卡 · 游戏 1 从 NOR 起点写入", "Single game · Game 1 starts at NOR offset 0");
+        if (!ActiveMbc5Layout.HasMenu)
+            return IsMbc5MaxMode()
+                ? Mbc5Text("single_layout", "单卡：游戏1可放32K～32M；添加菜单后进入16合1", "Single ROM: Game 1 accepts 32 KiB–32 MiB; add a menu for 16in1")
+                : Mbc5Text("single_layout", "单卡：游戏1可放32K～8M；添加菜单后进入固定合卡", "Single ROM: Game 1 accepts 32 KiB–8 MiB; add a menu for fixed multicart");
+        if (IsMbc5MaxMode())
+            return Mbc5Text("fixed_layout", "16in1：游戏1为1M，游戏2～16各2M；菜单预留1M", "16in1: Game 1 = 1 MiB, Games 2–16 = 2 MiB each; 1 MiB for menu");
+        string sizes = ActiveMbc5Layout.IsThreeInOne ? "3in1: 1M + 2M + 4M" : "4in1: 1M + 2M + 2M + 2M";
+        return sizes + " · " + Mbc5Text("menu_reserved", "菜单另预留1M", "1 MiB reserved for menu");
+    }
 
     private string Mbc5ErrorMessage(Mbc5LayoutError error) => error switch
     {
@@ -140,42 +153,39 @@ public partial class Form1
             dataGridViewRoms.Columns["SaveStatus"]!.HeaderText = Mbc5Text("slot_hint", "槽位状态", "Slot Status");
             dataGridViewRoms.ReadOnly = false;
             dataGridViewRoms.Rows.Clear();
-            bool maxMode = IsMbc5MaxMode();
-            bool layoutChanged = maxMode && ActiveMbc5LayoutChanged;
-            int addGameSlot = maxMode ? FindEmptyMbc5GameSlot() : -1;
-            for (int slot = 0; slot < ActiveMbc5Layout.NumberOfSlots; slot++)
+            int visibleSlots = Mbc5VisibleSlotCount;
+            bool singleOnly = ActiveMbc5Layout.GameOneExceedsMenuLimit;
+            for (int slot = 0; slot < visibleSlots; slot++)
             {
                 Mbc5SlotDefinition definition = ActiveMbc5Layout.GetSlot(slot);
                 Mbc5SlotContent? content = ActiveMbc5Layout.GetContent(slot);
-                string reason = definition.Enabled ? string.Empty : !ActiveMbc5Layout.HasMenu
-                    ? Mbc5Text("add_menu_first", "添加菜单后开放", "Available after adding a menu")
-                    : Mbc5Text("merged_into_game3", "已并入游戏3", "Merged into Game 3");
-                string hint = slot == 3 && ActiveMbc5Layout.HasMenu && !IsMbc5MaxMode()
+                bool available = definition.Enabled && !(slot == 0 && singleOnly);
+                string reason = definition.Enabled ? string.Empty : Mbc5Text("merged_into_game3", "已并入游戏3", "Merged into Game 3");
+                string hint = singleOnly ? string.Empty : slot == 3 && ActiveMbc5Layout.HasMenu && !IsMbc5MaxMode()
                     ? Mbc5Text("game3_hint", "超过2M将占用第四槽", "Above 2 MiB occupies Game 4")
                     : slot == 0 ? Mbc5Text("menu_hint", IsMbc5MaxMode() ? "需使用匹配的16in1菜单" : "需使用匹配的3/4in1菜单", IsMbc5MaxMode() ? "Use a matching 16in1 menu" : "Use a matching 3/4in1 menu") : string.Empty;
-                string state = !definition.Enabled ? Mbc5Text("disabled", "不可用", "Unavailable")
+                string state = !available ? Mbc5Text("disabled", "不可用", "Unavailable")
                     : content is null ? Mbc5Text("empty", "可添加", "Empty")
-                    : content.Source == "cart" ? ReferenceEquals(content, ActiveMbc5AppliedLayout?.GetContent(slot))
-                        ? T("value", "row_state_cart", "On Cart") : T("value", "row_state_pending", "Pending")
-                    : layoutChanged ? T("value", "row_state_pending", "Pending") : T("value", "source_file", "File");
+                    : !ReferenceEquals(content, ActiveMbc5AppliedLayout?.GetContent(slot)) ? T("value", "row_state_pending", "Pending")
+                    : content.Source == "cart" ? T("value", "row_state_cart", "On Cart") : T("value", "source_file", "File");
                 string title = content?.Title ?? Mbc5Text("not_added", "未添加", "Not added");
-                if (maxMode && slot == 0 && content is null)
-                    title = MenuRowContextHint;
-                else if (slot == addGameSlot)
+                if (slot == 0 && content is null)
+                    title = singleOnly ? ShellText("仅限单卡", "Single game only") : ShellText("点击添加菜单", "Click to add a menu");
+                else if (available && content is null)
                     title = GbaCardText("add_game_hint", "点击添加游戏", "Click to add a game");
                 int rowIndex = dataGridViewRoms.Rows.Add(Mbc5SlotName(slot), state,
                     content?.Source ?? string.Empty, slot == 0 ? "Menu" : "Game", title,
                     content is null ? "—" : FormatMbc5Size(content.Data.Length),
-                    definition.Enabled ? "≤ " + FormatMbc5Size(definition.CapacityBytes) : "—",
+                    available ? "≤ " + FormatMbc5Size(definition.CapacityBytes) : "—",
                     slot == 0 || !definition.Enabled ? "—" : FormatMbc5Size(definition.SaveCapacityBytes), false, hint,
-                    definition.Enabled ? $"0x{definition.OffsetBytes:X6}" : "—", reason);
+                    available && (slot != 0 || content is not null) ? $"0x{definition.OffsetBytes:X6}" : "—", reason);
                 DataGridViewRow row = dataGridViewRoms.Rows[rowIndex];
                 row.Tag = slot;
                 row.ReadOnly = !definition.Enabled || content is null;
                 row.Height = 46;
-                row.DefaultCellStyle.BackColor = definition.Enabled ? slot == 0 ? Color.FromArgb(230, 241, 252) : Color.White : Color.FromArgb(235, 235, 235);
-                row.DefaultCellStyle.ForeColor = definition.Enabled ? Color.FromArgb(35, 45, 60) : Color.Gray;
-                if (!definition.Enabled)
+                row.DefaultCellStyle.BackColor = available ? slot == 0 ? Color.FromArgb(230, 241, 252) : Color.White : Color.FromArgb(235, 235, 235);
+                row.DefaultCellStyle.ForeColor = available ? Color.FromArgb(35, 45, 60) : Color.Gray;
+                if (!available)
                 {
                     row.DefaultCellStyle.SelectionBackColor = Color.FromArgb(210, 210, 210);
                     row.DefaultCellStyle.SelectionForeColor = Color.FromArgb(85, 85, 85);
@@ -183,16 +193,25 @@ public partial class Form1
                 row.Cells["SaveStatus"].Style.Font = dataGridViewRoms.Font;
                 foreach (DataGridViewCell cell in row.Cells)
                     cell.ToolTipText = string.Join("\n", new[] { reason, hint, content?.Source, Mbc5LayoutDescription() }.Where(text => !string.IsNullOrWhiteSpace(text)));
-                if (slot == 0) BindWorkspaceMenuRow(row, content, RomTitlePlatform.GbGbc, RomTitleLayout.FixedMulticart);
+                if (slot == 0 && available) BindWorkspaceMenuRow(row, content, RomTitlePlatform.GbGbc, RomTitleLayout.FixedMulticart);
+                else if (slot == 0) row.Cells["Title"].ToolTipText = Mbc5SingleGameHint;
                 else if (definition.Enabled && content is not null)
                     BindMbc5RomTitle(row, slot, content, ActiveMbc5Layout.HasMenu);
+            }
+            if (singleOnly)
+            {
+                var note = dataGridViewRoms.Rows[dataGridViewRoms.Rows.Add()];
+                note.Tag = Mbc5SingleGameHintTag;
+                note.ReadOnly = true;
+                note.Cells["Title"].Value = Mbc5SingleGameHint;
+                foreach (DataGridViewCell cell in note.Cells) cell.ToolTipText = Mbc5SingleGameHint;
             }
             groupBoxList.Text = Mbc5ProfileName + " · " + Mbc5LayoutDescription();
             int gameCount = Enumerable.Range(1, ActiveMbc5Layout.NumberOfSlots - 1)
                 .Count(slot => ActiveMbc5Layout.GetContent(slot) is not null);
             labelRomCountValue.Text = labelMenuItemCountValue.Text = gameCount.ToString();
             labelMenuTitleValue.Text = ActiveMbc5Layout.GetContent(0)?.Title ?? T("ui", "not_detected", "Not Detected");
-            int selection = selectedSlot >= 0 && selectedSlot < ActiveMbc5Layout.NumberOfSlots ? selectedSlot : 1;
+            int selection = selectedSlot >= 0 && selectedSlot < visibleSlots ? selectedSlot : 1;
             dataGridViewRoms.ClearSelection();
             dataGridViewRoms.Rows[selection].Selected = true;
             dataGridViewRoms.CurrentCell = dataGridViewRoms.Rows[selection].Cells["Title"];
@@ -204,6 +223,7 @@ public partial class Form1
                 menuRom.DropDownItems.Add(menuExportMbc5Image);
             }
             RefreshMbc5Preview();
+            UpdateAdaptiveLayout();
             UpdateActionButtons(isBusy);
         }
         finally
@@ -228,7 +248,19 @@ public partial class Form1
         RefreshGridHeaders();
     }
 
-    private int SelectedMbc5Slot() => dataGridViewRoms.SelectedRows.Count > 0 ? dataGridViewRoms.SelectedRows[0].Index : 1;
+    private void DrawMbc5SingleGameHint(object? sender, DataGridViewRowPostPaintEventArgs e)
+    {
+        if (!ReferenceEquals(dataGridViewRoms.Rows.SharedRow(e.RowIndex).Tag, Mbc5SingleGameHintTag)) return;
+        var bounds = e.RowBounds;
+        bounds.Height--;
+        e.Graphics.FillRectangle(SystemBrushes.Info, bounds);
+        bounds.Inflate(-10, 0);
+        TextRenderer.DrawText(e.Graphics, Mbc5SingleGameHint, dataGridViewRoms.Font, bounds, SystemColors.InfoText,
+            TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+    }
+
+    private int SelectedMbc5Slot() => dataGridViewRoms.SelectedRows.Count == 0 ? 1 :
+        dataGridViewRoms.SelectedRows[0].Tag is int slot && slot < Mbc5VisibleSlotCount ? slot : -1;
 
     private void RenameMbc5SlotRomTitle(DataGridViewCell cell, int slot, Mbc5SlotContent content, string editedTitle, string originalTitle)
     {
@@ -298,8 +330,8 @@ public partial class Form1
     {
         bool idle = !busy && !isAnalyzingQueueImports;
         int selected = SelectedMbc5Slot();
-        bool enabled = ActiveMbc5Layout.GetSlot(selected).Enabled;
-        bool occupied = ActiveMbc5Layout.GetContent(selected) is not null;
+        bool enabled = selected >= 0 && ActiveMbc5Layout.GetSlot(selected).Enabled;
+        bool occupied = enabled && ActiveMbc5Layout.GetContent(selected) is not null;
         menuRom.Enabled = menuCartridge.Enabled = true;
         menuSave.Enabled = false;
         buttonScan.Enabled = idle && !string.IsNullOrWhiteSpace(GetSelectedPortName());
@@ -328,7 +360,7 @@ public partial class Form1
         comboBoxBurnProfileMode.Enabled = idle && burnProfileModeOptions.Count > 0;
         checkBoxWaitcntPatch.Enabled = comboBoxGbaMenu.Enabled = comboBoxGbcMenuLanguage.Enabled = false;
         dataGridViewRoms.Enabled = groupBoxList.Enabled = !busy;
-        UpdateNativeSaveCommands(idle, selected > 0);
+        UpdateNativeSaveCommands(idle, selected > 0 && occupied);
         if (menuExportMbc5Image is not null)
         {
             menuExportMbc5Image.Visible = true;
@@ -340,14 +372,27 @@ public partial class Form1
         if (idle) labelStatus.Text = Mbc5LayoutDescription();
     }
 
-    private int FindEmptyMbc5GameSlot() => Enumerable.Range(1, ActiveMbc5Layout.NumberOfSlots - 1)
-        .FirstOrDefault(slot => ActiveMbc5Layout.GetSlot(slot).Enabled && ActiveMbc5Layout.GetContent(slot) is null, -1);
+    private int FindEmptyMbc5GameSlot()
+    {
+        bool Available(int slot) => ActiveMbc5Layout.GetSlot(slot).Enabled && ActiveMbc5Layout.GetContent(slot) is null;
+        int selected = SelectedMbc5Slot();
+        if (selected > 0 && Available(selected)) return selected;
+        return Enumerable.Range(1, Mbc5VisibleSlotCount - 1).FirstOrDefault(Available, -1);
+    }
 
     private Task SelectMbc5FilesAsync() => SelectMbc5SlotFilesAsync(SelectedMbc5Slot());
 
+    private bool CanImportMbc5Slot(int slot)
+    {
+        if (slot < 0 || slot >= Mbc5VisibleSlotCount || !ActiveMbc5Layout.GetSlot(slot).Enabled) return false;
+        if (slot != 0 || !ActiveMbc5Layout.GameOneExceedsMenuLimit) return true;
+        MessageBox.Show(this, Mbc5SingleGameHint, Mbc5ProfileName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        return false;
+    }
+
     private Task SelectMbc5SlotFilesAsync(int slot)
     {
-        if (isBusy || isAnalyzingQueueImports || slot < 0 || !ActiveMbc5Layout.GetSlot(slot).Enabled)
+        if (isBusy || isAnalyzingQueueImports || !CanImportMbc5Slot(slot))
             return Task.CompletedTask;
         using var dialog = new OpenFileDialog
         {
@@ -371,6 +416,21 @@ public partial class Form1
             Path.GetFileName(path), Path.GetFileName(path));
     }
 
+    private bool Mbc5GameOneRequiresSmallerRom(Mbc5EightMiBLayout layout, int slot, long size)
+    {
+        if (slot != 1 || size <= Mbc5EightMiBLayout.MiB) return false;
+        // 移除菜单只改变草稿，已分析的卡内菜单仍在原位。
+        return layout.HasMenu || (HasActiveScanResult() && mbc5ScannedSaveLayout?.HasMenu == true);
+    }
+
+    private void ShowMbc5GameOneLimit()
+    {
+        MessageBox.Show(this, ShellText(
+            "已有合卡菜单，游戏 1 最多可放 1 MiB。请更换为不超过 1 MiB 的 ROM。",
+            "A multicart menu is present. Please choose a ROM of 1 MiB or less for Game 1."),
+            Mbc5SlotName(1), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+
     private async Task AddMbc5FilesAsync(IEnumerable<string> paths, int? targetSlot = null)
     {
         if (isBusy || isAnalyzingQueueImports) return;
@@ -378,11 +438,13 @@ public partial class Form1
         int slot = targetSlot ?? (IsMbc5MaxMode() ? FindEmptyMbc5GameSlot() : SelectedMbc5Slot());
         if (slot < 0)
             throw new InvalidOperationException(Mbc5Text("no_slot", "没有足够的可用槽位，本次文件未加入。", "Not enough available slots; this batch was not added."));
-        if (!ActiveMbc5Layout.GetSlot(slot).Enabled)
-            throw new InvalidOperationException(Mbc5ErrorMessage(Mbc5LayoutError.FourthSlotUnavailable));
-        if (ActiveMbc5Layout.GetContent(slot) is not null && MessageBox.Show(this,
-            Mbc5Text("replace_confirm", "替换选中槽的工作区内容？此时不会写入卡带。", "Replace this workspace slot? This does not write to the cartridge."),
-            Mbc5SlotName(slot), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        if (files.Length == 0 || !CanImportMbc5Slot(slot)) return;
+        if (slot == 1 && Mbc5GameOneRequiresSmallerRom(ActiveMbc5Layout, slot, new FileInfo(files[0]).Length))
+        {
+            ShowMbc5GameOneLimit();
+            return;
+        }
+        int firstSlot = slot;
         Mbc5EightMiBLayout proposed = ActiveMbc5Layout.Snapshot();
         int capacity = proposed.ImageCapacityBytes;
         bool maxMode = proposed.IsMaxThirtyTwoMiB;
@@ -392,6 +454,11 @@ public partial class Form1
             Mbc5SlotContent[] contents = await Task.Run(() => files.Select((path, index) => ReadMbc5File(path, slot == 0 && index == 0, capacity, maxMode)).ToArray());
             foreach (Mbc5SlotContent content in contents)
             {
+                if (Mbc5GameOneRequiresSmallerRom(proposed, slot, content.AddressableSizeBytes))
+                {
+                    ShowMbc5GameOneLimit();
+                    return;
+                }
                 if (!proposed.GetSlot(slot).Enabled)
                     throw new InvalidOperationException(Mbc5ErrorMessage(Mbc5LayoutError.FourthSlotUnavailable));
                 if (!proposed.TrySet(slot, content, out Mbc5LayoutError error))
@@ -402,6 +469,9 @@ public partial class Form1
                     if (slot < 0) throw new InvalidOperationException(Mbc5Text("no_slot", "没有足够的可用槽位，本次文件未加入。", "Not enough available slots; this batch was not added."));
                 }
             }
+            if (ActiveMbc5Layout.GetContent(firstSlot) is not null && MessageBox.Show(this,
+                Mbc5Text("replace_confirm", "替换选中槽的工作区内容？此时不会写入卡带。", "Replace this workspace slot? This does not write to the cartridge."),
+                Mbc5SlotName(firstSlot), MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
             ActiveMbc5Layout = proposed;
         }
         finally
@@ -415,6 +485,7 @@ public partial class Form1
     {
         if (isBusy) return;
         int slot = SelectedMbc5Slot();
+        if (slot < 0) return;
         if (!ActiveMbc5Layout.TrySet(slot, null, out Mbc5LayoutError error))
         {
             MessageBox.Show(this, Mbc5ErrorMessage(error), Mbc5SlotName(slot), MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -445,13 +516,14 @@ public partial class Form1
 
     private async Task ExportMbc5SlotAsync()
     {
-        if (isBusy || ActiveMbc5Layout.GetContent(SelectedMbc5Slot()) is not { } content) return;
+        if (isBusy || SelectedMbc5Slot() < 0 || ActiveMbc5Layout.GetContent(SelectedMbc5Slot()) is not { } content) return;
         using var dialog = new SaveFileDialog { Filter = "GB ROM (*.gb)|*.gb", FileName = Mbc5SlotName(SelectedMbc5Slot()) + ".gb" };
         if (dialog.ShowDialog(this) == DialogResult.OK) await File.WriteAllBytesAsync(dialog.FileName, content.Data.ToArray());
     }
 
     private byte[] ReadMbc5ImageFromDevice(WaterDeviceProtocol protocol, int capacity)
     {
+        if (protocol.GbLinkGbc is { } link) link.UseMbcx = capacity == 0x2000000;
         byte[] image = new byte[capacity];
         int selectedBank = -1;
         try
@@ -652,6 +724,7 @@ public partial class Form1
         OpenProgrammerProtocol(protocol, ProgrammerKind.BeggarLegacy);
         // 现场读数为空时，按所选镜像的布局擦写。
         GbcCfiBurnGeometry burn = ReadGbcBurnGeometry(protocol, expected.Geometry, image.Length);
+        if (protocol.GbLinkGbc is { } link) link.UseMbcx = burn.DeviceSizeBytes == 0x2000000;
         // 盖中盖用 CFI 解析出的容量判断是否有足够的 Flash 空间。
         if (image.Length > burn.DeviceSizeBytes)
             throw new InvalidOperationException(ClientText.T("client", "gb_image_exceeds_nor", "The image is larger than the available NOR capacity."));
@@ -677,11 +750,21 @@ public partial class Form1
             Action<int, byte[]> programBank = (bank, data) =>
             {
                 BeginProgramPhase();
+                if (protocol.GbLinkGbc is { } agent)
+                {
+                    selectedBank = -1;
+                    for (int offset = 0; offset < data.Length; offset += 2048)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        agent.ProgramBank(bank, offset, data.AsSpan(offset, 2048));
+                    }
+                    return;
+                }
                 if (!SelectBank(bank)) throw new IOException("ROM bank selection failed.");
                 for (int offset = 0; offset < data.Length; offset += 4096)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (!protocol.TryProgramGbcRom((uint)(GetBeggarMaxBankBaseAddress(bank) + offset), data.AsSpan(offset, 4096).ToArray(), (ushort)burn.BufferWriteBytes, BeggarMaxWriteTimeoutMs))
+                    if (!protocol.TryProgramGbcRom((uint)(GetBeggarMaxBankBaseAddress(protocol, bank) + offset), data.AsSpan(offset, 4096).ToArray(), (ushort)burn.BufferWriteBytes, BeggarMaxWriteTimeoutMs))
                         throw new IOException("GB ROM programming failed.");
                 }
             };
@@ -711,9 +794,18 @@ public partial class Form1
         using (var pen = new Pen(Color.White, 2F))
         {
             graphics.Clear(Color.FromArgb(245, 248, 252));
-            if (IsMbc5MaxMode())
+            if (!ActiveMbc5Layout.HasMenu)
             {
-                graphics.DrawString(ActiveMbc5Layout.HasMenu ? "16in1 · 1M + 15×2M" : "Single ROM · 32K–32M", font, Brushes.Black, 3, 3);
+                graphics.DrawString(ShellText("单卡", "Single ROM") + " · " + Mbc5ImageSize, font, Brushes.Black, 5, 8);
+                var game = ActiveMbc5Layout.GetContent(1);
+                graphics.FillRectangle(game is null ? Brushes.LightGray : Brushes.LightBlue, 6, 32, 132, 42);
+                graphics.DrawString(Mbc5SlotName(1), font, Brushes.Black, 12, 44);
+                string size = game is null ? Mbc5Text("not_added", "未添加", "Not added") : FormatMbc5Size(game.Data.Length);
+                graphics.DrawString(size, font, Brushes.Black, 6, 81);
+            }
+            else if (IsMbc5MaxMode())
+            {
+                graphics.DrawString("16in1 · 1M + 15×2M", font, Brushes.Black, 3, 3);
                 for (int slot = 1; slot <= 16; slot++)
                 {
                     int x = 4 + ((slot - 1) % 8) * 17;
@@ -726,12 +818,12 @@ public partial class Form1
             }
             else
             {
-                graphics.DrawString(ActiveMbc5Layout.HasMenu ? ActiveMbc5Layout.IsThreeInOne ? "3in1 · 1+2+4" : "4in1 · 1+2+2+2" : "Single ROM · 32K–8M", font, Brushes.Black, 5, 8);
-                int[] slots = !ActiveMbc5Layout.HasMenu ? [1] : ActiveMbc5Layout.IsThreeInOne ? [0, 1, 2, 3] : [0, 1, 2, 3, 4];
+                graphics.DrawString(ActiveMbc5Layout.IsThreeInOne ? "3in1 · 1+2+4" : "4in1 · 1+2+2+2", font, Brushes.Black, 5, 8);
+                int[] slots = ActiveMbc5Layout.IsThreeInOne ? [0, 1, 2, 3] : [0, 1, 2, 3, 4];
                 float start = 8;
                 foreach (int slot in slots)
                 {
-                    int size = !ActiveMbc5Layout.HasMenu ? 8 : slot <= 1 ? 1 : slot == 3 && ActiveMbc5Layout.IsThreeInOne ? 4 : 2;
+                    int size = slot <= 1 ? 1 : slot == 3 && ActiveMbc5Layout.IsThreeInOne ? 4 : 2;
                     float width = size * 16;
                     using var brush = new SolidBrush(slot == 0 ? Color.LightSlateGray : ActiveMbc5Layout.GetContent(slot) is null ? Color.FromArgb(192, 213, 237) : Color.FromArgb(111, 167, 221));
                     graphics.FillRectangle(brush, start, 32, width, 42);

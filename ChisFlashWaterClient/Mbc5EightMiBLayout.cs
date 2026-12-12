@@ -70,6 +70,7 @@ public class Mbc5EightMiBLayout
     public int NumberOfSlots => IsMaxThirtyTwoMiB ? 17 : SlotCount;
 
     public bool HasMenu => contents[0] is not null;
+    public bool GameOneExceedsMenuLimit => contents[1]?.AddressableSizeBytes > MiB;
     public bool IsThreeInOne => !IsMaxThirtyTwoMiB && HasMenu && contents[3]?.AddressableSizeBytes > 2 * MiB;
     public bool HasContent => contents.Any(content => content is not null);
     public Mbc5SlotContent? GetContent(int slot) => contents[ValidateSlot(slot)];

@@ -76,6 +76,9 @@ public partial class Form1
                     int width = column.GetPreferredWidth(DataGridViewAutoSizeColumnMode.ColumnHeader, true);
                     if (column.Name is "Order" or "State" or "Source" or "Kind")
                         width = Math.Max(width, column.GetPreferredWidth(DataGridViewAutoSizeColumnMode.AllCells, true));
+                    if (ReferenceEquals(grid, dataGridViewRoms) && IsMbc5FixedSlotMode() &&
+                        column.Name is "Order" or "SpiSlot" or "PatchStatus")
+                        width = Math.Max(width, column.GetPreferredWidth(DataGridViewAutoSizeColumnMode.AllCells, true) + LogicalToDeviceUnits(6));
                     if (column.Name == "Title" && ReferenceEquals(grid, dataGridViewRoms) && SupportsGbaCardMode())
                     {
                         // 操作提示完整显示；游戏的长文件名仍按原有方式省略。

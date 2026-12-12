@@ -52,7 +52,7 @@ public partial class Form1
                     Mbc5SlotDefinition slot = layout.GetSlot(index);
                     return CreateGbcRamSaveTarget(game.Title, slot.SaveOffsetBytes,
                         Math.Min(game.SaveSizeBytes, slot.SaveCapacityBytes),
-                        Mbc5SlotName(index) + " · SRAM");
+                        Mbc5SlotName(index) + " · SRAM", standalone: !layout.HasMenu);
                 }
                 ShowSaveFailure(ShellText("所选槽位在卡内没有可用存档。", "The selected on-card slot has no available save."));
                 return null;
@@ -101,14 +101,15 @@ public partial class Form1
             metadata.EffectiveRamBankCount is < 1 or > 8)
             throw new InvalidOperationException(ShellText("卡内游戏头没有声明可读取的 RTC 卡 SRAM 存档。", "The on-card header does not declare accessible RTC-cartridge SRAM."));
         int length = GetGbcSramLength(metadata);
-        return CreateGbcRamSaveTarget(metadata.HeaderTitle, 0, length, ShellText("SRAM（游戏存档）", "Game SRAM"));
+        return CreateGbcRamSaveTarget(metadata.HeaderTitle, 0, length, ShellText("SRAM（游戏存档）", "Game SRAM"), standalone: true);
     }
 
     private static int GetGbcSramLength(GameBoyRomMetadata metadata) =>
         metadata.RamSizeCode == 1 ? 0x800 : metadata.EffectiveRamBankCount * GameBoyRomHeaderService.RamBankSize;
 
-    private static SelectedSaveTargetInfo CreateGbcRamSaveTarget(string title, int address, int length, string source) => new()
+    private static SelectedSaveTargetInfo CreateGbcRamSaveTarget(string title, int address, int length, string source, bool standalone) => new()
     {
+        IsStandaloneGbc = standalone,
         Entry = new WaterCartEntry { HeaderGame = new DetectedNorGameInfo { Title = title } },
         Kind = SelectedSaveStorageKind.GbcPhysicalRam,
         SaveAddress = (uint)address,
@@ -122,8 +123,20 @@ public partial class Form1
         AppendLog(message);
     }
 
+    private bool UsesGbLinkNativeSave(SelectedSaveTargetInfo target) =>
+        GetSelectedSerialPort()?.Module is Programmers.GbLinkProgrammer &&
+        (target.IsStandaloneGbc || target.Kind == SelectedSaveStorageKind.BeggarFlash);
+
     private bool ConfirmSaveImport(string title, SelectedSaveTargetInfo target, int fileLength, int importLength)
     {
+        if (UsesGbLinkNativeSave(target))
+        {
+            string fileSize = FormatSaveTransferSize(fileLength);
+            return MessageBox.Show(this, ShellText(
+                $"用 {fileSize} 的存档文件覆盖《{title}》的卡带存档？\nGB-Link 将按卡带报告的存档容量写入。文件过短会停止，超出部分会忽略。",
+                $"Overwrite the save for {title} using the {fileSize} file?\nGB-Link uses the save size reported by the cartridge. Short files are rejected and extra bytes are ignored."),
+                T("dialog", "import_save_title", "Import Save"), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) == DialogResult.OK;
+        }
         string size = FormatSaveTransferSize(importLength);
         string message = ShellText(
             $"将为《{title}》写入 {size} 存档数据。\n目标位置：{target.SourceDescription}",
@@ -269,6 +282,8 @@ public partial class Form1
         byte[] data = importData ?? new byte[length];
         bool flash = kind == SelectedSaveStorageKind.BeggarFlash;
         bool fram = kind == SelectedSaveStorageKind.BeggarFram;
+        if (flash && protocol.GbLinkGba is { } link)
+            return link.TransferSave(importData);
         if (flash && importData is not null)
         {
             WriteFlashCommand(0x80);

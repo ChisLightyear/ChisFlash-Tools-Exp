@@ -277,6 +277,44 @@ public partial class Form1
         }
     }
 
+    private async Task<bool> PrepareGbLinkGbcAsync(string portName)
+    {
+        var send = new TaskDialogCommandLinkButton(ShellText("发送引导", "Send Multiboot"),
+            ShellText("首次使用或主机重启后，连接 GB-Link 和联机线，保持卡槽为空，打开 GBA 或 GBA SP，再点这里。",
+                "For a first connection or after a restart, connect GB-Link and the link cable, turn on the GBA or GBA SP with an empty slot, then select this option."));
+        var reuse = new TaskDialogCommandLinkButton(ShellText("已在 GBC 菜单", "GBC menu already running"),
+            ShellText("GBA 已显示 Cart Doctor 的 GBC 菜单时，保持开机。换卡或再次分析也选这里。",
+                "If the GBA shows the Cart Doctor GBC menu, leave it on. Choose this option to swap cartridges or analyze again."));
+        var selected = TaskDialog.ShowDialog(this, new TaskDialogPage
+        {
+            Caption = "GB-Link",
+            Heading = ShellText("准备分析 GB/GBC 卡带", "Prepare to analyze a GB/GBC cartridge"),
+            Text = ShellText("请等 GBA 显示 GBC 菜单后再插卡。插好后，在下一步点“确定”开始分析。",
+                "Wait for the GBC menu before inserting the cartridge. Click OK in the next step to start analysis."),
+            Buttons = { send, reuse, TaskDialogButton.Cancel }
+        });
+        if (selected != send && selected != reuse) return false;
+
+        if (selected == send)
+        {
+            SetBusy(true, ShellText("GB-Link 正在发送引导并切换到 GBC 模式…", "GB-Link is sending Multiboot and switching to GBC mode…"));
+            try
+            {
+                await Task.Run(() =>
+                {
+                    using var protocol = new WaterDeviceProtocol(portName);
+                    protocol.BootGbLinkGbc();
+                });
+            }
+            finally { SetBusy(false, T("status", "ready", "Ready")); }
+        }
+
+        return MessageBox.Show(this, ShellText(
+            "1. 确认 GBA 已显示 Cart Doctor 的 GBC 菜单，保持开机。\n2. 插入要分析的 GB/GBC 卡带。已插好可直接继续。\n3. 点“确定”开始分析。读卡时 GBA 屏幕会暂时变黑。",
+            "1. Wait for the Cart Doctor GBC menu and keep the GBA on.\n2. Insert the GB/GBC cartridge if it is not already in the slot.\n3. Click OK to start analysis. The GBA screen will go dark briefly while reading."),
+            "GB-Link", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK;
+    }
+
     private async Task AnalyzeSelectedPortAsync()
     {
         string? portName = GetSelectedPortName();
@@ -298,6 +336,9 @@ public partial class Form1
         }
 
         string activePortName = portName!;
+        bool gbLink = GetSelectedSerialPort()?.Module is GbLinkProgrammer;
+        bool gbLinkGbc = gbLink && GetSelectedBeggarCartMode() == BeggarCartMode.Gb;
+        if (gbLinkGbc && !await PrepareGbLinkGbcAsync(activePortName)) return;
         analyzedPort = activePortName;
         if (GetSelectedBurnProfileMode() == BurnProfileMode.FcMbcx)
         {
@@ -305,7 +346,10 @@ public partial class Form1
             await fcWorkspace!.ScanAsync();
             return;
         }
-        SetBusy(true, Tf("status", "scanning_port", "Reading {0}...", activePortName));
+        SetBusy(true, gbLink && !gbLinkGbc
+            ? ShellText("GB-Link：请连接联机线，空卡槽启动 GBA。若 Cart Doctor 已运行，请保持开机。",
+                "GB-Link: Connect the cable and start the GBA without a cart, or keep Cart Doctor running.")
+            : Tf("status", "scanning_port", "Reading {0}...", activePortName));
         AppendLog(Tf(
             "log",
             "scan_start",
@@ -481,6 +525,8 @@ public partial class Form1
             {
                 using var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
                 OpenProgrammerProtocol(protocol, programmerKind, initializeCartPower: true);
+                if (protocol.GbLinkBooted && !ConfirmGbLinkInsertion())
+                    return new ScanReadAttempt(null, ShellText("已取消插卡。", "Cartridge insertion cancelled."));
                 byte[] localIdentifier = [];
                 if (programmerKind == ProgrammerKind.WaterLink &&
                     burnProfileMode != BurnProfileMode.ChisFlash10)
@@ -574,7 +620,7 @@ public partial class Form1
             catch (Exception ex)
             {
                 legacyCoverWindow.Invalidate(cancelActiveCover: false);
-                if (hardware?.HasNorId == true)
+                if (hardware?.HasNorId == true && serialPorts.GetValueOrDefault(portName)?.Module is not GbLinkProgrammer)
                 {
                     AppendLog(GetFriendlyScanFailureMessage(ex, portName));
                     return new ScanReadAttempt(hardware, string.Empty);
@@ -582,6 +628,15 @@ public partial class Form1
                 return new ScanReadAttempt(null, GetFriendlyScanFailureMessage(ex, portName));
             }
         });
+    }
+
+    private bool ConfirmGbLinkInsertion()
+    {
+        if (InvokeRequired) return (bool)Invoke(new Func<bool>(ConfirmGbLinkInsertion));
+        return MessageBox.Show(this, ShellText(
+            "Cart Doctor 已启动。保持 GBA 开机，插入 GBA 卡带后点击“确定”开始分析。",
+            "Cart Doctor is running. Keep the GBA on, insert the GBA cartridge and click OK to analyze it."),
+            "GB-Link", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK;
     }
 
     private static bool Requires01GScanSaveBackup(WaterCartScanResult probe, BurnProfileMode profile)
@@ -1337,11 +1392,18 @@ public partial class Form1
             int bucket = (int)(absoluteAddress / WaterCartScanner.BucketSizeBytes);
             int bucketOffset = (int)(absoluteAddress % WaterCartScanner.BucketSizeBytes);
             int readLength = Math.Min(buffer.Length - written, WaterCartScanner.BucketSizeBytes - bucketOffset);
-            readLength = Math.Min(readLength, LegacyBeggarReadChunkBytes);
-
             if (!TrySelectLegacyBeggarBucket(protocol, bucket, ref selectedBucket, timeoutMsPerChunk))
                 return false;
 
+            if (protocol.GbLinkGba is { } link && (bucketOffset & 255) == 0 && readLength >= 256)
+            {
+                readLength &= ~255;
+                link.DumpRange((uint)bucketOffset, buffer.AsSpan(written, readLength), cancellationToken);
+                written += readLength;
+                onRead?.Invoke(readLength);
+                continue;
+            }
+            readLength = Math.Min(readLength, LegacyBeggarReadChunkBytes);
             byte[] chunk = new byte[readLength];
             if (!protocol.TryReadRom((uint)bucketOffset, chunk, timeoutMsPerChunk))
             {
@@ -1909,11 +1971,9 @@ public partial class Form1
             }
             else if (currentScanResult.IsBeggarMaxGbcMode)
             {
-                canExport = selectedEntry.EntrySlot is >= 0 &&
-                    selectedEntry.HasBattery &&
-                    selectedEntry.SaveLengthBytes > 0;
-                canImport = scanWritable && canExport;
-                canClear = scanWritable && canExport;
+                canExport = true;
+                canImport = scanWritable;
+                canClear = scanWritable && !IsGbLinkSingleGbc(selectedEntry, currentScanResult);
             }
             else if (programmerKind == ProgrammerKind.WaterLink)
             {
