@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>org.chisflash.water.desktop</string>
+  <key>CFBundleName</key><string>ChisFlash Water</string>
+  <key>CFBundleIconFile</key><string>ChisFlash-Cartridge.icns</string>
+  <key>CFBundleExecutable</key><string>ChisFlash.Desktop</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>@ClientRevision@</string>
+  <key>CFBundleShortVersionString</key><string>@VersionPrefix@</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>

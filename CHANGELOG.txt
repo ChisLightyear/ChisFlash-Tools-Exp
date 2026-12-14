@@ -1,3 +1,23 @@
+2.046 r42 Beta - 2026-12-14
+
+- ChisFlash Water now runs on Windows, Linux and macOS. The desktop client includes four themes and highlights the next action in the cartridge workflow.
+- Added FLASH save patches for supported GBA games on ChisFlash 1.1 and 1.1V single-game cartridges. Select the cartridge profile and review the patch options for each ROM. The patch source code is included in this release.
+- On 1.0G cartridges, the client backs up all 128 KiB of SRAM before scanning the 4 MiB banks. After the scan, it returns to bank 0 and leaves bank switching available for programming or replacing a game. On older boards, the original bytes at SRAM offsets 0x02 and 0x03 are in the backup file.
+- If a GBA burn stalls while waiting for a response from the programmer, click Cancel. Closing the window also requests cancellation and exits after the operation stops.
+
+Known issue on 1.0G cartridges. We received a report of programming still stalling in r42. A cartridge with its ROM bank already locked can appear as an ordinary card and write to the same bank again. If a CHM1 cartridge appears as an ordinary card, power the cartridge off and back on, then analyze it again before programming. Selecting the profile manually cannot unlock the bank.
+
+The desktop client passed 95 offline checks. Simulated programming and game replacement crossed the 4 MiB boundary. The cause of the reported hardware stall is still unconfirmed.
+
+- ChisFlash Water 现已支持 Windows、Linux 和 macOS。新版桌面上位机提供四款主题，并高亮提示下一步操作。
+- 为 ChisFlash 1.1 和 1.1V 单卡增加 GBA FLASH 存档补丁。选择卡型后，可逐个查看支持的 ROM 及其补丁选项。本次同步公开补丁源码。
+- 1.0G 卡带在按 4 MiB 分区扫描前完整备份 128 KiB SRAM。扫描结束后回到 bank 0，保留换页能力，可直接烧录或替换游戏。老款直通 SRAM 卡的 0x02、0x03 两个字节的原值保存在备份文件中。
+- GBA 烧录等待烧录器应答时卡住，可点击「取消」。关闭窗口也会请求取消，操作停止后自动退出。
+
+1.0G 已知问题。 收到 r42 烧录仍然卡住的反馈。已锁定 ROM bank 的卡带可能显示为普通卡，继续烧录可能重复写入同一分区。如果 CHM1 碎片管理卡显示为普通卡，请先将卡带断电再上电，重新分析后再烧录。手动选择卡型无法解除锁定。
+
+桌面版通过 95 项离线检查，模拟新烧录和替换游戏均已跨过 4 MiB 边界。此次实卡卡住的原因仍待确认。
+
 2.046 r41 - 2026-12-12
 
 - Added GB-Link as a programmer for GB, GBC and GBA cartridges. Connect a GBA or GBA SP with a link cable and turn it on with the cartridge slot empty.

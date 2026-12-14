@@ -6,6 +6,16 @@ public sealed record GbaCoverCatalogEntry(string GameCode, string Title, string 
 
 public static class GbaCoverCatalog
 {
+    public static string GetLocalCatalogDirectory()
+    {
+#if CLIENT_SINGLE_EXE || BUILDER_SINGLE_EXE
+        string baseDirectory = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
+#else
+        string baseDirectory = AppContext.BaseDirectory;
+#endif
+        return Directory.CreateDirectory(Path.Combine(baseDirectory, "covers")).FullName;
+    }
+
     public static string? FindCatalogDirectory(string? preferredDirectory = null)
     {
         string directory;
@@ -13,14 +23,7 @@ public static class GbaCoverCatalog
         {
             if (string.IsNullOrWhiteSpace(preferredDirectory))
             {
-#if CLIENT_SINGLE_EXE
-                // 私有封面放在用户运行的 EXE 旁边。
-                string baseDirectory = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
-#else
-                string baseDirectory = AppContext.BaseDirectory;
-#endif
-                directory = Path.Combine(baseDirectory, "covers");
-                Directory.CreateDirectory(directory);
+                directory = GetLocalCatalogDirectory();
             }
             else
             {

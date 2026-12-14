@@ -15,6 +15,28 @@ public static class SaveTypeDetectorService
 
     public static DetectedSaveTypeInfo Detect(ReadOnlySpan<byte> romData)
     {
+        if (GbaFlashSavePatchService.DetectAppliedCode(romData) is { } flashPatch)
+            return new DetectedSaveTypeInfo(
+                flashPatch == GbaFlashSavePatchService.SramFlashCode ? DetectedSaveTypeKind.Flash1M : DetectedSaveTypeKind.Flash,
+                DetectFromRules(romData).Identifier)
+            {
+                CodeEvidence = flashPatch,
+                SizeBytes = flashPatch == GbaFlashSavePatchService.SramFlashCode ? 0x20000 : null,
+            };
+
+        if (SramPatchService.HasWarsCollectionLayout(romData))
+        {
+            const string identifier = "FLASH1M_V102";
+            if (SramPatchService.DetectAppliedPatchTarget(romData) is not null)
+                return new(DetectedSaveTypeKind.Sram, identifier)
+                {
+                    IsSramPatched = true, CodeEvidence = "COMPLETE_SRAM_PATCH", SizeBytes = 0x20000,
+                };
+            if (SramPatchService.DetectPatchTarget(romData) is not null)
+                return new(DetectedSaveTypeKind.Flash1M, identifier) { SizeBytes = 0x20000 };
+            return DetectFromRules(romData);
+        }
+
         DetectedSaveTypeInfo? codeInfo = GbaSaveCodeAnalyzer.Analyze(romData);
         if (codeInfo is not null)
         {
@@ -22,7 +44,7 @@ public static class SaveTypeDetectorService
             if (codeInfo.Kind == DetectedSaveTypeKind.Flash &&
                 declaredInfo.Kind is DetectedSaveTypeKind.Flash or DetectedSaveTypeKind.Flash512 or DetectedSaveTypeKind.Flash1M)
                 return declaredInfo with { CodeEvidence = codeInfo.CodeEvidence };
-            return codeInfo with { Identifier = declaredInfo.Identifier };
+            return codeInfo with { Identifier = codeInfo.Identifier ?? declaredInfo.Identifier };
         }
         string? appliedPatchTarget = SramPatchService.DetectAppliedPatchTarget(romData);
         if (!string.IsNullOrWhiteSpace(appliedPatchTarget))

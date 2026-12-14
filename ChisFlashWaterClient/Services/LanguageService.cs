@@ -9,6 +9,9 @@ public static class LanguageService
     {
         get
         {
+            if (!OperatingSystem.IsWindows())
+                return GetDefaultLanguageForRegion(System.Globalization.RegionInfo.CurrentRegion.TwoLetterISORegionName);
+
             // Windows 地区代码为两位字母或三位数字，另留一个终止符。
             var region = new StringBuilder(4);
             return GetDefaultLanguageForRegion(GetUserDefaultGeoName(region, region.Capacity) > 0 ? region.ToString() : string.Empty);

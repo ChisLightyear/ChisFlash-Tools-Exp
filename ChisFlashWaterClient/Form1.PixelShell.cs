@@ -49,25 +49,28 @@ public partial class Form1
         RefreshPixelShell(isBusy);
     }
 
-    private void RefreshPixelShell(bool busy)
+    private void RefreshMenuButtonForProfile(bool busy)
     {
-        if (dataGridViewRoms is null || Disposing || IsDisposed) return;
+        if (gbaMenuButton is null) return;
         bool ready = WorkspaceUnlocked && !analyzingShellCard;
         // 页面沿用选型下拉框的单卡／合卡分组，目录是否存在只影响列表内容。
         bool single = IsGbaSingleProfileSelected() || IsGbcRawImageMode();
         if (!WorkspaceUnlocked) keepMulticartList = false;
-        if (ready && burnProfileModeSelectionInitialized && !analyzingShellCard) keepMulticartList = !single;
+        if (ready && burnProfileModeSelectionInitialized) keepMulticartList = !single;
 
-        if (gbaAddMenuArrow is not null && gbaAddMenuCommand is not null)
-        {
-            gbaAddMenuArrow.Visible = keepMulticartList &&
-                (IsMbc5MaxMode() || IsGbcFreeWorkspace() || SupportsGbaCardMode() && !IsGbaMulticartUnavailable());
-            gbaAddMenuArrow.Enabled = !busy && !isAnalyzingQueueImports;
-            bool hasMenu = IsMbc5MaxMode() ? ActiveMbc5Layout.HasMenu :
-                IsGbcFreeWorkspace() ? HasGbcFreeMenu() : HasGbaListMenu();
-            gbaAddMenuArrow.AccessibleName = gbaAddMenuCommand.Text = hasMenu
-                ? ShellText("更换菜单…", "Change menu…") : ShellText("添加菜单…", "Add menu…");
-        }
+        gbaMenuButton.Visible = !single && keepMulticartList &&
+            (IsMbc5MaxMode() || IsGbcFreeWorkspace() || SupportsGbaCardMode());
+        gbaMenuButton.Enabled = !busy && !isAnalyzingQueueImports;
+        bool hasMenu = IsMbc5MaxMode() ? ActiveMbc5Layout.HasMenu :
+            IsGbcFreeWorkspace() ? HasGbcFreeMenu() : HasGbaListMenu();
+        gbaMenuButton.Text = hasMenu ? ReplaceMenuButtonText : AddMenuButtonText;
+    }
+
+    private void RefreshPixelShell(bool busy)
+    {
+        if (dataGridViewRoms is null || Disposing || IsDisposed) return;
+        bool ready = WorkspaceUnlocked && !analyzingShellCard;
+        RefreshMenuButtonForProfile(busy);
         bool canApplyPendingWork = startBurnEnabled && !analyzingShellCard;
         groupBoxList.Enabled = ready || canApplyPendingWork;
         comboBoxLanguage.Enabled = ready && !busy && !isAnalyzingQueueImports;
@@ -77,7 +80,10 @@ public partial class Form1
         menuDevice.Enabled = ready;
         menuCartridge.Enabled &= ready;
         menuRom.Enabled = (menuRom.Enabled && ready) || canApplyPendingWork;
-        menuSave.Enabled &= ready;
+        if (!ready && !busy && !isAnalyzingQueueImports && !analyzingShellCard && SelectedEmbeddedDCardSave() is not null)
+            UpdateNativeSaveCommands(idle: true, hasGame: false);
+        else
+            menuSave.Enabled &= ready;
         dataGridViewRoms.BackgroundColor = ready ? SystemColors.Window : SystemColors.ControlDark;
         buttonScan.Enabled = buttonRefreshPorts.Enabled = !busy && !isAnalyzingQueueImports && !analyzingShellCard;
         buttonScan.Visible = true;

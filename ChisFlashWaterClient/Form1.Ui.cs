@@ -113,8 +113,8 @@ public partial class Form1
     private void BuildInterface()
     {
         SuspendLayout();
-        Icon = new Icon(typeof(Form1), "ChisFlash-Cartridge.ico");
 
+        Icon = new Icon(typeof(Form1), "ChisFlash-Cartridge.ico");
         Font = new Font("Microsoft YaHei UI", 9F, FontStyle.Regular, GraphicsUnit.Point);
         MinimumSize = new Size(1080, 760);
         ClientSize = new Size(1420, 840);
@@ -411,11 +411,8 @@ public partial class Form1
             menuClearChipSave,
         ]);
 
-        menuDevice.DropDownOpening += (_, _) => UpdateActionButtons(isBusy);
-        menuCartridge.DropDownOpening += (_, _) => UpdateActionButtons(isBusy);
-        menuRom.DropDownOpening += (_, _) => UpdateActionButtons(isBusy);
-        menuSave.DropDownOpening += (_, _) => UpdateActionButtons(isBusy);
         mainMenuStrip.Items.AddRange([menuDevice, menuCartridge, menuRom, menuSave]);
+        BuildResourceMenu();
         BuildUpdateMenu();
         BuildFcMenus();
         mainMenuStrip.Items.Add(new ToolStripControlHost(burnLandscape)
@@ -627,6 +624,7 @@ public partial class Form1
                 manualGbaBurnProfile = burnProfileModeOptions.Contains(option) ? (GetSelectedPortName(), option.Mode) : null;
             gbcFreeProfileAutoMatched = false;
 
+            RefreshMenuButtonForProfile(isBusy);
             gbaSingleGridActive = false;
             buttonQueueAdd.Text = T("ui", "queue_add_rom", "Add ROM");
             buttonQueueClear.Text = T("ui", "queue_clear", "Clear Queue");
@@ -682,7 +680,7 @@ public partial class Form1
 
         settingsPanel.Controls.Add(CreateToolbarPair(labelBurnProfileModeCaption, comboBoxBurnProfileMode));
         settingsPanel.Controls.Add(buttonQueueAdd);
-        BuildGbaAddMenuArrow(settingsPanel);
+        BuildGbaMenuButton(settingsPanel);
         settingsPanel.Controls.Add(buttonQueueRemove);
         settingsPanel.Controls.Add(buttonQueueClear);
         settingsPanel.Controls.Add(buttonQueueBurn);
@@ -935,6 +933,7 @@ public partial class Form1
         menuRefreshPorts.Text = T("ui", "refresh", "Refresh");
         menuScan.Text = T("ui", "scan_roms", "Analyze Cart");
         menuExit.Text = T("ui", "exit", "Exit");
+        RefreshResourceMenuText();
         RefreshUpdateMenuText();
         menuFragmentTest.Text = T("ui", "fragment_test", "Fragment Test");
         menuDetectMagic.Text = T("ui", "detect_magic", "Detect Magic Support");

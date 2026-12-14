@@ -13,6 +13,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     private readonly SerialPort port;
     private readonly Action<int>? transferObserver;
+    internal CancellationToken TransferCancellation { get; init; }
     internal GbaRomTiming RomTiming { get; } = new();
     public byte? LastAckByte { get; private set; }
     public bool LastAckTimedOut { get; private set; }
@@ -58,6 +59,11 @@ public sealed class WaterDeviceProtocol : IDisposable
     {
         this.carbonateFlashGbxCompatibility = carbonateFlashGbxCompatibility;
         this.useOriginalBeggarBufferHandling = useOriginalBeggarBufferHandling;
+        if (TransferCancellation.CanBeCanceled)
+        {
+            port.ReadTimeout = 3000;
+            port.WriteTimeout = 3000;
+        }
         port.Open();
         port.RtsEnable = true;
         port.DtrEnable = true;
@@ -400,6 +406,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryReadRom(uint byteAddress, byte[] buffer, int timeoutMs = Timeout.Infinite)
     {
+        TransferCancellation.ThrowIfCancellationRequested();
         if (gbLink is not null) { gbLink.Read(false, byteAddress, buffer); return true; }
         if (GbxTransport is { } transport) { transport.Read(false, false, byteAddress, buffer); return true; }
         byte[] pack = new byte[1 + 4 + 2];
@@ -673,6 +680,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 
         while (port.BytesToRead == 0)
         {
+            CheckCancelledWait(timeoutMs, stopwatch);
             if (timeoutMs >= 0 && stopwatch.ElapsedMilliseconds >= timeoutMs)
             {
                 LastAckTimedOut = true;
@@ -705,6 +713,14 @@ public sealed class WaterDeviceProtocol : IDisposable
         return $"unexpected ACK byte 0x{LastAckByte.Value:X2}";
     }
 
+    // 给已发出的命令留出收完应答的时间。回零和存档收尾有独立的有限超时。
+    private void CheckCancelledWait(int timeoutMs, Stopwatch stopwatch)
+    {
+        if (timeoutMs == Timeout.Infinite && TransferCancellation.IsCancellationRequested &&
+            stopwatch.ElapsedMilliseconds >= 1500)
+            throw new OperationCanceledException(TransferCancellation);
+    }
+
     private bool TryReadPayload(byte[] payload, int timeoutMs)
     {
         int expectedCount = payload.Length + 2;
@@ -714,14 +730,14 @@ public sealed class WaterDeviceProtocol : IDisposable
 
         while (receivedCount < expectedCount)
         {
+            CheckCancelledWait(timeoutMs, stopwatch);
             int bytesToRead = port.BytesToRead;
             if (bytesToRead > 0)
             {
                 if (bytesToRead + receivedCount > expectedCount)
                     bytesToRead = expectedCount - receivedCount;
 
-                port.Read(buffer, receivedCount, bytesToRead);
-                receivedCount += bytesToRead;
+                receivedCount += port.Read(buffer, receivedCount, bytesToRead);
                 stopwatch.Restart();
             }
             else

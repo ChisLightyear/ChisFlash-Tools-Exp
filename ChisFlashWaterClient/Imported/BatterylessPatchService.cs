@@ -357,7 +357,11 @@ public sealed class BatterylessPatchService
         bool includeFlashProfile,
         bool includeFlash1mHooks)
     {
+#if CHIS_PORTABLE
+        var assemblyDirectory = AppContext.BaseDirectory;
+#else
         var assemblyDirectory = Path.GetDirectoryName(typeof(BatterylessPatchService).Assembly.Location) ?? AppContext.BaseDirectory;
+#endif
         var candidatePaths = new[]
         {
             Path.Combine(AppContext.BaseDirectory, "Assets", assetFileName),

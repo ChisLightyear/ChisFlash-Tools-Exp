@@ -1,0 +1,124 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="ChisFlashWaterClient.Desktop.DesktopApp"
+             RequestedThemeVariant="Light">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="Themes.axaml"/>
+      </ResourceDictionary.MergedDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+  <Application.Styles>
+    <FluentTheme>
+      <FluentTheme.Palettes>
+        <ColorPaletteResources x:Key="Light" Accent="#00765D"/>
+        <ColorPaletteResources x:Key="Dark" Accent="#8BC9FF"/>
+      </FluentTheme.Palettes>
+    </FluentTheme>
+    <Style Selector="Window">
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+      <Setter Property="Background" Value="{DynamicResource CanvasBrush}"/>
+      <Setter Property="FontSize" Value="14"/>
+    </Style>
+    <Style Selector="TextBlock">
+      <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="TextBlock.field">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+    </Style>
+    <Style Selector="TextBlock.value">
+      <Setter Property="FontSize" Value="15"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="Height" Value="35"/>
+      <Setter Property="MinWidth" Value="40"/>
+      <Setter Property="CornerRadius" Value="{DynamicResource ButtonRadius}"/>
+      <Setter Property="Padding" Value="13,0"/>
+      <Setter Property="Background" Value="{DynamicResource ControlFill}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource ControlEdge}"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button:not(.danger):pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverFill}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentInk}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+    </Style>
+    <Style Selector="Button.guide">
+      <Setter Property="Background" Value="{DynamicResource Selection}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource ControlEdge}"/>
+      <Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Button.primary">
+      <Setter Property="Background" Value="{DynamicResource PrimaryFill}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PrimaryInk}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource PrimaryFill}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource PrimaryHover}"/>
+      <Setter Property="Foreground" Value="{DynamicResource PrimaryInk}"/>
+    </Style>
+    <Style Selector="Button.danger">
+      <Setter Property="Background" Value="#A52926"/>
+      <Setter Property="BorderBrush" Value="#A52926"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style Selector="Button.danger:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#87201E"/>
+      <Setter Property="Foreground" Value="White"/>
+    </Style>
+    <Style Selector="Button:disabled /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource DisabledFill}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource DisabledLine}"/>
+      <Setter Property="Foreground" Value="{DynamicResource DisabledInk}"/>
+    </Style>
+    <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HoverFill}"/>
+    </Style>
+    <Style Selector="ListBoxItem:selected /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Selection}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+    </Style>
+    <Style Selector="ComboBox">
+      <Setter Property="Height" Value="35"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource ControlEdge}"/>
+      <Setter Property="CornerRadius" Value="{DynamicResource ButtonRadius}"/>
+      <Setter Property="Background" Value="{DynamicResource ControlFill}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+    </Style>
+    <Style Selector="ComboBox:pointerover /template/ Border#Background">
+      <Setter Property="Background" Value="{DynamicResource HoverFill}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentInk}"/>
+    </Style>
+    <Style Selector="ComboBox:disabled /template/ Border#Background">
+      <Setter Property="Background" Value="{DynamicResource DisabledFill}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource DisabledLine}"/>
+    </Style>
+    <Style Selector="ComboBox /template/ Border#PopupBorder">
+      <Setter Property="Background" Value="{DynamicResource Surface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource ControlEdge}"/>
+    </Style>
+    <Style Selector="TextBox">
+      <Setter Property="Background" Value="{DynamicResource ControlFill}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource ControlEdge}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+      <Setter Property="CornerRadius" Value="{DynamicResource ButtonRadius}"/>
+    </Style>
+    <Style Selector="Border.card">
+      <Setter Property="CornerRadius" Value="{DynamicResource CardRadius}"/>
+      <Setter Property="Background" Value="{DynamicResource Surface}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Rule}"/>
+      <Setter Property="BorderThickness" Value="1"/>
+    </Style>
+  </Application.Styles>
+</Application>

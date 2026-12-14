@@ -2,7 +2,6 @@ using ClientText = ChisFlashWaterClient.Services.LocalizedText;
 using System.Diagnostics;
 using System.Globalization;
 using System.Drawing;
-using System.Runtime.CompilerServices;
 using System.Text;
 using System.Windows.Forms;
 using ChisFlashWaterClient.Services;
@@ -634,7 +633,7 @@ public partial class Form1
             }
         }
 
-        return new PendingRomImportItem
+        var item = new PendingRomImportItem
         {
             ImportedPlatform=isGbcImport?RomPlatform.Gbc:RomPlatform.Gba,
             FilePath = filePath,
@@ -655,12 +654,15 @@ public partial class Form1
             SramPatchTargetIdentifier = patchTargetIdentifier,
             AppliedSramPatchIdentifier = appliedPatchIdentifier,
             ApplySramPatch = applySramPatch,
+            CanApplyFlashPatch = !isGbcImport && GbaFlashSavePatchService.CanPrepare(romBytes),
+            EmbeddedDCardSave = isGbcImport ? null : GbaFlashSavePatchService.ExportEmbeddedDCardSave(romBytes),
             ApplyWaitcntPatch = defaultWaitcntPatchEnabled,
             BatterylessAlreadyPatched = batterylessInspection.AlreadyPatched,
             BatterylessHasPayloadSpace = batterylessInspection.HasPayloadSpace,
             BatterylessCanExpand = batterylessInspection.CanExpand,
             PreparedBatterylessInspection = preparedBatterylessInspection,
         };
+        return SetSramPatchDefaults(item, defaultWhenUnspecified: true);
     }
 
     private static string TryReadQueuedRomHeaderTitle(string filePath)
@@ -1661,7 +1663,7 @@ public partial class Form1
         bool menuEdit = initialScan.MenuConfig.IsDetected && !initialScan.IsBeggarMaxGbcMode &&
             !UsesWaterLinkTargetMode(burnProfileMode) && gbaDraftMenu is null &&
             !HasPendingGbaWorkspaceClear() && workspaceSnapshot.All(row => row.PendingItem is null && row.CartEntry?.MenuItem is not null);
-        var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes);
+        var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes) { TransferCancellation = cancellationToken };
         using var regularConnection = menuEdit ? null : protocol;
         protocol.GbcProgramLimit = initialScan.Geometry.ByteProgramLimit;
         using var edit = menuEdit ? new LegacyCoverBankWindow.Edit(legacyCoverWindow, protocol, cancellationToken) : null;
@@ -2081,7 +2083,7 @@ public partial class Form1
                              ? 1
                              : 0))
         {
-            ProgramNorSegments(protocol, programmerKind, scanResult.Geometry, import.WriteSegments, cancellationToken);
+            ProgramNorSegments(protocol, programmerKind, scanResult.Geometry, import.WriteSegments, cancellationToken, burnProfileMode);
         }
 
         if (headAreaRewritePlan is not null)
@@ -2725,6 +2727,7 @@ public partial class Form1
             !alreadyPrepared &&
             !string.IsNullOrWhiteSpace(item.SramPatchTargetIdentifier);
         bool shouldApplyBatterylessPatch = CanApplyBatterylessPatch(item, burnProfileMode);
+        bool shouldApplyFlashPatch = item.WantsFlash(burnProfileMode);
 
         if (RequiresBatterylessPatchButUnavailable(item, burnProfileMode))
         {
@@ -2737,7 +2740,7 @@ public partial class Form1
 
         bool shouldApplyWaitcntPatch = applyWaitcntPatch;
 
-        if (!shouldApplyWaitcntPatch && !shouldApplySramPatch && !shouldApplyBatterylessPatch)
+        if (!shouldApplyWaitcntPatch && !shouldApplySramPatch && !shouldApplyBatterylessPatch && !shouldApplyFlashPatch)
         {
             return new PendingRomPreparation
             {
@@ -2762,6 +2765,11 @@ public partial class Form1
                     WaitcntPatchService.Apply(workingRomBytes);
                     cancellationToken.ThrowIfCancellationRequested();
                 }
+
+                // WAITCNT 扫描先处理原 ROM，保留 FLASH 驱动自己的存档总线时序设置。
+                if (shouldApplyFlashPatch && !GbaFlashSavePatchService.TryPrepare(ref workingRomBytes))
+                    throw new InvalidDataException(GbaCardText("patch_flash_failed",
+                        "当前 ROM 无法应用 FLASH 存档补丁。", "The FLASH save patch could not be applied to this ROM."));
 
                 if (shouldApplySramPatch)
                 {
@@ -2809,14 +2817,18 @@ public partial class Form1
         ProgrammerKind programmerKind,
         NorGeometryInfo geometry,
         IReadOnlyList<WaterNorWriteSegment> segments,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        BurnProfileMode? burnProfileMode = null)
     {
+        bool originalBeggarWindow =
+            burnProfileMode is (BurnProfileMode.BeggarNoBattery or BurnProfileMode.BeggarFram or BurnProfileMode.BeggarWithBattery) &&
+            serialPorts.TryGetValue(protocol.PortName, out var entry) && entry.Module is Programmers.BeggarProgrammer;
         int selectedBucket = -1;
         try
         {
             for (int index = 0; index < segments.Count; index++)
                 ProgramNorSegment(protocol, programmerKind, geometry, segments[index], index + 1, segments.Count,
-                    ref selectedBucket, cancellationToken);
+                    ref selectedBucket, cancellationToken, originalBeggarWindow);
         }
         catch (OperationCanceledException)
         {
@@ -2835,7 +2847,8 @@ public partial class Form1
         int segmentIndex,
         int segmentCount,
         ref int selectedBucket,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool originalBeggarWindow = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         int sectorSize = geometry.SectorSizeBytes > 0
@@ -2980,7 +2993,8 @@ public partial class Form1
             if (!IsAllBytes(sectorData, 0xFF))
             {
                 ProgramNorSectorChunks(protocol, programmerKind, sectorAddress, sectorData, bufferWriteBytes,
-                    segment.Label, sectorOffset, emitLogs: false, cancellationToken, ref selectedBucket);
+                    segment.Label, sectorOffset, emitLogs: false, cancellationToken, ref selectedBucket,
+                    originalBeggarWindow: originalBeggarWindow);
                 programmedBytes += sectorData.Length;
 
                 cancellationToken.ThrowIfCancellationRequested();

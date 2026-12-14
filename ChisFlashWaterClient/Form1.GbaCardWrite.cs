@@ -45,6 +45,7 @@ public partial class Form1
         result.ChipName = hardware.ChipName;
         result.IsChipRecognized = hardware.IsChipRecognized;
         result.IsChm1 = hardware.IsChm1;
+        result.Has01GSaveBackup = hardware.Has01GSaveBackup;
         result.StandardWaterLinkId = hardware.StandardWaterLinkId;
         if (!result.MenuConfig.IsDetected)
             foreach (var entry in result.Entries.Where(entry => !entry.IsMenu && entry.StartBucket == 0))
@@ -113,9 +114,9 @@ public partial class Form1
         byte[]? image = sourceRom is null ? null : ChisFlash10Image.Build(sourceRom);
         if (image is not null && patchItem is null && patch) Services.WaitcntPatchService.Apply(image);
         if (image is not null) ValidateReplacementRomLength(image.Length, queued?.ReplacementCapacityBytes ?? gbaSingleReplacementCapacityBytes, gameName);
-        string patchText = sourceRom is not null && patchItem is not null ? FormatPendingPatchDisplay(patchItem) + " " :
+        string patchText = sourceRom is not null && patchItem is not null ? FormatPendingPatchDisplay(patchItem) :
             sourceRom is not null && patch ? ClientText.T("client", "single_waitcnt_notice", "Apply the WAITCNT patch selected in the list. ") : ClientText.T("client", "single_original_notice", "Write the original ROM. ");
-        if (MessageBox.Show(this, (HasPendingGbaWorkspaceClear() ? GbaWorkspaceClearConfirmation() + "\n\n" : string.Empty) + ClientText.Tf("client", "single_burn_confirm", "Write {0} ({1}) from address 0?\n\nThis overwrites the existing game or multicart menu in that range. {2}\nNo multicart menu will be installed. The separate save chip is unchanged.", sourceRom is null ? GetGbaSingleGame()!.Title : gameName, FormatMiBSize(length), patchText) + GbaMappedHeadEraseNotice(scan),
+        if (MessageBox.Show(this, (HasPendingGbaWorkspaceClear() ? GbaWorkspaceClearConfirmation() + "\n\n" : string.Empty) + ClientText.Tf("client", "single_burn_confirm", "Write {0} ({1}) from address 0?\n\nThis overwrites the existing content in that range.\n{2}\nData on the separate save chip will be preserved.", sourceRom is null ? GetGbaSingleGame()!.Title : gameName, FormatMiBSize(length), patchText.TrimEnd()) + GbaMappedHeadEraseNotice(scan),
             ClientText.T("client", "single_burn_title", "Burn Single-Game ROM"), MessageBoxButtons.OKCancel, MessageBoxIcon.Warning) != DialogResult.OK) return;
         string port = GetSelectedPortName()!;
         bool directLegacyErase = UseDirectGbaWorkspaceErase(scan, GetSelectedBurnProfileMode());
@@ -333,7 +334,7 @@ public partial class Form1
                 BeginMeasuredProgress(ClientText.T("client", "conversion_title", "Convert to Multicart"), segments.Sum(segment => CountSegmentProgressWorkBytes(segment, scan.Geometry)) + (long)clearSectors.Length * scan.Geometry.SectorSizeBytes, segments.Sum(segment => CountSegmentProgressUnits(segment, scan.Geometry)) + clearSectors.Length);
                 writeStarted = true;
                 EraseGbaWorkspaceSectors(protocol, kind, scan, clearSectors, directLegacyErase, cancellation.Token);
-                ProgramNorSegments(protocol, kind, scan.Geometry, segments, cancellation.Token);
+                ProgramNorSegments(protocol, kind, scan.Geometry, segments, cancellation.Token, mode);
                 CompleteGbaRomProgress(protocol);
             });
             pendingImportItems.Clear(); workspaceRows.Clear();

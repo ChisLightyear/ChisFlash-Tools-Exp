@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <ClientRoot>../../</ClientRoot>
+    <DefineConstants Condition="'$(ClientSingleExe)' == 'true'">$(DefineConstants);CLIENT_SINGLE_EXE</DefineConstants>
+  </PropertyGroup>
+  <Import Project="../SharedSources.props" />
+  <ItemGroup>
+    <Compile Include="@(CoreSource)" />
+    <Compile Include="../../../GbaMultiMenuBuilder/Services/Chm1Layout.cs" />
+    <Compile Include="../../../GbaMultiMenuBuilder/Services/WaterLinkLayout.cs" />
+    <Compile Include="../../../GbaMultiMenuBuilder/Services/GameBoyRomHeaderService.cs" />
+    <Compile Include="../../../GbaMultiMenuBuilder/Services/GbaMenuBackgroundLocator.cs" />
+    <EmbeddedResource Include="../../Assets/flash_eeprom_patch.bin;../../Assets/flash_native_patch.bin;../../Assets/flash_native_inline_patch.bin"
+                      LogicalName="ChisFlashWaterClient.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../Assets/flash_sram_patch.bin;../../Assets/flash_sram_dcard_eeprom_patch.bin;../../Assets/flash_sram_custom_patch.bin;../../Assets/flash_sram_demo_patch.bin"
+                      LogicalName="ChisFlashWaterClient.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../Assets/flash_sram_serial_patch.bin;../../Assets/flash_sram_tracker64_patch.bin;../../Assets/flash_sram_m4g_patch.bin"
+                      LogicalName="ChisFlashWaterClient.%(Filename)%(Extension)" />
+    <Content Include="../../save_types.ini" Link="save_types.ini" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../Languages/*.ini" Link="Languages/%(Filename)%(Extension)" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
+    <InternalsVisibleTo Include="ChisFlashWaterClient" />
+    <InternalsVisibleTo Include="ChisFlash.Devices" />
+    <InternalsVisibleTo Include="ChisFlash.Desktop" />
+  </ItemGroup>
+</Project>

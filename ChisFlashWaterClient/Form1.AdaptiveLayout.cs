@@ -40,6 +40,16 @@ public partial class Form1
         updatingAdaptiveLayout = true;
         try
         {
+            if (gbaMenuButton is not null && IsHandleCreated)
+            {
+                using var graphics = CreateGraphics();
+                int MeasureLabel(string label) => TextRenderer.MeasureText(graphics, label,
+                    gbaMenuButton.Font, Size.Empty, TextFormatFlags.SingleLine).Width;
+                int labelWidth = Math.Max(MeasureLabel(AddMenuButtonText), MeasureLabel(ReplaceMenuButtonText));
+                int width = Math.Max(buttonQueueAdd.MinimumSize.Width,
+                    labelWidth + gbaMenuButton.Padding.Horizontal + LogicalToDeviceUnits(12));
+                gbaMenuButton.MinimumSize = new Size(width, gbaMenuButton.MinimumSize.Height);
+            }
             foreach (var entry in new[]
             {
                 (Selector: comboBoxLanguage, Width: 128),

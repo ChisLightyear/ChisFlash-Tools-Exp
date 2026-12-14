@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Text;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 namespace GbaMultiMenuBuilder.Services;
@@ -135,7 +136,7 @@ internal static class GbcFontService
     }
 
     private static string ExternalFontBaseDirectory =>
-#if CLIENT_SINGLE_EXE
+#if CLIENT_SINGLE_EXE || BUILDER_SINGLE_EXE
         Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
 #else
         AppContext.BaseDirectory;
@@ -241,37 +242,47 @@ internal static class GbcFontService
 
         if (IsTtfFile(fontPath))
         {
-            using var privateFonts = new PrivateFontCollection();
-            privateFonts.AddFontFile(fontPath);
-            if (privateFonts.Families.Length == 0)
+            // 从内存渲染，预览结束后 Windows 上的字体文件仍可立即替换。
+            byte[] fontBytes = File.ReadAllBytes(fontPath);
+            var pinned = GCHandle.Alloc(fontBytes, GCHandleType.Pinned);
+            try
             {
-                throw new InvalidOperationException($"Failed to load TTF font: {fontPath}");
-            }
-
-            foreach (var code in orderedCodes)
-            {
-                if (code is < 0 or > ushort.MaxValue)
+                using var privateFonts = new PrivateFontCollection();
+                privateFonts.AddMemoryFont(pinned.AddrOfPinnedObject(), fontBytes.Length);
+                var families = privateFonts.Families;
+                if (families.Length == 0)
                 {
-                    cache[code] = CreateFallbackGbcGlyphBitmap(format.GlyphSizePx);
-                    continue;
+                    throw new InvalidOperationException($"Failed to load TTF font: {fontPath}");
                 }
 
-                try
+                using var family = families[0];
+                foreach (var extra in families.Skip(1)) extra.Dispose();
+                foreach (var code in orderedCodes)
                 {
-                    cache[code] = RenderTtfGlyph((ushort)code, privateFonts.Families[0], format);
-                }
-                catch
-                {
-                    if (code >= 0x80)
+                    if (code is < 0 or > ushort.MaxValue)
                     {
-                        missingCodepoints.Add((ushort)code);
+                        cache[code] = CreateFallbackGbcGlyphBitmap(format.GlyphSizePx);
+                        continue;
                     }
 
-                    cache[code] = CreateFallbackGbcGlyphBitmap(format.GlyphSizePx);
-                }
-            }
+                    try
+                    {
+                        cache[code] = RenderTtfGlyph((ushort)code, family, format);
+                    }
+                    catch
+                    {
+                        if (code >= 0x80)
+                        {
+                            missingCodepoints.Add((ushort)code);
+                        }
 
-            return new GbcFontGlyphCacheResult(cache, format, missingCodepoints.ToArray());
+                        cache[code] = CreateFallbackGbcGlyphBitmap(format.GlyphSizePx);
+                    }
+                }
+
+                return new GbcFontGlyphCacheResult(cache, format, missingCodepoints.ToArray());
+            }
+            finally { pinned.Free(); }
         }
 
         var bdfGlyphs = LoadAllBdfGlyphs(fontPath);

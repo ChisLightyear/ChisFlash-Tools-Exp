@@ -34,7 +34,7 @@ public partial class Form1
 
     private void RefreshGbaCardModeUi()
     {
-        if (updatingGbaCardMode || workspaceLayout is null || dataGridViewRoms is null || gbaAddMenuArrow is null) return;
+        if (updatingGbaCardMode || workspaceLayout is null || dataGridViewRoms is null || gbaMenuButton is null) return;
         updatingGbaCardMode = true;
         try
         {

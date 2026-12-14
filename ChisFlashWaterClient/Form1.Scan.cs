@@ -80,47 +80,42 @@ public partial class Form1
     private void PopulateSerialPortChoices(SerialPortEntry? previousDevice, bool allowFallbackSelection,
         IReadOnlyList<SerialPortEntry> manualSelections)
     {
+        var knownVersions = serialPorts.Values.Where(entry => entry.FirmwareVersion is not null)
+            .ToDictionary(entry => (entry.PortName, entry.PnpDeviceId), entry => entry.FirmwareVersion);
         comboBoxPorts.Items.Clear();
         serialPorts.Clear();
 
         try
         {
-            using var searcher = new ManagementObjectSearcher("SELECT * FROM Win32_PnPEntity WHERE Caption LIKE '%(COM%'");
-            foreach (ManagementObject device in searcher.Get())
+            foreach (var port in ProgrammerPorts.EnumerateMetadata(allowFallbackSelection ? IdentifyCh340Programmer : null))
             {
-                string caption = device["Caption"]?.ToString() ?? string.Empty;
-                string name = device["Name"]?.ToString() ?? string.Empty;
-                string pnpDeviceId = device["PNPDeviceID"]?.ToString() ?? string.Empty;
-
-                string? portName = ExtractComPortName(caption) ?? ExtractComPortName(name);
-                if (string.IsNullOrWhiteSpace(portName))
+                string portName = port.PortName;
+                string pnpDeviceId = port.DeviceId;
+                var identifiedModule = port.Module;
+                DateTime? arrival = port.UsbLastArrival;
+                if (!allowFallbackSelection && previousDevice is not null && Ch340Programmer.MatchesUsbId(pnpDeviceId) &&
+                    string.Equals(previousDevice.PortName, portName, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(previousDevice.PnpDeviceId, pnpDeviceId, StringComparison.OrdinalIgnoreCase))
                 {
-                    continue;
+                    // 内部端口检查沿用已确认的设备，不再握手。
+                    identifiedModule = previousDevice.DetectedModule;
+                    arrival = previousDevice.UsbLastArrival;
                 }
-
-                string productName = ProgrammerModules.NeedsUsbProductName(pnpDeviceId)
-                    ? ReadUsbProductName(device, pnpDeviceId)
-                    : string.Empty;
-                ProgrammerModule? identifiedModule = null;
-                DateTime? arrival = null;
-                if (Ch340Programmer.MatchesUsbId(pnpDeviceId))
+                string? version = null;
+                if (identifiedModule is CarbonateProgrammer)
                 {
                     if (allowFallbackSelection)
                     {
-                        identifiedModule = IdentifyCh340Programmer(portName);
-                        if (identifiedModule is not null) arrival = ReadUsbLastArrival(device);
+                        try { version = CarbonateProgrammer.ReadFirmwareVersion(portName); }
+                        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException)
+                        {
+                            AppendLog($"{portName}: {GetFriendlyScanFailureMessage(ex, portName)}");
+                        }
+                        if (version is not null) AppendLog($"{portName} · {version}");
                     }
-                    else if (previousDevice is not null &&
-                        string.Equals(previousDevice.PortName, portName, StringComparison.OrdinalIgnoreCase) &&
-                        string.Equals(previousDevice.PnpDeviceId, pnpDeviceId, StringComparison.OrdinalIgnoreCase))
-                    {
-                        // 内部端口检查沿用已确认的设备，不再握手。
-                        identifiedModule = previousDevice.DetectedModule;
-                        arrival = previousDevice.UsbLastArrival;
-                    }
+                    else knownVersions.TryGetValue((portName, pnpDeviceId), out version);
                 }
-                AddSerialPortEntry(portName, pnpDeviceId, productName, arrival, identifiedModule,
-                    string.IsNullOrWhiteSpace(caption) ? name : caption);
+                AddSerialPortEntry(portName, pnpDeviceId, port.ProductName, arrival, identifiedModule, port.SystemName, version);
             }
         }
         catch (ManagementException ex)
@@ -568,8 +563,10 @@ public partial class Form1
                             readLocalIdentity: burnProfileMode != BurnProfileMode.ChisFlash10, onNorRead: probe => hardware = probe,
                             beforeBucketScan: probe =>
                             {
-                                if (Requires01GScanSaveBackup(probe, burnProfileMode))
-                                    Backup01GSaveBeforeScan(protocol);
+                                if (!Requires01GScanSaveBackup(probe, burnProfileMode)) return;
+                                Backup01GSaveBeforeScan(protocol);
+                                probe.Has01GSaveBackup = true;
+                                if (protocol.BankSaveRestore is { } restore) restore.HasScanBackup = true;
                             });
                         isChwq = result.IsChwq;
                         if (result.UsesChm1Layout)
@@ -658,7 +655,7 @@ public partial class Form1
         string path;
         try
         {
-            byte[] save = ReadBeggarChipSave(protocol, 0x20000, useForRomBankRestore: true);
+            byte[] save = ReadBeggarChipSave(protocol, 0x20000);
             string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "ChisFlashWaterClient", "GBA-01G-Save-Backups");
             Directory.CreateDirectory(folder);
@@ -1438,37 +1435,16 @@ public partial class Form1
         return protocol.SelectLegacyRomBucket(bucket, timeoutMs);
     }
 
-    private static string? ExtractComPortName(string? text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return null;
-        }
-
-        int start = text.IndexOf("(COM", StringComparison.OrdinalIgnoreCase);
-        if (start < 0)
-        {
-            return null;
-        }
-
-        start += 1;
-        int end = text.IndexOf(')', start);
-        if (end <= start)
-        {
-            return null;
-        }
-
-        return text[start..end].Trim();
-    }
-
     private void AddSerialPortEntry(string portName, string pnpDeviceId, string? productName = null,
-        DateTime? usbLastArrival = null, ProgrammerModule? identifiedModule = null, string? systemName = null)
+        DateTime? usbLastArrival = null, ProgrammerModule? identifiedModule = null, string? systemName = null,
+        string? firmwareVersion = null)
     {
         if (string.IsNullOrWhiteSpace(portName))
             return;
 
         var module = identifiedModule ?? ProgrammerModules.Resolve(pnpDeviceId, productName);
-        var entry = new SerialPortEntry(portName, pnpDeviceId, module, usbLastArrival, systemName);
+        var entry = new SerialPortEntry(portName, pnpDeviceId, module, usbLastArrival, systemName)
+            { FirmwareVersion = firmwareVersion };
         if (serialPorts.TryAdd(portName, entry))
             comboBoxPorts.Items.Add(entry);
     }
@@ -1576,6 +1552,7 @@ public partial class Form1
         }
         ApplyGbcProfileWorkspace();
         ApplyChisFlash10Workspace();
+        RefreshMenuButtonForProfile(isBusy);
     }
 
     private void AdjustConnectionDropDownWidth(ComboBox selector)
@@ -2010,7 +1987,7 @@ public partial class Form1
         }
 
         bool saveIdle = !isBusy && !isAnalyzingQueueImports;
-        canExport &= saveIdle;
+        canExport = saveIdle && (canExport || SelectedEmbeddedDCardSave() is not null);
         canImport &= saveIdle;
         canClear &= saveIdle;
         canExportChip &= saveIdle;

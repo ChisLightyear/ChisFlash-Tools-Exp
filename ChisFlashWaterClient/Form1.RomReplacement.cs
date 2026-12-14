@@ -73,15 +73,16 @@ public partial class Form1
             {
                 if (chisFlash10)
                 {
-                    chis10PatchItem = SetSinglePatchDefaults(prepared.Item);
+                    chis10PatchItem = SetSramPatchDefaults(prepared.Item, defaultWhenUnspecified: false);
                     chisFlash10Rom = prepared.Bytes; chisFlash10Name = prepared.Item.FileName; chisFlash10Save = prepared.Save;
                     gbaSingleGameRemoved = false;
-                    chisFlash10WaitcntPatch = defaultWaitcntPatchEnabled; chisFlash10ReplacementCapacityBytes = limit;
+                    chisFlash10WaitcntPatch = GetDefaultWaitcntPatch(BurnProfileMode.ChisFlash10);
+                    chisFlash10ReplacementCapacityBytes = limit;
                     RefreshChisFlash10Grid();
                 }
                 else
                 {
-                    singleGbaPatchItem = SetSinglePatchDefaults(prepared.Item);
+                    singleGbaPatchItem = SetSramPatchDefaults(prepared.Item, defaultWhenUnspecified: false);
                     gbaSingleRom = prepared.Bytes; gbaSingleRomPath = prepared.Item.FilePath;
                     gbaSingleRomName = prepared.Item.FileName; gbaSingleRomSave = prepared.Save;
                     gbaSingleWaitcntPatch = defaultWaitcntPatchEnabled; gbaSingleReplacementCapacityBytes = limit;

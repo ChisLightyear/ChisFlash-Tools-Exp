@@ -1,20 +1,21 @@
 using ClientText = ChisFlashWaterClient.Services.LocalizedText;
 using System.Buffers.Binary;
 using ChisFlashWaterClient.Services;
+using GbaMultiMenuBuilder.Services;
 
 namespace ChisFlashWaterClient;
 
 public static class WaterWlMappingCodec
 {
-    public const int Offset = 0x3E0000;
-    public const int SectorSize = 0x20000;
+    public const int Offset = WaterLinkLayout.MappingOffset;
+    public const int SectorSize = WaterLinkLayout.SectorBytes;
     public const uint Magic = 0x494D4C57;
     public const ushort LegacyVersion = 0x0001;
     public const ushort ChecksummedVersion = 0x0002;
     public const ushort Version = ChecksummedVersion;
     public const int MinimumBucketCount = 32;
     public const int DefaultBucketCount = 128;
-    public const int BucketCount = 160;
+    public const int BucketCount = WaterLinkLayout.MaxBuckets;
     public const int RomMapRecordCount = 512;
     public const int RomMapRecordSize = 32;
     public const int RomPhysicalBucketCount = BucketCount - 1;
@@ -32,8 +33,8 @@ public static class WaterWlMappingCodec
 
     public static int GetBucketCount(int capacityBytes)
     {
-        int count = capacityBytes / WaterCartScanner.BucketSizeBytes;
-        if (capacityBytes % WaterCartScanner.BucketSizeBytes != 0 ||
+        int count = capacityBytes / WaterLinkLayout.BucketBytes;
+        if (capacityBytes % WaterLinkLayout.BucketBytes != 0 ||
             count < MinimumBucketCount || count > BucketCount)
             throw new InvalidOperationException(ClientText.T("client", "water_capacity_alignment", "WaterLink capacity must be 128–640 MiB and aligned to 4 MiB."));
         return count;

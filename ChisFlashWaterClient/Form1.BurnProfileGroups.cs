@@ -2,20 +2,8 @@ namespace ChisFlashWaterClient;
 
 public partial class Form1
 {
-    private static readonly BurnProfileMode[] GbaSingleProfileOrder =
-    [
-        BurnProfileMode.GbaSingle,
-        BurnProfileMode.ChisFlashFram10,
-        BurnProfileMode.ChisFlashFlash11,
-        BurnProfileMode.ChisFlashFlash11Rtc,
-        BurnProfileMode.ChisFlashFram12,
-        BurnProfileMode.ChisFlash10,
-        BurnProfileMode.ChisFlash11VRealClock,
-        BurnProfileMode.ChisFlash11VVirtualClock,
-        BurnProfileMode.ChisFlash12V,
-    ];
-
-    private static bool IsGbaSingleProfile(BurnProfileMode mode) => GbaSingleProfileOrder.Contains(mode);
+    private static bool IsGbaSingleProfile(BurnProfileMode mode) =>
+        GbaCartridgeProfiles.Find(mode)?.IsSingleGame == true;
 
     private bool IsGbaSingleProfileSelected() => GetSelectedBeggarCartMode() == BeggarCartMode.Gba && IsGbaSingleProfile(GetSelectedBurnProfileMode());
     private bool HasManualGbaProfile() => manualGbaBurnProfile is { PortName: not null } manual &&
@@ -26,8 +14,8 @@ public partial class Form1
 
     private IEnumerable<BurnProfileModeOption> GetGbaSingleProfileOptions()
     {
-        foreach (var mode in GbaSingleProfileOrder)
-            yield return new(GetBurnProfileModeDisplayName(mode), mode);
+        foreach (var profile in GbaCartridgeProfiles.SingleGameProfiles)
+            yield return new(GetBurnProfileModeDisplayName(profile.Mode), profile.Mode);
     }
 
     private void BindBurnProfileOptions(BurnProfileModeOption? analysisPrompt = null)

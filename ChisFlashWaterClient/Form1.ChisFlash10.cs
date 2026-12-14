@@ -85,7 +85,7 @@ public partial class Form1
             chisFlash10Rom = prepared.Data;
             chis10PatchItem = prepared.Patches;
             chisFlash10ReplacementCapacityBytes = 0;
-            chisFlash10WaitcntPatch = defaultWaitcntPatchEnabled;
+            chisFlash10WaitcntPatch = GetDefaultWaitcntPatch(BurnProfileMode.ChisFlash10);
             chisFlash10Save = prepared.Save;
             chisFlash10Name = Path.GetFileName(files[0]);
             AppendLog($"1.0V · {chisFlash10Name} · {FormatDetectedSaveTypeDisplay(prepared.Save)}");

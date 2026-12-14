@@ -8,13 +8,16 @@ public partial class Form1
     {
         menuSave.Enabled = true;
         bool available = idle && hasGame;
-        menuExportSelectedSave.Enabled = menuItemExportSave.Enabled = available;
+        menuExportSelectedSave.Enabled = menuItemExportSave.Enabled = available || idle && SelectedEmbeddedDCardSave() is not null;
         menuImportSelectedSave.Enabled = menuItemImportSave.Enabled = available;
         menuClearSelectedSave.Enabled = menuItemClearSave.Enabled = false;
         menuExportChipSave.Visible = menuImportChipSave.Visible = menuClearChipSave.Visible = false;
         menuItemExportChipSaveContext.Visible = menuItemImportChipSaveContext.Visible = menuItemClearChipSaveContext.Visible = false;
         menuChipSaveSeparator.Visible = menuItemChipSaveSeparator.Visible = false;
     }
+
+    private PendingRomImportItem? SelectedEmbeddedDCardSave() =>
+        TryGetSelectedPendingImportItem(out var item, out _) && item?.EmbeddedDCardSave is not null ? item : null;
 
     private async Task<SelectedSaveTargetInfo?> ResolveSaveTransferTargetAsync(bool importing)
     {
@@ -64,10 +67,10 @@ public partial class Form1
                 return null;
             }
             BurnProfileMode profile = GetSelectedBurnProfileMode();
-            var kind = profile switch
+            var kind = GbaCartridgeProfiles.Find(profile)?.SaveMedium switch
             {
-                BurnProfileMode.ChisFlashFlash11 or BurnProfileMode.ChisFlashFlash11Rtc => SelectedSaveStorageKind.BeggarFlash,
-                BurnProfileMode.ChisFlashFram10 or BurnProfileMode.ChisFlashFram12 => SelectedSaveStorageKind.BeggarFram,
+                GbaSaveMedium.Flash => SelectedSaveStorageKind.BeggarFlash,
+                GbaSaveMedium.Fram => SelectedSaveStorageKind.BeggarFram,
                 _ => SelectedSaveStorageKind.BeggarChipRam,
             };
             string medium = kind switch

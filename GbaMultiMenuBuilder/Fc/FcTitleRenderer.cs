@@ -13,7 +13,8 @@ public static class FcTitleRenderer
 {
     public const int GlyphPixels=12, RowBytes=32, ListWidth=208, DetailWidth=224;
     public const int ListBytes=512, DetailBytes=1024;
-    public const string FontFileName="mplus_hzk_12.ttf";
+    internal static string? PreferredFontName { get; set; }
+    private static (string? Path, DateTime Modified) cachedFont;
     private static readonly object Gate=new();
     private static readonly Dictionary<int,byte[]> Glyphs=[];
     private static readonly HashSet<int> Missing=[];
@@ -29,35 +30,48 @@ public static class FcTitleRenderer
         _=new UTF8Encoding(false,true).GetByteCount(name);
         lock(Gate)
         {
+            var options = GbcFontService.GetBuiltInFontOptions();
+            var selected = options.FirstOrDefault(option =>
+                string.Equals(option.FileName, PreferredFontName, StringComparison.OrdinalIgnoreCase))
+                ?? options.FirstOrDefault();
+            string? path = selected?.FullPath;
+            if (path is null)
+            {
+                // 兼容从工作目录启动的旧工具。
+                var legacyPath = Path.Combine(Directory.GetCurrentDirectory(), "Assets", "Fonts", GbcFontService.GetDefaultBuiltInFontFileName());
+                if (File.Exists(legacyPath)) path = legacyPath;
+            }
+            var fontKey = (path, path is null ? default : File.GetLastWriteTimeUtc(path));
+            if (cachedFont != fontKey)
+            {
+                Glyphs.Clear();
+                Missing.Clear();
+                Titles.Clear();
+                cachedFont = fontKey;
+            }
             if(Titles.TryGetValue(name,out var existing))return existing;
             var codes=name.EnumerateRunes().Select(r=>Rune.IsControl(r)?32:r.Value).ToArray();
             var needed=codes.Append((int)'.').Append(0x25a1).Distinct().Where(c=>!Glyphs.ContainsKey(c)).ToArray();
             if(needed.Length>0)
             {
-                string path=Path.Combine(AppContext.BaseDirectory,"Assets","Fonts",FontFileName);
-                if(!File.Exists(path))path=Path.Combine(Directory.GetCurrentDirectory(),"Assets","Fonts",FontFileName);
-                if(!File.Exists(path))throw new FileNotFoundException("NES requires the GBC 12px font.",path);
+                if (path is null) throw new FileNotFoundException("MIX 菜单缺少字体，请将 .ttf 字体放入 Assets\\Fonts。 / Place a .ttf font in Assets\\Fonts for MIX titles.");
                 var rendered=GbcFontService.BuildGlyphCacheDetailed(needed,path);
                 if(rendered.Format.GlyphSizePx!=12||rendered.Format.GlyphBytes!=24)throw new InvalidDataException("NES titles require 12px glyphs.");
                 GbcMenuLayerBuilder.ApplyMenuPunctuationOverrides(rendered.Glyphs,rendered.Format);
                 // M+ HZK has no U+00B7. Supply the literal centered punctuation
                 // used in Chinese game names, without relying on a system font.
                 if(needed.Contains(0x00b7)){byte[] dot=new byte[24];dot[10]=6;dot[12]=6;rendered.Glyphs[0x00b7]=dot;}
-                using var fonts=new PrivateFontCollection();fonts.AddFontFile(path);
-                using var font=new Font(fonts.Families[0],12,FontStyle.Regular,GraphicsUnit.Pixel);
-                using var bitmap=new Bitmap(12,12);using var graphics=Graphics.FromImage(bitmap);
-                IntPtr dc=graphics.GetHdc(),handle=font.ToHfont(),previous=SelectObject(dc,handle);
-                try
+                if (GbcFontService.IsTtfFile(path))
+                    CacheOutlineGlyphs(path, needed, rendered);
+                else
                 {
-                    foreach(int c in needed)
+                    foreach (int code in needed)
                     {
-                        ushort[] index=[0xffff];bool supported=c==0x00b7||(c<=ushort.MaxValue&&
-                            GetGlyphIndicesW(dc,char.ConvertFromUtf32(c),1,index,1)!=uint.MaxValue&&index[0]!=0xffff);
-                        if(!supported||c!=32&&rendered.Glyphs[c].All(b=>b==0))Missing.Add(c);
-                        Glyphs[c]=rendered.Glyphs[c];
+                        Glyphs[code] = rendered.Glyphs[code];
+                        if (code != 0x00b7 && (code > ushort.MaxValue || rendered.MissingCodepoints.Contains((ushort)code)))
+                            Missing.Add(code);
                     }
                 }
-                finally{SelectObject(dc,previous);DeleteObject(handle);graphics.ReleaseHdc(dc);}
             }
             byte[] Glyph(int c)=>Glyphs[Missing.Contains(c)?0x25a1:c];
             int Next(int c,int x,bool list)
@@ -112,6 +126,34 @@ public static class FcTitleRenderer
             var result=new FcTitleBitmap(listPixels,detailPixels,string.Concat(allCodes.Where(Missing.Contains).Distinct().Select(char.ConvertFromUtf32)),scrollPixels,scrollWidth,name);
             if(Titles.Count>=512)Titles.Clear();
             Titles[name]=result;return result;
+        }
+    }
+
+    private static void CacheOutlineGlyphs(string path, int[] needed, GbcFontGlyphCacheResult rendered)
+    {
+        using var fonts = new PrivateFontCollection();
+        fonts.AddFontFile(path);
+        using var font = new Font(fonts.Families[0], GlyphPixels, FontStyle.Regular, GraphicsUnit.Pixel);
+        using var bitmap = new Bitmap(GlyphPixels, GlyphPixels);
+        using var graphics = Graphics.FromImage(bitmap);
+        IntPtr dc = graphics.GetHdc(), handle = font.ToHfont(), previous = SelectObject(dc, handle);
+        try
+        {
+            ushort[] index = new ushort[1];
+            foreach (int code in needed)
+            {
+                bool supported = code == 0x00b7 || (code <= ushort.MaxValue &&
+                    GetGlyphIndicesW(dc, char.ConvertFromUtf32(code), 1, index, 1) != uint.MaxValue && index[0] != 0xffff);
+                var glyph = rendered.Glyphs[code];
+                if (!supported || code != 32 && glyph.All(b => b == 0)) Missing.Add(code);
+                Glyphs[code] = glyph;
+            }
+        }
+        finally
+        {
+            SelectObject(dc, previous);
+            DeleteObject(handle);
+            graphics.ReleaseHdc(dc);
         }
     }
 

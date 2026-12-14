@@ -1,4 +1,5 @@
 using ChisFlashWaterClient.Services;
+using GbaMultiMenuBuilder.Services;
 
 namespace ChisFlashWaterClient;
 
@@ -19,8 +20,8 @@ public sealed class DetectedNorGameInfo
 {
     public int StartBucket { get; set; }
     public int EndBucket { get; set; }
-    public uint StartAddress => (uint)(StartBucket * WaterCartScanner.BucketSizeBytes);
-    public uint EndAddress => (uint)(((EndBucket + 1) * WaterCartScanner.BucketSizeBytes) - 1);
+    public uint StartAddress => (uint)(StartBucket * WaterLinkLayout.BucketBytes);
+    public uint EndAddress => (uint)(((EndBucket + 1) * WaterLinkLayout.BucketBytes) - 1);
     public string Title { get; set; } = string.Empty;
     public string GameCode { get; set; } = string.Empty;
     internal int GameBoyRomTitleCapacity { get; init; } = 11;
@@ -296,8 +297,8 @@ public sealed class WaterCartEntry
         }
     }
 
-    public uint StartAddress => (uint)(StartBucket * WaterCartScanner.BucketSizeBytes);
-    public uint EndAddress => (uint)(((EndBucket + 1) * WaterCartScanner.BucketSizeBytes) - 1);
+    public uint StartAddress => (uint)(StartBucket * WaterLinkLayout.BucketBytes);
+    public uint EndAddress => (uint)(((EndBucket + 1) * WaterLinkLayout.BucketBytes) - 1);
     public int LogicalBucketCount => WlRecord?.LogicalBucketCount ?? Math.Max(1, PhysicalBuckets.Count);
     public bool CanDelete => EntrySlot >= 0 && !IsMenu && (FoundInMenuConfig || FoundInWlMapping || RomOffsetBankOverride >= 0);
 
@@ -423,6 +424,7 @@ public sealed class WaterCartScanResult
 
     public bool IsNorProbeOnly { get; set; }
     public bool HasGbaHeaderScan { get; set; }
+    internal bool Has01GSaveBackup { get; set; }
     public bool IsChm1 { get; set; }
     public string? StandardWaterLinkId { get; set; }
     public bool IsChwq { get; set; }

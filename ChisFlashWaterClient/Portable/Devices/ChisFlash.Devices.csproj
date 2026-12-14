@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <ClientRoot>../../</ClientRoot>
+  </PropertyGroup>
+  <Import Project="../SharedSources.props" />
+  <ItemGroup>
+    <ProjectReference Include="../Core/ChisFlash.Core.csproj" />
+    <PackageReference Include="System.IO.Ports" Version="9.0.4" />
+    <PackageReference Include="System.Management" Version="9.0.4" />
+    <Compile Include="@(DeviceSource)" />
+    <EmbeddedResource Include="../../Assets/gba-cart-dumper_mb.gba;../../Assets/gba-switch-to-gbc_mb.gba;../../Assets/gbc-agent.bin"
+                      LogicalName="ChisFlashWaterClient.%(Filename)%(Extension)" />
+    <InternalsVisibleTo Include="ChisFlashWaterClient" />
+    <InternalsVisibleTo Include="ChisFlash.Desktop" />
+    <InternalsVisibleTo Include="ChisFlash.PortableChecks" />
+  </ItemGroup>
+</Project>

@@ -18,24 +18,21 @@ public partial class Form1
     private string gbaSingleRomPath = string.Empty;
     private bool updatingGbaMenuDraft;
     private bool appendingGbaListGames;
-    private Button? gbaAddMenuArrow;
-    private ToolStripMenuItem? gbaAddMenuCommand;
+    private Button? gbaMenuButton;
+    private string AddMenuButtonText => ShellText("添加菜单", "Add Menu");
+    private string ReplaceMenuButtonText => ShellText("替换菜单", "Replace Menu");
 
-    private void BuildGbaAddMenuArrow(FlowLayoutPanel toolbar)
+    private void BuildGbaMenuButton(FlowLayoutPanel toolbar)
     {
-        gbaAddMenuArrow = CreateHeaderButton("▾", 30);
-        gbaAddMenuArrow.Margin = new Padding(0, 4, 4, 4);
-        var dropdown = new ContextMenuStrip(components);
-        gbaAddMenuCommand = new ToolStripMenuItem();
-        gbaAddMenuCommand.Click += async (_, _) => await RunUiActionSafelyAsync(async () =>
+        gbaMenuButton = CreateHeaderButton(AddMenuButtonText, buttonQueueAdd.MinimumSize.Width);
+        gbaMenuButton.Margin = new Padding(0, 4, 4, 4);
+        gbaMenuButton.Click += async (_, _) => await RunUiActionSafelyAsync(async () =>
         {
             if (IsMbc5MaxMode()) await SelectMbc5SlotFilesAsync(0);
             else if (IsGbcFreeWorkspace()) SelectGbcFreeMenu();
             else await SelectGbaMenuAsync();
         });
-        dropdown.Items.Add(gbaAddMenuCommand);
-        gbaAddMenuArrow.Click += (_, _) => dropdown.Show(gbaAddMenuArrow, 0, gbaAddMenuArrow.Height);
-        toolbar.Controls.Add(gbaAddMenuArrow);
+        toolbar.Controls.Add(gbaMenuButton);
     }
 
     private async Task SelectGbaListSlotAsync()

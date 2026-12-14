@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <ApplicationIcon>../../Assets/ChisFlash-Cartridge.ico</ApplicationIcon>
+    <Builder>../../../GbaMultiMenuBuilder</Builder>
+    <AvaloniaVersion>11.3.23</AvaloniaVersion>
+    <VersionPrefix>2.0.46</VersionPrefix>
+    <ClientRevision>42</ClientRevision>
+    <VersionSuffix>beta.$(ClientRevision)</VersionSuffix>
+    <FileVersion>$(VersionPrefix).$(ClientRevision)</FileVersion>
+    <InformationalVersion>2.046 r$(ClientRevision) Beta</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <ApplicationTitle>ChisFlash Water</ApplicationTitle>
+    <DefineConstants>$(DefineConstants);CHIS_PORTABLE</DefineConstants>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Core/ChisFlash.Core.csproj" />
+    <ProjectReference Include="../Devices/ChisFlash.Devices.csproj" />
+    <ProjectReference Include="../SourceBridge/ChisFlash.SourceBridge.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="$(AvaloniaVersion)" />
+    <InternalsVisibleTo Include="ChisFlash.DesktopChecks" />
+    <AvaloniaResource Include="../../Assets/ChisFlash-Cartridge.ico" Link="Assets/ChisFlash-Cartridge.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../Water*.cs" Exclude="../../WaterDeviceProtocol.cs;../../WaterWlMappingCodec.cs" />
+    <Compile Include="../../GbaCoverCatalog.cs" />
+    <Compile Include="../../GbaCardWritePlan.cs;../../GbaHeadRelocation.cs;../../GbaWorkspaceClearPlan.cs;../../GbaCartridgeProfiles.cs" />
+    <Compile Include="../../GbaMenuFirstScreenPreviewCodec.cs;../../GbaMenuRomService.cs;../../GbaRomHeaderTitle.cs;../../Chm1MenuBuilder.cs;../../Services/GbaMenuSync.cs" />
+    <Compile Include="../../Imported/*.cs" Exclude="../../Imported/SramPatchService.cs" />
+    <Compile Include="$(Builder)/Models/Build*.cs;$(Builder)/Models/ConfigPreviewReport.cs;$(Builder)/Models/DetectedSaveType*.cs" />
+    <Compile Include="$(Builder)/Models/FlashCartMode.cs;$(Builder)/Models/GbaMenuType.cs;$(Builder)/Models/MenuPreviewModel.cs" />
+    <Compile Include="$(Builder)/Services/CompilationBuilder.cs;$(Builder)/Services/GbaCoverCatalog.cs;$(Builder)/Services/RomArchiveImportService.cs" />
+    <Compile Include="$(Builder)/Services/GbcMenuLayerBuilder.cs;$(Builder)/Services/GbcBackgroundImageEncoder.cs" />
+    <AdditionalFiles Include="$(Builder)/Services/GbaMenuCoverPackBuilder.cs;../../GbaMenuCoverPackBuilder.cs" />
+    <Compile Include="$(Builder)/Md/*.cs;$(Builder)/Snes/*.cs" />
+    <Compile Include="$(Builder)/Fc/*.cs" Exclude="$(Builder)/Fc/FcConfigurationDialog.cs;$(Builder)/Fc/ModeAlignedComboBox.cs;$(Builder)/Fc/FcWorkspaceControl.cs;$(Builder)/Fc/FcTitleRenderer.cs" />
+    <EmbeddedResource Include="$(Builder)/Fc/MesenNesDB.csv" LogicalName="ChisFlash.Fc.MesenNesDB" />
+    <AdditionalFiles Include="$(Builder)/Services/GbcFontService.cs;$(Builder)/Fc/FcTitleRenderer.cs;WorkflowMembers.txt" />
+    <AdditionalFiles Include="../../Form1*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="../../Assets/menu*.gb;../../Assets/menu*.gba;../../Assets/batteryless_payload*.bin" Link="Assets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../Assets/lk_multimenu.gba" Link="Assets/lk_multimenu.gba" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../Assets/wl_magic_menu.gba" Link="Assets/wl_magic_menu.gba" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../Assets/GB-Link-NOTICE.txt;$(Builder)/Fc/Mesen-LICENSE" Link="LICENSES/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../LICENSES/GBA-menu-GPL-3.0.txt" Link="LICENSES/GBA-menu-GPL-3.0.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../LICENSES/Fusion-Pixel-OFL-1.1.txt" Link="LICENSES/Fusion-Pixel-OFL-1.1.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="IncludeDotnetNotices" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(SelfContained)' == 'true'">
+    <ItemGroup>
+      <_Runtime Include="@(ResolvedRuntimePack)" Condition="'%(FrameworkName)' == 'Microsoft.NETCore.App'" />
+      <ResolvedFileToPublish Include="@(_Runtime->'%(PackageDirectory)/LICENSE.TXT')" RelativePath="LICENSES/dotnet-runtime-LICENSE.txt" ExcludeFromSingleFile="true" />
+      <ResolvedFileToPublish Include="@(_Runtime->'%(PackageDirectory)/THIRD-PARTY-NOTICES.TXT')" RelativePath="LICENSES/dotnet-runtime-THIRD-PARTY-NOTICES.txt" ExcludeFromSingleFile="true" />
+    </ItemGroup>
+  </Target>
+  <Target Name="CreateExternalAssetFolders" AfterTargets="Publish">
+    <MakeDir Directories="$(PublishDir)/covers;$(PublishDir)/Assets/Fonts" />
+  </Target>
+</Project>

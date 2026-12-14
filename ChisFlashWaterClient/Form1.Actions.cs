@@ -311,7 +311,8 @@ public partial class Form1
 
     private async Task ApplyQueueActionAsync()
     {
-        if (gbaDraftMenu is not null && !ReferenceEquals(gbaAcknowledgedMenuOverwrite, currentScanResult) &&
+        if (SupportsGbaCardMode() && HasGbaListMenu() && gbaDraftMenu is not null &&
+            !ReferenceEquals(gbaAcknowledgedMenuOverwrite, currentScanResult) &&
             GetSingleGameAtRisk() is { } head)
         {
             var scan = currentScanResult;
@@ -700,6 +701,16 @@ public partial class Form1
 
     private async Task ExportSelectedEntrySaveAsync()
     {
+        if (SelectedEmbeddedDCardSave() is { EmbeddedDCardSave: { } embedded } pending)
+        {
+            using var embeddedDialog = CreateSaveExportDialog(Path.GetFileNameWithoutExtension(pending.FileName),
+                ShellText("ROM 内嵌存档", "Embedded ROM save"));
+            if (embeddedDialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(embeddedDialog.FileName)) return;
+            File.WriteAllBytes(embeddedDialog.FileName, embedded);
+            AppendLog(Tf("log", "export_selected_save_done", "Save exported successfully: {0}", embeddedDialog.FileName));
+            return;
+        }
+
         SelectedSaveTargetInfo? target = await ResolveSaveTransferTargetAsync(importing: false);
         if (target is null) return;
 
@@ -721,15 +732,7 @@ public partial class Form1
             return;
         }
 
-        using var dialog = new SaveFileDialog
-        {
-            Title = T("dialog", "export_save_title", "Export Save") + " · " + target.SourceDescription,
-            FileName = $"{SanitizeSaveFileName(title)}.sav",
-            Filter = T("dialog", "export_chip_save_filter", "Save File (*.sav)|*.sav|All files (*.*)|*.*"),
-            AddExtension = true,
-            DefaultExt = "sav",
-            OverwritePrompt = true,
-        };
+        using var dialog = CreateSaveExportDialog(title, target.SourceDescription);
 
         if (dialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(dialog.FileName))
         {
@@ -758,6 +761,16 @@ public partial class Form1
             SetBusy(false, T("status", "export_chip_save_failed", "Chip save export failed"));
         }
     }
+
+    private SaveFileDialog CreateSaveExportDialog(string title, string source) => new()
+    {
+        Title = T("dialog", "export_save_title", "Export Save") + " · " + source,
+        FileName = $"{SanitizeSaveFileName(title)}.sav",
+        Filter = T("dialog", "export_chip_save_filter", "Save File (*.sav)|*.sav|All files (*.*)|*.*"),
+        AddExtension = true,
+        DefaultExt = "sav",
+        OverwritePrompt = true,
+    };
 
     private async Task ImportSelectedEntrySaveAsync()
     {
@@ -2451,7 +2464,7 @@ public partial class Form1
         }
     }
 
-    private byte[] ReadBeggarChipSave(WaterDeviceProtocol protocol, int saveSizeBytes, bool useForRomBankRestore = false,
+    private byte[] ReadBeggarChipSave(WaterDeviceProtocol protocol, int saveSizeBytes,
         CancellationToken cancellationToken = default)
     {
         byte[] data = new byte[saveSizeBytes];
@@ -2459,7 +2472,6 @@ public partial class Form1
         int totalBanks = saveSizeBytes > bankSizeBytes ? 2 : 1;
         int offset = 0;
 
-        bool complete = false;
         try
         {
             for (int bank = 0; bank < totalBanks; bank++)
@@ -2488,12 +2500,10 @@ public partial class Form1
                 Buffer.BlockCopy(bankData, 0, data, offset, currentBankSize);
                 offset += currentBankSize;
             }
-            complete = true;
         }
         finally
         {
-            if (TrySwitchBeggarSramBank(protocol, 0) && complete && useForRomBankRestore)
-                protocol.BankSaveRestore?.UseExportedBankZero(data);
+            TrySwitchBeggarSramBank(protocol, 0);
         }
 
         return data;
@@ -6341,9 +6351,12 @@ public partial class Form1
         bool emitLogs,
         CancellationToken cancellationToken,
         ref int selectedBucket,
-        bool directLegacyAddress = false)
+        bool directLegacyAddress = false,
+        bool originalBeggarWindow = false)
     {
         bool usesLegacyBanks = programmerKind == ProgrammerKind.BeggarLegacy && !directLegacyAddress;
+        // 原版普通合卡以 32 MiB 选窗，F4 携带完整字节地址。选窗缓存始终使用 4 MiB 块号。
+        int windowBytes = WaterCartScanner.BucketSizeBytes * (originalBeggarWindow ? 8 : 1);
         for (int offset = 0; offset < sectorData.Length;)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -6362,9 +6375,10 @@ public partial class Form1
 
             if (usesLegacyBanks)
             {
-                int bucket = (int)(absoluteAddress / WaterCartScanner.BucketSizeBytes);
-                writeAddress %= (uint)WaterCartScanner.BucketSizeBytes;
-                length = Math.Min(length, WaterCartScanner.BucketSizeBytes - (int)writeAddress);
+                uint localAddress = absoluteAddress % (uint)windowBytes;
+                int bucket = (int)((absoluteAddress - localAddress) / WaterCartScanner.BucketSizeBytes);
+                if (!originalBeggarWindow) writeAddress = localAddress;
+                length = Math.Min(length, windowBytes - (int)localAddress);
                 if (!TrySelectLegacyBeggarBucket(protocol, bucket, ref selectedBucket))
                     throw WriteFailure(absoluteAddress, offset, length);
             }

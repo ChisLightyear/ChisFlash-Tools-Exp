@@ -1,3 +1,5 @@
+using GbaMultiMenuBuilder.Services;
+
 namespace ChisFlashWaterClient.Services;
 
 /// <summary>根据实际读写函数识别常见 SRAM 转换，不以残留 SDK 标签代替代码证据。</summary>
@@ -64,6 +66,9 @@ public static class GbaSaveCodeAnalyzer
 
         // 无标签的 FLASH1M 改版仍可能保留完整的原版换页和 ID 查询函数。
         int native = Paired(rom, FlashBank, FlashId);
+        if (native >= 0 && SramPatchService.DetectFlash1MDriver(rom) is { } driver)
+            return new(DetectedSaveTypeKind.Flash1M, driver) { SizeBytes = 0x20000, CodeEvidence = "FLASH1M_SDK_DRIVER" };
+
         return native >= 0
             ? new(DetectedSaveTypeKind.Flash, null) { CodeEvidence = "FLASH_BANK_AND_ID" }
             : null;

@@ -10,11 +10,14 @@ public static class AppConfigService
     private const string ReleaseNotesSection = "release_notes";
     private const string FixedSlotMenusSection = "fixed_slot_menus";
 
-#if CLIENT_SINGLE_EXE
-    internal static string ConfigPath => Path.Combine(
+    private static string UserConfigPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChisFlashWaterClient", ConfigFileName);
+#if CLIENT_SINGLE_EXE
+    internal static string ConfigPath => UserConfigPath;
 #else
-    internal static string ConfigPath => Path.Combine(AppContext.BaseDirectory, ConfigFileName);
+    internal static string ConfigPath => OperatingSystem.IsWindows()
+        ? Path.Combine(AppContext.BaseDirectory, ConfigFileName)
+        : UserConfigPath;
 #endif
 
     public static string LoadLastProgrammerPort() => IniDocument.Load(ConfigPath).Get(UiSection, "last_programmer_port", string.Empty);

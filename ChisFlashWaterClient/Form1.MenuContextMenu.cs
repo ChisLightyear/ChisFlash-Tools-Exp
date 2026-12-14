@@ -12,7 +12,7 @@ public partial class Form1
         row.Cells["GbcDedicatedSave"].ReadOnly = true;
 
         var titleCell = row.Cells["Title"];
-        string hint = menu is null ? (IsMbc5FixedSlotMode() ? ShellText("添加菜单", "Add Menu") : MenuRowContextHint) :
+        string hint = menu is null ? (IsMbc5FixedSlotMode() ? AddMenuButtonText : MenuRowContextHint) :
             ShellText("双击改 ROM 头标题，右键替换菜单", "Double-click to rename the ROM header. Right-click to replace the menu.");
         titleCell.ToolTipText = string.IsNullOrEmpty(titleCell.ToolTipText) ? hint : hint + "\n" + titleCell.ToolTipText;
         if (menu is Mbc5SlotContent fixedMenu)
@@ -40,8 +40,7 @@ public partial class Form1
         menuRowContextMenu.Items.Add(changeMenu);
         menuRowContextMenu.Opening += (_, _) =>
         {
-            changeMenu.Text = IsMbc5FixedSlotMode() && !ActiveMbc5Layout.HasMenu
-                ? ShellText("添加菜单", "Add Menu") : ShellText("替换菜单", "Replace Menu");
+            changeMenu.Text = IsMbc5FixedSlotMode() && !ActiveMbc5Layout.HasMenu ? AddMenuButtonText : ReplaceMenuButtonText;
             changeMenu.Enabled = !isBusy && !isAnalyzingQueueImports &&
                 (IsSelectedGbaMenuRow() || IsSelectedGbcFreeMenuRow() || IsMbc5FixedSlotMode() && SelectedMbc5Slot() == 0);
         };

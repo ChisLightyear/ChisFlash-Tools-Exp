@@ -4,8 +4,68 @@ using ChisFlashWaterClient.Programmers;
 
 namespace ChisFlashWaterClient;
 
-public partial class Form1
+public static partial class ProgrammerPorts
 {
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    internal static IEnumerable<ProgrammerPort> EnumerateWindows(Func<string, ProgrammerModule?>? identifyCh340)
+    {
+        using var searcher = new ManagementObjectSearcher("SELECT * FROM Win32_PnPEntity WHERE Caption LIKE '%(COM%'");
+        using var devices = searcher.Get();
+        foreach (ManagementObject device in devices)
+        using (device)
+        {
+            string caption = device["Caption"]?.ToString() ?? string.Empty;
+            string name = device["Name"]?.ToString() ?? string.Empty;
+            string pnpDeviceId = device["PNPDeviceID"]?.ToString() ?? string.Empty;
+
+            string? portName = ExtractComPortName(caption) ?? ExtractComPortName(name);
+            if (string.IsNullOrWhiteSpace(portName))
+            {
+                continue;
+            }
+
+            string productName = ProgrammerModules.NeedsUsbProductName(pnpDeviceId)
+                ? ReadUsbProductName(device, pnpDeviceId)
+                : string.Empty;
+            var module = ProgrammerModules.Resolve(pnpDeviceId, productName);
+            DateTime? arrival = null;
+            if (identifyCh340 is not null && Ch340Programmer.MatchesUsbId(pnpDeviceId))
+            {
+                module = identifyCh340(portName);
+                if (module is not null) arrival = ReadUsbLastArrival(device);
+            }
+            yield return new ProgrammerPort(portName, pnpDeviceId, productName, string.IsNullOrWhiteSpace(caption) ? name : caption)
+            {
+                Module = module,
+                UsbLastArrival = arrival,
+            };
+        }
+    }
+
+    private static string? ExtractComPortName(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        int start = text.IndexOf("(COM", StringComparison.OrdinalIgnoreCase);
+        if (start < 0)
+        {
+            return null;
+        }
+
+        start += 1;
+        int end = text.IndexOf(')', start);
+        if (end <= start)
+        {
+            return null;
+        }
+
+        return text[start..end].Trim();
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static DateTime? ReadUsbLastArrival(ManagementObject device)
     {
         try
@@ -31,6 +91,7 @@ public partial class Form1
         }
     }
 
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static string ReadUsbProductName(ManagementObject device, string pnpDeviceId)
     {
         var identity = ReadUsbDeviceProperties(device);
@@ -53,6 +114,7 @@ public partial class Form1
         return result;
     }
 
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static (string? ProductName, string? ParentId) ReadUsbDeviceProperties(ManagementObject device)
     {
         try
@@ -85,6 +147,7 @@ public partial class Form1
         }
     }
 
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static (string? ProductName, string? ParentId) ReadParentUsbDeviceProperties(string pnpDeviceId)
     {
         try

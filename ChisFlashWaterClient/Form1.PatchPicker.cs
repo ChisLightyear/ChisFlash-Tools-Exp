@@ -1,3 +1,5 @@
+using ChisFlashWaterClient.Services;
+
 namespace ChisFlashWaterClient;
 
 public partial class Form1
@@ -15,21 +17,29 @@ public partial class Form1
             FileName = Path.GetFileName(file), FileSizeBytes = bytes.Length, SaveTypeInfo = save,
             SramPatchTargetIdentifier = target, AppliedSramPatchIdentifier = applied,
             ApplySramPatch = ShouldApplySramPatch(save, target, applied, inspection),
+            CanApplyFlashPatch = GbaFlashSavePatchService.CanPrepare(bytes),
+            EmbeddedDCardSave = GbaFlashSavePatchService.ExportEmbeddedDCardSave(bytes),
             PreparedBatterylessInspection = inspection
         };
-        return SetSinglePatchDefaults(item);
+        return SetSramPatchDefaults(item, defaultWhenUnspecified: false);
     }
 
-    private static PendingRomImportItem SetSinglePatchDefaults(PendingRomImportItem item)
+    private static PendingRomImportItem SetSramPatchDefaults(PendingRomImportItem item, bool defaultWhenUnspecified)
     {
-        // 单卡保持原有的原 ROM 默认值，各卡型分别记住手动勾选。
+        // 各卡型独立采用默认值并记住手动勾选。
+        if (!item.ApplySramPatch) return item;
         foreach (var mode in Enum.GetValues<BurnProfileMode>())
         {
-            if (item.ApplySramPatch) item.SkipSramFor.Add(mode);
-            if (UsesBatterylessPatch(mode)) item.SkipBatterylessFor.Add(mode);
+            if (!(GbaCartridgeProfiles.Find(mode)?.DefaultSramPatch ?? defaultWhenUnspecified))
+                item.SkipSramFor.Add(mode);
+            else
+                item.SkipSramFor.Remove(mode);
         }
         return item;
     }
+
+    private bool GetDefaultWaitcntPatch(BurnProfileMode mode) =>
+        GbaCartridgeProfiles.Find(mode)?.DefaultWaitcntPatch ?? defaultWaitcntPatchEnabled;
 
     private async Task<byte[]> PrepareSelectedGamePatchesAsync(PendingRomImportItem item, byte[] source,
         WaterCartScanResult? scan, bool waitcnt)
@@ -110,6 +120,10 @@ public partial class Form1
             item.ApplySramPatch && !large, sram && !large);
         var banked = AddOption(GbaCardText("patch_sram_1m", "1 Mbit 专用 SRAM 补丁", "1 Mbit SRAM patch"),
             item.ApplySramPatch && large, sram && large);
+        bool flashSupported = item.CanApplyFlashPatch &&
+            GbaCartridgeProfiles.Find(mode)?.DefaultPatches.HasFlag(GbaRomPatch.Flash) == true;
+        var flash = AddOption(GbaCardText("patch_flash_save", "FLASH 存档补丁", "FLASH save patch"),
+            flashSupported, item.WantsFlash(mode));
         var inspection = GetBatterylessInspection(item);
         bool batterySupported = UsesBatterylessPatch(mode) && !inspection.AlreadyPatched && inspection.CanInstallPayload &&
             item.SaveTypeInfo.Kind != DetectedSaveTypeKind.None &&
@@ -128,8 +142,21 @@ public partial class Form1
         applicable.Click += (_, _) =>
         {
             if (applicable.Checked) item.SkipSramFor.Remove(mode); else item.SkipSramFor.Add(mode);
-            battery.Enabled = batterySupported && applicable.Checked;
+            flash.Checked = item.WantsFlash(mode);
+            battery.Enabled = batterySupported && (!item.ApplySramPatch || applicable.Checked);
             battery.Checked = batterySupported && item.WantsBatteryless(mode);
+            UpdateRow();
+        };
+        flash.Click += (_, _) =>
+        {
+            if (flash.Checked)
+            {
+                item.SkipFlashFor.Remove(mode);
+                if (item.ApplySramPatch) item.SkipSramFor.Add(mode);
+                applicable.Checked = false;
+            }
+            else
+                item.SkipFlashFor.Add(mode);
             UpdateRow();
         };
         battery.Click += (_, _) =>

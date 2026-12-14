@@ -7,7 +7,13 @@ internal sealed class BeggarProgrammer() : ProgrammerModule(
 {
     internal static readonly UsbProgrammerId UsbId = new("0483", "0721");
 
-    internal override bool Matches(string? pnpDeviceId, string? productName) => UsbId.Matches(pnpDeviceId);
+    internal override bool Matches(string? pnpDeviceId, string? productName)
+    {
+        string? name = productName?.Trim();
+        return UsbId.Matches(pnpDeviceId) &&
+            (string.Equals(name, "GBA Burner for ChisFlash", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(name, "ChisFlash Beggar", StringComparison.OrdinalIgnoreCase));
+    }
 
     internal override string DisplayName(string? pnpDeviceId) =>
         ClientText.T("value", "programmer_beggar", "chisburner");

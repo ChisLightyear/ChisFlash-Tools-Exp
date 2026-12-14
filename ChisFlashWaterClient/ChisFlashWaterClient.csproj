@@ -43,6 +43,9 @@
   </Target>
 
   <ItemGroup>
+    <Compile Remove="Portable/**/*.cs" />
+    <Compile Include="Portable/Devices/*.cs" />
+    <EmbeddedResource Include="Assets\flash_*patch.bin" LogicalName="ChisFlashWaterClient.%(Filename)%(Extension)" />
     <Compile Remove="_build_*/**/*.cs" />
     <Compile Remove="_verify_*/**/*.cs" />
     <Compile Remove="_codex_build_*/**/*.cs" />

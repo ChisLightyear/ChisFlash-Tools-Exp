@@ -74,6 +74,7 @@ public partial class Form1 : DpiAwareForm
         ProgrammerModule? DetectedModule, DateTime? UsbLastArrival, string? SystemName)
     {
         public ProgrammerModule? ManualModule { get; init; }
+        public string? FirmwareVersion { get; init; }
         public ProgrammerModule? Module => ManualModule ?? DetectedModule;
         public ProgrammerKind Kind => Module?.Workflow switch
         {
@@ -86,6 +87,8 @@ public partial class Form1 : DpiAwareForm
         public override string ToString()
         {
             string suffix = $"({PortName})";
+            if (FirmwareVersion is not null)
+                suffix += $" · {FirmwareVersion}";
             if (DetectedModule is { } detected)
                 return $"{detected.DisplayName(PnpDeviceId)} {suffix}";
             if (string.IsNullOrWhiteSpace(SystemName))
@@ -129,9 +132,15 @@ public partial class Form1 : DpiAwareForm
         public string SramPatchTargetIdentifier { get; init; } = string.Empty;
         public string AppliedSramPatchIdentifier { get; init; } = string.Empty;
         public bool ApplySramPatch { get; init; }
+        public bool CanApplyFlashPatch { get; init; }
+        public byte[]? EmbeddedDCardSave { get; init; }
         public HashSet<BurnProfileMode> SkipSramFor { get; } = [];
+        public HashSet<BurnProfileMode> SkipFlashFor { get; } = [];
         public HashSet<BurnProfileMode> SkipBatterylessFor { get; } = [];
         public bool WantsSram(BurnProfileMode mode) => ApplySramPatch && !SkipSramFor.Contains(mode);
+        public bool WantsFlash(BurnProfileMode mode) => CanApplyFlashPatch && !WantsSram(mode) &&
+            !SkipFlashFor.Contains(mode) &&
+            GbaCartridgeProfiles.Find(mode)?.DefaultPatches.HasFlag(GbaRomPatch.Flash) == true;
         public bool WantsBatteryless(BurnProfileMode mode) =>
             UsesBatterylessPatch(mode) && !SkipBatterylessFor.Contains(mode) && !SkipSramFor.Contains(mode);
         public bool ApplyWaitcntPatch { get; set; }
@@ -262,6 +271,12 @@ public partial class Form1 : DpiAwareForm
     private ComboBox comboBoxGbaMenu = null!;
     private GbcMenuLanguageMode selectedGbcMenuLanguage;
     private string? selectedGbcFontName;
+
+    private void SelectGbcFont(string name)
+    {
+        selectedGbcFontName = name;
+        GbaMultiMenuBuilder.Fc.FcTitleRenderer.PreferredFontName = name;
+    }
     private Label labelNorIdValue = null!;
     private Label labelChipNameValue = null!;
     private Label labelCapacityValue = null!;
@@ -311,8 +326,8 @@ public partial class Form1 : DpiAwareForm
         language = ClientLanguageService.Load();
         LocalizedText.Initialize(language);
         selectedGbcMenuLanguage = ParseGbcMenuLanguageMode(ClientAppConfigService.LoadGbcMenuLanguage());
-        selectedGbcFontName = GbcFontService.NormalizeBuiltInFontName(ClientAppConfigService.LoadGbcFontName())
-            ?? GbcFontService.GetDefaultBuiltInFontFileName();
+        SelectGbcFont(GbcFontService.NormalizeBuiltInFontName(ClientAppConfigService.LoadGbcFontName())
+            ?? GbcFontService.GetDefaultBuiltInFontFileName());
 
         InitializeComponent();
         if(initializeSession)DeleteLegacyWorkspaceRecoveryFile();
@@ -502,7 +517,8 @@ public partial class Form1 : DpiAwareForm
     private string? GetSelectedGbcFontName() => selectedGbcFontName;
 
     private string? ResolveSelectedGbcFontPath() =>
-        IsSelectedGbcMenuChinese() ? GbcFontService.FindFontPath(selectedGbcFontName) : null;
+        IsSelectedGbcMenuChinese() ? GbcFontService.FindFontPath(selectedGbcFontName) ??
+            GbcFontService.GetBuiltInFontOptions().FirstOrDefault()?.FullPath : null;
 
     // Current MAX/MBCX menus do not consume the encoded background section.
     private static string? ResolveSelectedGbcBackgroundPath() => null;
@@ -680,7 +696,7 @@ public partial class Form1 : DpiAwareForm
 
         return string.IsNullOrWhiteSpace(info.Identifier)
             ? baseText
-            : info.IsSramPatched
+            : info.IsSramPatched || info.CodeEvidence is GbaFlashSavePatchService.EepromFlashCode or GbaFlashSavePatchService.SramFlashCode
                 ? $"{baseText} ({T("value", "save_converted_from", "converted from")} {info.Identifier})"
                 : $"{baseText} ({info.Identifier})";
     }
@@ -790,7 +806,8 @@ public partial class Form1 : DpiAwareForm
         string appliedPatchIdentifier,
         BatterylessPatchInspection batterylessInspection)
     {
-        if (HasPreparedSavePatch(patchTargetIdentifier, appliedPatchIdentifier, batterylessInspection))
+        if (info.CodeEvidence is GbaFlashSavePatchService.EepromFlashCode or GbaFlashSavePatchService.SramFlashCode ||
+            HasPreparedSavePatch(patchTargetIdentifier, appliedPatchIdentifier, batterylessInspection))
         {
             return false;
         }
@@ -817,6 +834,17 @@ public partial class Form1 : DpiAwareForm
         if(item.FcRom is not null)return item.FcRom.CanPack?ClientText.Tf("client", "nes_select_mode", "NES · Mapper {0}; select NES mode", item.FcRom.Mapper):"NES · "+item.FcRom.Error;
         if(item.MdRom is not null)return GbaMultiMenuBuilder.Md.MdRomImportService.ImportStatus(item.MdRom,item.MdReadError);
         BurnProfileMode burnProfileMode = GetSelectedBurnProfileMode();
+        if (item.SaveTypeInfo.CodeEvidence == GbaFlashSavePatchService.EepromFlashCode)
+            return GbaCardText("patch_flash_eeprom_applied", "EEPROM → FLASH（已转换）", "EEPROM → FLASH (converted)");
+        if (item.SaveTypeInfo.CodeEvidence == GbaFlashSavePatchService.SramFlashCode)
+            return GbaCardText("patch_flash_sram_applied", "SRAM → FLASH（已转换）", "SRAM → FLASH (converted)");
+        if (item.WantsFlash(burnProfileMode))
+            return item.SaveTypeInfo.Kind switch
+            {
+                DetectedSaveTypeKind.Eeprom => GbaCardText("patch_flash_eeprom_selected", "EEPROM → FLASH", "EEPROM → FLASH"),
+                DetectedSaveTypeKind.Sram => GbaCardText("patch_flash_sram_selected", "SRAM → FLASH", "SRAM → FLASH"),
+                _ => GbaCardText("patch_flash_native_selected", "FLASH 存档适配", "FLASH save adaptation"),
+            };
         BatterylessPatchInspection inspection = GetBatterylessInspection(item);
         bool alreadyPrepared = HasPreparedSavePatch(
             item.SramPatchTargetIdentifier,
@@ -1427,14 +1455,18 @@ public partial class Form1 : DpiAwareForm
 
     private void ConfigureLegacySramRestore(WaterDeviceProtocol protocol, SerialPortEntry entry, bool analyzing)
     {
-        if (!analyzing && string.Equals(lastScannedPortName, protocol.PortName, StringComparison.OrdinalIgnoreCase) && currentScanResult is { } scan &&
-            (scan.IsChwq || scan.StandardWaterLinkId is not null || scan.IsBeggarMaxGbcMode)) return;
+        var scan = !analyzing && string.Equals(lastScannedPortName, protocol.PortName, StringComparison.OrdinalIgnoreCase)
+            ? currentScanResult : null;
+        if (scan is not null && (scan.IsChwq || scan.StandardWaterLinkId is not null || scan.IsBeggarMaxGbcMode)) return;
         string id = string.IsNullOrWhiteSpace(entry.PnpDeviceId) ? entry.PortName : entry.PnpDeviceId;
         string gbLinkHint = entry.Module is GbLinkProgrammer
             ? ShellText("请保持 GBA 开机，拔出再插回卡带即可给卡带重新上电。", "Keep the GBA on. Remove and reinsert the cartridge to power-cycle it.") + "\n\n"
             : string.Empty;
         protocol.BankSaveRestore = new LegacySramRestore(LegacySramRestore.MarkerPath(id),
-            message => ConfirmLegacyRepower(protocol.PortName + "\n\n" + gbLinkHint + message), AppendLog);
+            message => ConfirmLegacyRepower(protocol.PortName + "\n\n" + gbLinkHint + message), AppendLog)
+        {
+            HasScanBackup = scan?.Has01GSaveBackup == true
+        };
     }
 
     protected virtual bool ConfirmLegacyRepower(string message)
@@ -1520,10 +1552,10 @@ public partial class Form1 : DpiAwareForm
     }
 
     private bool IsBatteryPresentForSelectedMode(BurnProfileMode mode) =>
-        mode is BurnProfileMode.BeggarFram or BurnProfileMode.BeggarWithBattery or BurnProfileMode.Chm1;
+        GbaCartridgeProfiles.Find(mode)?.UsesMulticartSaveBattery == true;
 
     private static bool UsesBatterylessPatch(BurnProfileMode mode) =>
-        mode is BurnProfileMode.BeggarNoBattery or BurnProfileMode.Chm1NoBattery;
+        GbaCartridgeProfiles.Find(mode)?.DefaultPatches.HasFlag(GbaRomPatch.Batteryless) == true;
 
     private string GetBurnProfileModeDisplayName(BurnProfileMode mode) =>
         mode switch

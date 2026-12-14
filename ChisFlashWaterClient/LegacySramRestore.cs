@@ -4,12 +4,12 @@ namespace ChisFlashWaterClient;
 
 internal sealed class LegacySramRestoreException(string message, Exception? inner = null) : IOException(message, inner);
 
-// 同一个串口句柄内，从首次选 ROM 页到最后一次 NOR 操作共用一份当前 SRAM 页的原值。
+// 已完整备份的 1.0G 换页后只回零，其他旧卡在同一串口事务内保存并还原 SRAM 原值。
 internal sealed class LegacySramRestore(string marker, Func<string, bool> confirm, Action<string> log)
 {
     private const int RestoreTimeoutMs = 1500;
     private byte[]? original;
-    private byte[]? freshlyExported;
+    internal bool HasScanBackup { get; set; }
     private int selected = -1;
     private bool selectionFailed;
     private bool recordLoaded;
@@ -21,15 +21,12 @@ internal sealed class LegacySramRestore(string marker, Func<string, bool> confir
         return Path.Combine(Path.GetDirectoryName(AppConfigService.ConfigPath)!, "GBA-bank-state", "device-" + name + ".txt");
     }
 
-    internal void UseExportedBankZero(byte[] save) => freshlyExported = save.AsSpan(2, 2).ToArray();
-
     internal void BeforeChangingSavePage()
     {
         // 原页的两字节只能写回原页。NOR 操作与显式 SRAM 换页分属不同事务。
         if (original is not null)
             throw new IOException(LocalizedText.T("updates", "gba_bank_save_page_busy",
                 "Finish the ROM bank operation before changing the SRAM bank."));
-        freshlyExported = null;
     }
 
     internal void RequirePowerConfirmation(bool changingBucket, bool recoveringFromSaveFile = false)
@@ -72,13 +69,14 @@ internal sealed class LegacySramRestore(string marker, Func<string, bool> confir
     {
         if (selectionFailed) return false;
         selectionFailed = true;
-        if (original is null)
+        RequirePowerConfirmation(changingBucket, recoveringFromSaveFile);
+        // 写 C0 或直接回填原值都可能锁页。显式导入存档时仍须先锁在零页。
+        if (original is null && (!HasScanBackup || !changingBucket))
         {
-            RequirePowerConfirmation(changingBucket, recoveringFromSaveFile);
-            byte[] saved = freshlyExported ?? new byte[2];
+            byte[] saved = new byte[2];
             try
             {
-                if (freshlyExported is null && !protocol.TryReadRam(2, saved, timeout < 0 ? RestoreTimeoutMs : timeout))
+                if (!protocol.TryReadRam(2, saved, timeout < 0 ? RestoreTimeoutMs : timeout))
                     throw new IOException(protocol.DescribeLastAckFailure());
                 // 崩溃或拔线后仍可找回原值；保存失败时还没有发出任何换页写命令。
                 Directory.CreateDirectory(Path.GetDirectoryName(marker)!);
@@ -100,9 +98,14 @@ internal sealed class LegacySramRestore(string marker, Func<string, bool> confir
 
     internal void Finish(WaterDeviceProtocol protocol)
     {
-        if (original is not { } saved) return;
+        if (original is not { } saved)
+        {
+            if (HasScanBackup && selected > 0 && !protocol.WriteLegacyRomBucket(0, RestoreTimeoutMs))
+                throw new LegacySramRestoreException(LocalizedText.T("error", "erase_restore_bank_failed",
+                    "Could not restore ROM bank 0.") + " " + protocol.DescribeLastAckFailure());
+            return;
+        }
         original = null;
-        freshlyExported = null;
         recordLoaded = false;
         previous = null;
         selectionFailed = true;

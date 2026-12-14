@@ -1,0 +1,22 @@
+<Project>
+  <!-- 同一份清单决定类库的源文件和桌面工程应排除的文件。 -->
+  <ItemGroup>
+    <CoreSource Include="$(ClientRoot)Models.cs;$(ClientRoot)SaveTypeModels.cs" />
+    <CoreSource Include="$(ClientRoot)WaterWlMappingCodec.cs" />
+    <CoreSource Include="$(ClientRoot)NorChipCatalog.cs;$(ClientRoot)GbcCfiSectorMap.cs;$(ClientRoot)GbcNorIdCatalog.cs" />
+    <CoreSource Include="$(ClientRoot)GbcNorImageWriter.cs;$(ClientRoot)GbcRtcRomValidator.cs" />
+    <CoreSource Include="$(ClientRoot)Mbc5EightMiBLayout.cs;$(ClientRoot)Mbc5EightMiBWriter.cs;$(ClientRoot)Mbc5MaxMenuIdentity.cs" />
+    <CoreSource Include="$(ClientRoot)ChisFlash10Image.cs;$(ClientRoot)LegacyGbaRomWriter.cs" />
+    <CoreSource Include="$(ClientRoot)RomTitlePolicy.cs" />
+    <CoreSource Include="$(ClientRoot)Imported/SramPatchService.cs" />
+    <CoreSource Include="$(ClientRoot)Services/Gba*PatchService*.cs;$(ClientRoot)Services/WaitcntPatchService.cs" />
+    <CoreSource Include="$(ClientRoot)Services/SaveType*.cs;$(ClientRoot)Services/GbaSaveCodeAnalyzer.cs" />
+    <CoreSource Include="$(ClientRoot)Services/AppConfigService.cs;$(ClientRoot)Services/IniDocument.cs" />
+    <CoreSource Include="$(ClientRoot)Services/LanguageService.cs;$(ClientRoot)Services/LocalizedText.cs;$(ClientRoot)Services/UiLanguage.cs" />
+
+    <DeviceSource Include="$(ClientRoot)Programmers/*.cs;$(ClientRoot)WaterDeviceProtocol.cs" />
+    <DeviceSource Include="$(ClientRoot)Form1.DeviceIdentity.cs" Link="ProgrammerPorts.Windows.cs" />
+    <DeviceSource Include="$(ClientRoot)LegacyCommandFraming.cs;$(ClientRoot)LegacySramRestore.cs;$(ClientRoot)LegacyCoverBankWindow.cs" />
+    <DeviceSource Include="$(ClientRoot)GbLink*.cs;$(ClientRoot)LkCartTransport.cs;$(ClientRoot)GbaRomTiming.cs" />
+  </ItemGroup>
+</Project>

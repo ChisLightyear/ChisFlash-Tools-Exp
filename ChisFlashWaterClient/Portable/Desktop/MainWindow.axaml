@@ -1,0 +1,156 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="ChisFlashWaterClient.Desktop.MainWindow" Title="ChisFlash Water"
+        Width="1340" Height="830" MinWidth="1050" MinHeight="680" WindowStartupLocation="CenterScreen"
+        Icon="/Assets/ChisFlash-Cartridge.ico">
+  <Window.Styles>
+    <Style Selector="ListBoxItem">
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Margin" Value="0"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+      <Setter Property="CornerRadius" Value="0"/>
+    </Style>
+    <Style Selector="Grid.cells > TextBlock">
+      <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+      <Setter Property="Margin" Value="0,0,8,0"/>
+      <Setter Property="FontSize" Value="13"/>
+    </Style>
+    <Style Selector="Grid.labels > TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Button.link">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
+      <Setter Property="FontSize" Value="13"/>
+    </Style>
+    <Style Selector="Button#BurnButton:disabled /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource Selection}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Selection}"/>
+      <Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
+      <Setter Property="Opacity" Value="0.75"/>
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto">
+    <Border Background="{DynamicResource Masthead}" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1" Padding="20,9">
+      <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,28,0">
+          <Image Source="/Assets/ChisFlash-Cartridge.ico" Width="38" Height="38" Margin="-3"
+                 Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality"/>
+          <TextBlock Text="ChisFlash" FontSize="20" FontWeight="Bold" LetterSpacing="-0.6"/>
+          <TextBlock Text="Water" Foreground="{DynamicResource AccentInk}" FontSize="19" Margin="-5,0,0,0"/>
+          <TextBlock x:Name="VersionLabel" Classes="field" Margin="0,3,0,0"/>
+        </StackPanel>
+        <Menu x:Name="Commands" Grid.Column="1" Background="Transparent" VerticalAlignment="Center"/>
+        <TextBlock x:Name="ThemeLabel" Grid.Column="2" Classes="field" Margin="0,0,8,0"/>
+        <ComboBox x:Name="ThemePicker" Grid.Column="3" Width="130" Height="32" FontSize="13" Margin="0,0,12,0">
+          <ComboBox.ItemTemplate>
+            <DataTemplate>
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Border Background="{Binding Sample}" Width="20" Height="14" CornerRadius="3" ClipToBounds="True">
+                  <Border Background="{Binding Accent}" Width="8" HorizontalAlignment="Right"/>
+                </Border>
+                <TextBlock Text="{Binding Title}"/>
+              </StackPanel>
+            </DataTemplate>
+          </ComboBox.ItemTemplate>
+        </ComboBox>
+        <ComboBox x:Name="Languages" Grid.Column="4" MinWidth="112" Height="32" FontSize="13"/>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="1" x:Name="Connection" ColumnDefinitions="1.1*,1.2*,Auto,Auto,Auto,Auto" ColumnSpacing="10" Margin="20,14,20,12">
+      <StackPanel Spacing="5"><TextBlock Classes="field" x:Name="PortLabel"/><ComboBox x:Name="Ports"/></StackPanel>
+      <StackPanel Grid.Column="1" Spacing="5"><TextBlock Classes="field" x:Name="ModuleLabel"/><ComboBox x:Name="Modules"/></StackPanel>
+      <Button Grid.Column="2" x:Name="Refresh" VerticalAlignment="Bottom"/>
+      <Button Grid.Column="3" x:Name="Analyze" Classes="guide" VerticalAlignment="Bottom"/>
+      <Button Grid.Column="4" x:Name="Configuration" VerticalAlignment="Bottom"/>
+      <StackPanel Grid.Column="5" Spacing="5"><TextBlock Classes="field" x:Name="ModeLabel"/>
+        <ComboBox x:Name="Modes" Width="115" SelectedIndex="0"><ComboBoxItem Content="GBA"/><ComboBoxItem Content="GB / GBC"/></ComboBox>
+      </StackPanel>
+    </Grid>
+    <Border Grid.Row="2" Classes="card" Margin="20,0,20,14" Padding="18,13">
+      <Grid ColumnDefinitions="1.3*,1.2*,1.1*,1*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="18" RowSpacing="12">
+        <StackPanel Spacing="4"><TextBlock x:Name="CardLabel" Classes="field"/><TextBlock x:Name="Chip" Classes="value"/></StackPanel>
+        <StackPanel Grid.Column="1" Spacing="4"><TextBlock Text="NOR ID" Classes="field"/><TextBlock x:Name="NorId" Classes="value"/></StackPanel>
+        <StackPanel Grid.Column="2" Spacing="4"><TextBlock x:Name="CapacityLabel" Classes="field"/><TextBlock x:Name="Capacity" Classes="value"/></StackPanel>
+        <StackPanel Grid.Column="3" Spacing="4"><TextBlock x:Name="SectorLabel" Classes="field"/><TextBlock x:Name="Sector" Classes="value"/></StackPanel>
+        <StackPanel Grid.Row="1" Spacing="4"><TextBlock x:Name="MenuLabel" Classes="field"/><TextBlock x:Name="CardMenu" Classes="value"/></StackPanel>
+        <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4"><TextBlock x:Name="GameLabel" Classes="field"/><TextBlock x:Name="CardGames" Classes="value"/></StackPanel>
+        <StackPanel Grid.Row="1" Grid.Column="2" Spacing="4"><TextBlock x:Name="BufferLabel" Classes="field"/><TextBlock x:Name="Buffer" Classes="value"/></StackPanel>
+        <StackPanel Grid.Row="1" Grid.Column="3" Spacing="4"><TextBlock x:Name="ConnectionLabel" Classes="field"/><TextBlock x:Name="ConnectionStatus" Classes="value" Foreground="{DynamicResource AccentInk}"/></StackPanel>
+        <Border Grid.Column="4" Grid.RowSpan="2" Width="158" Height="104" CornerRadius="{DynamicResource ButtonRadius}" Background="{DynamicResource PreviewPanel}" ClipToBounds="True">
+          <Grid>
+            <TextBlock x:Name="PreviewHint" Classes="field" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="136"/>
+            <Image x:Name="Preview" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="None"/>
+          </Grid>
+        </Border>
+      </Grid>
+    </Border>
+    <Border Grid.Row="3" Classes="card" Margin="20,0,20,0" ClipToBounds="True" x:Name="Workspace">
+      <Grid RowDefinitions="Auto,Auto,*,Auto">
+        <Grid x:Name="Toolbar" Margin="15,13" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+          <TextBlock x:Name="ProfileLabel" FontWeight="SemiBold" Margin="0,0,4,0"/>
+          <ComboBox Grid.Column="1" x:Name="Profiles" MaxDropDownHeight="520"/>
+          <ComboBox Grid.Column="2" x:Name="Sizes" Width="117"/>
+          <Button Grid.Column="3" x:Name="Add" Classes="guide"/>
+          <Button Grid.Column="4" x:Name="MenuButton"/>
+          <Button Grid.Column="5" x:Name="RemoveButton"/>
+          <Button Grid.Column="6" x:Name="ClearButton"/>
+        </Grid>
+        <Border Grid.Row="1" Background="{DynamicResource TableHeader}" BorderBrush="{DynamicResource Rule}" BorderThickness="0,1" Padding="16,10">
+          <Grid Classes="cells labels" ColumnDefinitions="48,81,78,2.4*,1.3*,100,1.2*,1.3*,102">
+            <TextBlock Text="#"/><TextBlock x:Name="ColState" Grid.Column="1"/><TextBlock x:Name="ColPlatform" Grid.Column="2"/>
+            <TextBlock x:Name="ColTitle" Grid.Column="3"/><TextBlock x:Name="ColHeader" Grid.Column="4"/>
+            <TextBlock x:Name="ColSize" Grid.Column="5"/><TextBlock x:Name="ColSave" Grid.Column="6"/>
+            <TextBlock x:Name="ColPatch" Grid.Column="7"/><TextBlock x:Name="ColOffset" Grid.Column="8"/>
+          </Grid>
+        </Border>
+        <Grid Grid.Row="2" x:Name="DropArea" DragDrop.AllowDrop="True">
+          <ListBox x:Name="Games" Background="Transparent" BorderThickness="0" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <Border BorderBrush="{DynamicResource RowLine}" BorderThickness="0,0,0,1" Padding="16,0" Height="46">
+                  <Grid Classes="cells" ColumnDefinitions="48,81,78,2.4*,1.3*,100,1.2*,1.3*,102">
+                    <TextBlock Text="{Binding Number}" Foreground="{DynamicResource Muted}"/>
+                    <TextBlock Grid.Column="1" Text="{Binding State}" Foreground="{DynamicResource AccentInk}"/>
+                    <TextBlock Grid.Column="2" Text="{Binding Platform}"/>
+                    <TextBlock Grid.Column="3" Text="{Binding Title}" FontWeight="SemiBold" ToolTip.Tip="{Binding Title}"/>
+                    <TextBlock Grid.Column="4" Text="{Binding Header}" ToolTip.Tip="{Binding Header}"/>
+                    <TextBlock Grid.Column="5" Text="{Binding SizeText}"/>
+                    <TextBlock Grid.Column="6" Text="{Binding Save}" ToolTip.Tip="{Binding Save}"/>
+                    <TextBlock Grid.Column="7" Text="{Binding Patches}" ToolTip.Tip="{Binding Patches}"/>
+                    <TextBlock Grid.Column="8" Text="{Binding Location}" Foreground="{DynamicResource Muted}"/>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <StackPanel x:Name="EmptyHint" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,30,0,0" Spacing="8" IsHitTestVisible="False">
+            <PathIcon Width="36" Height="36" Foreground="{DynamicResource DropInk}" Data="M11,2 L13,2 13,12 17,8 18.5,9.5 12,16 5.5,9.5 7,8 11,12 Z M2,14 L4,14 4,20 20,20 20,14 22,14 22,22 2,22 Z"/>
+            <TextBlock x:Name="DropTitle" HorizontalAlignment="Center" FontWeight="SemiBold" FontSize="16"/>
+            <TextBlock x:Name="DropDetails" HorizontalAlignment="Center" Foreground="{DynamicResource Muted}" FontSize="13"/>
+          </StackPanel>
+        </Grid>
+        <Border Grid.Row="3" BorderBrush="{DynamicResource Rule}" BorderThickness="0,1,0,0" Padding="14,10">
+          <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+            <StackPanel Orientation="Horizontal" Spacing="6" x:Name="RowActions">
+              <Button x:Name="Up" Content="↑" FontSize="17"/><Button x:Name="Down" Content="↓" FontSize="17"/>
+              <Button x:Name="EditButton"/><Button x:Name="ExportGameButton"/><Button x:Name="SaveButton"/>
+            </StackPanel>
+            <TextBlock Grid.Column="1" x:Name="Summary" HorizontalAlignment="Right" Margin="12,0" TextTrimming="CharacterEllipsis" FontSize="13"/>
+            <Button Grid.Column="2" x:Name="ExportButton" Margin="0,0,8,0"/>
+            <Button Grid.Column="3" x:Name="BurnButton" Classes="guide" MinWidth="120"/>
+          </Grid>
+        </Border>
+      </Grid>
+    </Border>
+    <TextBox Grid.Row="4" x:Name="LogBox" Margin="20,8,20,0" Height="128" FontSize="12" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" IsVisible="False"/>
+    <Grid Grid.Row="5" ColumnDefinitions="*,Auto,186,Auto" Margin="20,6,16,7" ColumnSpacing="16">
+      <TextBlock x:Name="Status" TextTrimming="CharacterEllipsis" FontSize="13" Foreground="{DynamicResource Muted}"/>
+      <TextBlock x:Name="Rate" Grid.Column="1" FontSize="12"/>
+      <ProgressBar Grid.Column="2" x:Name="Meter" Height="6" VerticalAlignment="Center" CornerRadius="3" Foreground="{DynamicResource MeterFill}"/>
+      <Button Grid.Column="3" x:Name="LogButton" Classes="link"/>
+    </Grid>
+  </Grid>
+</Window>

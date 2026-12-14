@@ -9,7 +9,7 @@ namespace ChisFlashWaterClient;
 
 public static class WaterCartScanner
 {
-    public const int BucketSizeBytes = 4 * 1024 * 1024;
+    public const int BucketSizeBytes = WaterLinkLayout.BucketBytes;
     private const int LegacyWaterLinkMultiNorSizeBytes = 512 * 1024 * 1024;
     private const int WaterLinkMultiNorChipSizeBytes = 128 * 1024 * 1024;
     // Detection waits indefinitely, matching the legacy Beggar client: a finite
@@ -294,6 +294,7 @@ public static class WaterCartScanner
         if (!scanContent)
         {
             var probe = CreateNorProbeResult(norId, geometry, chipName, chipRecognized);
+            probe.Has01GSaveBackup = hardware.Has01GSaveBackup;
             probe.IsChm1 = isChm1;
             probe.IsChwq = isChwq;
             probe.StandardWaterLinkId = standardWaterLinkId;
@@ -341,6 +342,7 @@ public static class WaterCartScanner
             SectorSummary = BuildSectorSummary(geometry),
             Geometry = geometry,
             IsWriteProtected = false,
+            Has01GSaveBackup = hardware.Has01GSaveBackup,
             IsChm1 = isChm1,
             IsChwq = isChwq,
             StandardWaterLinkId = standardWaterLinkId,
@@ -736,6 +738,7 @@ public static class WaterCartScanner
             IsBeggarMaxGbcMode = source.IsBeggarMaxGbcMode,
             IsNorProbeOnly = source.IsNorProbeOnly,
             HasGbaHeaderScan = source.HasGbaHeaderScan,
+            Has01GSaveBackup = source.Has01GSaveBackup,
             IsFcMbcxContent = source.IsFcMbcxContent,
             IsMdMbcxContent = source.IsMdMbcxContent,
             IsChm1 = source.IsChm1,

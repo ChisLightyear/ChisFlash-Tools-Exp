@@ -133,7 +133,7 @@ public partial class Form1
         {
             if (fontSelector.SelectedItem is GbcBuiltInFontOption font)
             {
-                selectedGbcFontName = font.FileName;
+                SelectGbcFont(font.FileName);
                 ClientAppConfigService.SaveGbcFontName(font.FileName);
                 RefreshPreview();
             }

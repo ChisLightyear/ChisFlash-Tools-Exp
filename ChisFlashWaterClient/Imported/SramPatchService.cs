@@ -1,14 +1,22 @@
+using System.Buffers.Binary;
 using System.Text;
 
 namespace GbaMultiMenuBuilder.Services;
 
 public sealed class SramPatchService
 {
+    private const int Flash1MDriverWindow = 0x2000;
+    private const int Flash1MIdentifyCall = 14;
+    private const int Flash1MIdentifyLiteralsLength = 8;
+    private static readonly PatchSetDefinition[] Flash1MDrivers = [CreateFlash1M102(), CreateFlash1M103()];
+    private const string WarsCollectionDriver = "FLASH1M_V102";
+    private static readonly int[] WarsCollectionBanks = [0xF910, 0x38B488, 0xB7A8A8];
+    private static readonly byte[] WarsChildSramBank = Convert.FromHexString("054B80210902092212069F4411800349C302C91811807047");
+
     private static readonly IReadOnlyList<PatchSetDefinition> PatchSets =
     [
         CreateFlash512(),
-        CreateFlash1M102(),
-        CreateFlash1M103(),
+        .. Flash1MDrivers,
         CreateEeprom(),
         CreateEeprom124(),
         CreateEeprom126(),
@@ -20,6 +28,29 @@ public sealed class SramPatchService
     public SramPatchResult TryApply(byte[] romData)
     {
         ArgumentNullException.ThrowIfNull(romData);
+
+        if (HasWarsCollectionLayout(romData))
+        {
+            if (!TryLocateWarsCollection(romData, out var sites) || sites.All(site => !site.NeedsPatch))
+                return new SramPatchResult(romData, false, null);
+
+            byte[] collection = (byte[])romData.Clone();
+            for (int i = 0; i < sites.Length; i++)
+            {
+                var site = sites[i];
+                if (!site.NeedsPatch) continue;
+                if (!site.Applied) Flash1MDrivers[0].ApplyFlash1MDriver(collection, site.Offsets);
+                if (i != 0) WarsChildSramBank.CopyTo(collection, site.Offsets[0]);
+            }
+            return new SramPatchResult(collection, true, WarsCollectionDriver);
+        }
+
+        if (TryFindFlash1MDriver(romData, applied: false, out var driver, out var offsets))
+        {
+            var converted = (byte[])romData.Clone();
+            driver.ApplyFlash1MDriver(converted, offsets);
+            return new SramPatchResult(converted, true, driver.Identifier);
+        }
 
         if (!TryFindPatchSet(romData, out var patchSet, out var identifier))
         {
@@ -39,8 +70,16 @@ public sealed class SramPatchService
 
     public string? DetectPatchTarget(ReadOnlySpan<byte> romData)
     {
-        return TryFindPatchSet(romData, out _, out var identifier) ? identifier : null;
+        if (HasWarsCollectionLayout(romData))
+            return TryLocateWarsCollection(romData, out var sites) && sites.Any(site => site.NeedsPatch)
+                ? WarsCollectionDriver : null;
+
+        return DetectFlash1MDriver(romData) ??
+            (TryFindPatchSet(romData, out _, out var identifier) ? identifier : null);
     }
+
+    internal static string? DetectFlash1MDriver(ReadOnlySpan<byte> romData) =>
+        TryFindFlash1MDriver(romData, applied: false, out var driver, out _) ? driver.Identifier : null;
 
     public string? DetectAppliedPatchTarget(string romPath)
     {
@@ -50,6 +89,12 @@ public sealed class SramPatchService
 
     public string? DetectAppliedPatchTarget(ReadOnlySpan<byte> romData)
     {
+        if (HasWarsCollectionLayout(romData))
+            return TryLocateWarsCollection(romData, out var sites) && sites.All(site => !site.NeedsPatch)
+                ? WarsCollectionDriver : null;
+
+        if (TryFindFlash1MDriver(romData, applied: true, out var driver, out _)) return driver.Identifier;
+
         foreach (var candidate in PatchSets)
         {
             if (!candidate.TryMatchAppliedPatch(romData, out var identifier))
@@ -63,6 +108,35 @@ public sealed class SramPatchService
         return null;
     }
 
+    internal static bool HasWarsCollectionLayout(ReadOnlySpan<byte> rom)
+    {
+        return rom.Length >= 0xC0 && rom[0xA0..].StartsWith("GBWARS1+2"u8);
+    }
+
+    private static bool TryLocateWarsCollection(ReadOnlySpan<byte> rom, out (int[] Offsets, bool Applied, bool NeedsPatch)[] sites)
+    {
+        sites = [];
+        if (rom.Length < 0xB7A8A8 + Flash1MDriverWindow ||
+            !rom.Slice(4, 0x9C).SequenceEqual(rom.Slice(0x300004, 0x9C)) ||
+            !rom.Slice(4, 0x9C).SequenceEqual(rom.Slice(0xB00004, 0x9C)) ||
+            !rom[0x3000A0..].StartsWith("GAMEBOYWARS2"u8) || !rom[0xB000A0..].StartsWith("GAMEBOYWARS\0"u8)) return false;
+        sites = new (int[], bool, bool)[WarsCollectionBanks.Length];
+        var driver = Flash1MDrivers[0];
+        for (int i = 0; i < sites.Length; i++)
+        {
+            int bank = WarsCollectionBanks[i];
+            bool childBank = i != 0 && rom[bank..].StartsWith(WarsChildSramBank);
+            bool applied;
+            if (rom[bank..].StartsWith(driver.GetBankPattern(applied: false))) applied = false;
+            else if (childBank || rom[bank..].StartsWith(driver.GetBankPattern(applied: true))) applied = true;
+            else return false;
+            if (!driver.TryLocateFlash1MDriver(rom, bank, applied, out var offsets)) return false;
+            // 合集入口和子游戏使用不同的卡带换页指令。旧版曾只转换入口，或者给子游戏套通用换页。
+            sites[i] = (offsets, applied, !applied || i != 0 && !childBank);
+        }
+        return true;
+    }
+
     private static bool TryFindPatchSet(
         ReadOnlySpan<byte> romData,
         out PatchSetDefinition patchSet,
@@ -70,7 +144,8 @@ public sealed class SramPatchService
     {
         foreach (var candidate in PatchSets)
         {
-            if (!candidate.TryMatchIdentifier(romData, out identifier))
+            if (!candidate.TryMatchIdentifier(romData, out identifier) ||
+                (candidate.IsFlash1M && !candidate.HasAllMarkers(romData)))
             {
                 continue;
             }
@@ -81,6 +156,36 @@ public sealed class SramPatchService
 
         patchSet = null!;
         identifier = string.Empty;
+        return false;
+    }
+
+    private static bool TryFindFlash1MDriver(ReadOnlySpan<byte> rom, bool applied,
+        out PatchSetDefinition driver, out int[] offsets)
+    {
+        // 两个 SDK 版本共享换页与识别函数，扇区擦除和编程指令区分版本。
+        var bank = Flash1MDrivers[0].GetBankPattern(applied);
+        int start = 0;
+        while (start <= rom.Length - bank.Length)
+        {
+            int match = rom[start..].IndexOf(bank);
+            if (match < 0) break;
+            int entry = start + match;
+            if ((entry & 3) == 0)
+            {
+                foreach (var candidate in Flash1MDrivers)
+                {
+                    if (candidate.TryLocateFlash1MDriver(rom, entry, applied, out offsets))
+                    {
+                        driver = candidate;
+                        return true;
+                    }
+                }
+            }
+            start = entry + 1;
+        }
+
+        driver = null!;
+        offsets = [];
         return false;
     }
 
@@ -299,6 +404,76 @@ public sealed class SramPatchService
         private readonly (byte[] Pattern, string Identifier)[] _identifierPatterns = identifiers
             .Select(identifier => (Encoding.ASCII.GetBytes(identifier), identifier))
             .ToArray();
+
+        public string Identifier => _identifierPatterns[0].Identifier;
+        public bool IsFlash1M => Identifier.StartsWith("FLASH1M", StringComparison.Ordinal);
+        public byte[] GetBankPattern(bool applied) => applied ? patches[0].Replace : patches[0].Marker;
+
+        public bool HasAllMarkers(ReadOnlySpan<byte> rom)
+        {
+            foreach (var patch in patches)
+            {
+                int offset = FindPattern(rom, patch.Marker, patch.MarkerMask);
+                if (offset < 0 || offset > rom.Length - patch.Replace.Length) return false;
+            }
+            return true;
+        }
+
+        public bool TryLocateFlash1MDriver(ReadOnlySpan<byte> rom, int bank, bool applied, out int[] offsets)
+        {
+            offsets = [];
+            int literals = bank + patches[0].Marker.Length;
+            var identify = applied ? patches[1].Replace : patches[1].Marker;
+            var identifyInstructions = applied ? patches[2].Replace : patches[2].Marker;
+            int identifyBody = literals + identify.Length;
+            if (identifyBody > rom.Length - patches[2].Replace.Length ||
+                !rom.Slice(literals, Flash1MIdentifyCall).SequenceEqual(identify.AsSpan(0, Flash1MIdentifyCall)) ||
+                !rom.Slice(literals + Flash1MIdentifyCall + 4, identify.Length - Flash1MIdentifyCall - 4)
+                    .SequenceEqual(identify.AsSpan(Flash1MIdentifyCall + 4)) ||
+                !rom[identifyBody..].StartsWith(identifyInstructions))
+                return false;
+
+            int call = literals + Flash1MIdentifyCall;
+            int high = BinaryPrimitives.ReadUInt16LittleEndian(rom[call..]);
+            int low = BinaryPrimitives.ReadUInt16LittleEndian(rom[(call + 2)..]);
+            if ((high & 0xF800) != 0xF000 || (low & 0xF800) != 0xF800) return false;
+            int displacement = ((high & 0x7FF) << 12) | ((low & 0x7FF) << 1);
+            int helper = call + 4 + (displacement << 9 >> 9);
+            int end = Math.Min(rom.Length, bank + Flash1MDriverWindow);
+            // 识别函数调用同一套 SDK 的 Thumb 例程，BL 的位移随链接位置变化。
+            ReadOnlySpan<byte> helperPrologue = [0x00, 0xB5, 0x02, 0x1C, 0x05, 0x49, 0x50, 0x1C, 0x08, 0x60];
+            if (helper < identifyBody || helper > end - helperPrologue.Length ||
+                !rom[helper..].StartsWith(helperPrologue))
+                return false;
+
+            int[] locations = new int[patches.Length];
+            locations[0] = bank;
+            locations[1] = literals;
+            locations[2] = identifyBody;
+            int next = helper;
+            for (int index = 3; index < patches.Length; index++)
+            {
+                var patch = patches[index];
+                int offset = rom[next..end].IndexOf(applied ? patch.Replace : patch.Marker);
+                if (offset < 0 || ((next + offset) & 1) != 0 || next + offset > end - patch.Replace.Length)
+                    return false;
+                locations[index] = next + offset;
+                next = locations[index] + patch.Replace.Length;
+            }
+            offsets = locations;
+            return true;
+        }
+
+        public void ApplyFlash1MDriver(Span<byte> rom, int[] offsets)
+        {
+            for (int index = 0; index < patches.Length; index++)
+            {
+                // 只更新换页用的字面量，保留识别函数原有的相对调用。
+                var replacement = patches[index].Replace.AsSpan();
+                if (index == 1) replacement = replacement[..Flash1MIdentifyLiteralsLength];
+                replacement.CopyTo(rom[offsets[index]..]);
+            }
+        }
 
         public bool TryMatchIdentifier(ReadOnlySpan<byte> romData, out string identifier)
         {
