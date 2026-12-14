@@ -4,7 +4,7 @@ ChisFlash Water manages games, menus and saves on ChisFlash cartridges. Chis Mul
 
 ## Download
 
-**[Download ChisFlash Water Client 2.046 r42 Beta for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r42/ChisFlash-Water-2.046-r42-Beta-win-x64.zip)**
+**[Download ChisFlash Water Client 2.046 r42 for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r42/ChisFlash-Water-2.046-r42-Beta-win-x64.zip)**
 
 **Windows** · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r42/ChisFlash-Water-2.046-r42-Beta-win-arm64.zip)
 
@@ -12,13 +12,13 @@ ChisFlash Water manages games, menus and saves on ChisFlash cartridges. Chis Mul
 
 **macOS** · [Intel](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r42/ChisFlash-Water-2.046-r42-Beta-osx-x64.tar.gz) · [Apple silicon](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r42/ChisFlash-Water-2.046-r42-Beta-osx-arm64.tar.gz)
 
-[Release notes for r42 Beta](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r42) · [Stable Windows x64 client (r41)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r41)
+[Release notes for r42](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r42) · [Previous Windows x64 client (r41)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r41)
 
 [Download the English GBA game index (CSV)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/raw/refs/heads/main/docs/gba-game-index.csv) — look up games by four-character code, title and version.
 
 ## Latest update
 
-**Water Client 2.046 r42 Beta · December 14, 2026**
+**Water Client 2.046 r42 · December 14, 2026**
 
 - ChisFlash Water now runs on Windows, Linux and macOS. The desktop client includes four themes and highlights the next action in the cartridge workflow.
 - Added FLASH save patches for supported GBA games on ChisFlash 1.1 and 1.1V single-game cartridges. Select the cartridge profile and review the patch options for each ROM. The patch source code is included in this release.

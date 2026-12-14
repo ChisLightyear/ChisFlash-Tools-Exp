@@ -1,4 +1,4 @@
-2.046 r42 Beta - 2026-12-14
+2.046 r42 - 2026-12-14
 
 - ChisFlash Water now runs on Windows, Linux and macOS. The desktop client includes four themes and highlights the next action in the cartridge workflow.
 - Added FLASH save patches for supported GBA games on ChisFlash 1.1 and 1.1V single-game cartridges. Select the cartridge profile and review the patch options for each ROM. The patch source code is included in this release.
