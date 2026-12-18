@@ -230,6 +230,9 @@ internal sealed partial class Form1
         {
             string output = Path.Combine(dir.FullName, "image.bin");
             var games = new List<BuildGameEntry>();
+            var desiredSaveTypes = new List<byte?>();
+            var preferredSaveIndexes = new List<byte?>();
+            var sourceScan = currentScanResult ?? layout;
             for (int i = 0; i < workspaceRows.Count; i++)
             {
                 token.ThrowIfCancellationRequested();
@@ -246,9 +249,15 @@ internal sealed partial class Form1
                 if (IsGb)
                     games.Add(new(true, title, path, null, 0, false, false, false, false, false,
                         BuilderSave.None, ResolveWorkspaceRowUsesDedicatedSave(row), false, 1));
-                else games.Add(GbaConversionGame(path, title, item?.SaveTypeInfo ?? SaveTypeDetectorService.Detect(path),
-                    item?.WantsSram(Profile) == true, item?.WantsBatteryless(Profile) == true,
-                    item?.BatterylessAlreadyPatched == true, item?.BatterylessCanExpand == true, item?.CoverPath));
+                else
+                {
+                    var detectedSave = item?.SaveTypeInfo ?? SaveTypeDetectorService.Detect(path);
+                    games.Add(GbaConversionGame(path, title, detectedSave,
+                        item?.WantsSram(Profile) == true, item?.WantsBatteryless(Profile) == true,
+                        item?.BatterylessAlreadyPatched == true, item?.BatterylessCanExpand == true, item?.CoverPath));
+                    desiredSaveTypes.Add(ResolveGbaConversionDesiredSaveType(detectedSave, item, row.CartEntry, sourceScan));
+                    preferredSaveIndexes.Add(ResolveGbaConversionPreferredSaveIndex(item, row.CartEntry, sourceScan));
+                }
             }
             BuildRequest request;
             var builder = new CompilationBuilder();
@@ -266,7 +275,8 @@ internal sealed partial class Form1
                 if (games.Count == 0) return BuildEmptyMenu(layout, menu);
                 string menuPath = Path.Combine(dir.FullName, "menu.gba");
                 File.WriteAllBytes(menuPath, menu);
-                request = CreateGbaConversionRequest(layout, Profile, menuPath, output, games);
+                var assignedGames = AssignGbaConversionSaveSlots(layout, Profile, menu.Length, games, desiredSaveTypes, preferredSaveIndexes);
+                request = CreateGbaConversionRequest(layout, Profile, menuPath, output, assignedGames);
             }
             var result = builder.Build(request, new StepProgress<BuildProgressInfo>(p =>
                 Progress(new(p.Message, p.Percent, transferred, timer.Elapsed))), token, T);

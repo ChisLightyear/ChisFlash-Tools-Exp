@@ -4,44 +4,38 @@ ChisFlash Water manages games, menus and saves on ChisFlash cartridges. Chis Mul
 
 ## Download
 
-**[Download ChisFlash Water Client 2.046 r42 for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r42/ChisFlash-Water-2.046-r42-Beta-win-x64.zip)**
+**[Download ChisFlash Water Client 2.046 r43 for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r43/ChisFlash-Water-2.046-r43-Beta-win-x64.zip)**
 
-**Windows** · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r42/ChisFlash-Water-2.046-r42-Beta-win-arm64.zip)
+**Windows** · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r43/ChisFlash-Water-2.046-r43-Beta-win-arm64.zip)
 
-**Linux** · [x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r42/ChisFlash-Water-2.046-r42-Beta-linux-x64.tar.gz) · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r42/ChisFlash-Water-2.046-r42-Beta-linux-arm64.tar.gz)
+**Linux** · [x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r43/ChisFlash-Water-2.046-r43-Beta-linux-x64.tar.gz) · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r43/ChisFlash-Water-2.046-r43-Beta-linux-arm64.tar.gz)
 
-**macOS** · [Intel](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r42/ChisFlash-Water-2.046-r42-Beta-osx-x64.tar.gz) · [Apple silicon](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r42/ChisFlash-Water-2.046-r42-Beta-osx-arm64.tar.gz)
+**macOS** · [Intel](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r43/ChisFlash-Water-2.046-r43-Beta-osx-x64.tar.gz) · [Apple silicon](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r43/ChisFlash-Water-2.046-r43-Beta-osx-arm64.tar.gz)
 
-[Release notes for r42](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r42) · [Previous Windows x64 client (r41)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r41)
+[Release notes for r43](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r43) · [Previous release (r42)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r42)
 
 [Download the English GBA game index (CSV)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/raw/refs/heads/main/docs/gba-game-index.csv) — look up games by four-character code, title and version.
 
 ## Latest update
 
-**Water Client 2.046 r42 · December 14, 2026**
+**Water Client 2.046 r43 · December 18, 2026**
 
-- ChisFlash Water now runs on Windows, Linux and macOS. The desktop client includes four themes and highlights the next action in the cartridge workflow.
-- Added FLASH save patches for supported GBA games on ChisFlash 1.1 and 1.1V single-game cartridges. Select the cartridge profile and review the patch options for each ROM. The patch source code is included in this release.
-- On 1.0G cartridges, the client backs up all 128 KiB of SRAM before scanning the 4 MiB banks. After the scan, it returns to bank 0 and leaves bank switching available for programming or replacing a game. On older boards, the original bytes at SRAM offsets `0x02` and `0x03` are in the backup file.
-- If a GBA burn stalls while waiting for a response from the programmer, click Cancel. Closing the window also requests cancellation and exits after the operation stops.
+- Fixed an issue where full-cartridge multicart builds and exported images on battery-backed GBA profiles (`ChisFlash 1.0G · Ordinary Card` and `ChisFlash 1.0G · Fragment Management (With Battery)`) omitted menu save slot and save type assignments, causing installed games to appear as `NONE` and lose dedicated battery save slots.
+- Multicart image builds now record the exact menu save size (`SRAM 256K`, `SRAM 512K` or `SRAM 1M`) instead of hardcoding `SRAM 512K`, preserving full 128 KiB saves during save import and export on supported 1.0G/2.0G cartridges and keeping 32 KiB exports unpadded.
+- Improved the desktop Save and Patches / banks columns: installed games now show save presence (`Has Save`) and assigned slot numbers, WaterLink cartridges show `SPI 128 KiB` slots, batteryless multicarts show detected ROM-tail save sizes, unanalyzed header-only scans show `Not analyzed`, and pending ROM imports show SDK save identifiers or SRAM conversion origins without column truncation.
 
-**Known issue on 1.0G cartridges.** We received a report of programming still stalling in r42. A cartridge with its ROM bank already locked can appear as an ordinary card and write to the same bank again. If a CHM1 cartridge appears as an ordinary card, power the cartridge off and back on, then analyze it again before programming. Selecting the profile manually cannot unlock the bank.
-
-The desktop client passed 95 offline checks. Simulated programming and game replacement crossed the 4 MiB boundary. The cause of the reported hardware stall is still unconfirmed.
+The desktop client passed 105 offline checks.
 
 Download the archive for your system and extract the entire folder. On Windows, run `ChisFlash.Desktop.exe`. On Linux, run `./ChisFlash.Desktop`. On macOS, open `ChisFlash Water.app`. The macOS builds are unsigned and have not been notarized.
 
 <details>
 <summary>中文</summary>
 
-- ChisFlash Water 现已支持 Windows、Linux 和 macOS。新版桌面上位机提供四款主题，并高亮提示下一步操作。
-- 为 ChisFlash 1.1 和 1.1V 单卡增加 GBA FLASH 存档补丁。选择卡型后，可逐个查看支持的 ROM 及其补丁选项。本次同步公开补丁源码。
-- 1.0G 卡带在按 4 MiB 分区扫描前完整备份 128 KiB SRAM。扫描结束后回到 bank 0，保留换页能力，可直接烧录或替换游戏。老款直通 SRAM 卡的 `0x02`、`0x03` 两个字节的原值保存在备份文件中。
-- GBA 烧录等待烧录器应答时卡住，可点击「取消」。关闭窗口也会请求取消，操作停止后自动退出。
+- 修复带电池 GBA 合卡（普通带电池卡与 `1.0G 碎片管理（有电池）`）在空卡／单卡转合卡整卡烧录及导出整卡镜像时漏分菜单存档槽与 `SaveType` 的问题；此前该路径写出的游戏会统一显示为 `NONE` 且未分配独立电池存档槽。
+- 合卡打包引擎不再将菜单存档规格固定写为 `SRAM 512K`，现按实际存档容量精确写入 `SRAM 256K`（32 KiB）、`SRAM 512K`（64 KiB）或 `SRAM 1M`（128 KiB），确保支持 128 KiB 存档的 1.0G/2.0G 卡带在导入、导出大存档时不被截断，32 KiB 存档导出不再多带空白尾部。
+- 优化跨平台桌面端「存档」与「补丁 / 分配」列显示：卡内游戏可直接显示 `有存档` 状态与对应槽位号；水线合卡显示 `SPI 128 KiB` 及槽位，免电池合卡显示检出的尾部存档容量，仅扫头部的单卡或快速识别显示 `未分析`，待写入 ROM 直接显示 SDK 存档特征串或 SRAM 补丁转换来源。
 
-**1.0G 已知问题。** 收到 r42 烧录仍然卡住的反馈。已锁定 ROM bank 的卡带可能显示为普通卡，继续烧录可能重复写入同一分区。如果 CHM1 碎片管理卡显示为普通卡，请先将卡带断电再上电，重新分析后再烧录。手动选择卡型无法解除锁定。
-
-桌面版通过 95 项离线检查，模拟新烧录和替换游戏均已跨过 4 MiB 边界。此次实卡卡住的原因仍待确认。
+桌面版通过 105 项离线检查。
 
 请按系统和处理器选择对应的压缩包并完整解压。Windows 运行 `ChisFlash.Desktop.exe`，Linux 运行 `./ChisFlash.Desktop`，macOS 打开 `ChisFlash Water.app`。macOS 版本尚未签名和公证。
 
@@ -50,6 +44,7 @@ Download the archive for your system and extract the entire folder. On Windows, 
 <details>
 <summary>Previous versions / 历史版本</summary>
 
+- [v2.046-r42](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r42)
 - [v2.046-r41](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r41)
 - [v2.046-r39](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r39)
 - [v2.046-r38](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r38)

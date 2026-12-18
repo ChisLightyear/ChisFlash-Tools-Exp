@@ -708,6 +708,7 @@ public static class WaterCartScanner
         result.LegacySaveDataByEntrySlot.Clear();
         result.LegacySaveStatusTextByEntrySlot.Clear();
         result.BatterylessSaveDataByEntrySlot.Clear();
+        result.BatterylessSaveSizeByEntrySlot.Clear();
         result.BatterylessSaveStatusTextByEntrySlot.Clear();
     }
 
@@ -802,6 +803,7 @@ public static class WaterCartScanner
             LegacySaveDataByEntrySlot = source.LegacySaveDataByEntrySlot.ToDictionary(static pair => pair.Key, static pair => pair.Value),
             LegacySaveStatusTextByEntrySlot = source.LegacySaveStatusTextByEntrySlot.ToDictionary(static pair => pair.Key, static pair => pair.Value),
             BatterylessSaveDataByEntrySlot = source.BatterylessSaveDataByEntrySlot.ToDictionary(static pair => pair.Key, static pair => pair.Value),
+            BatterylessSaveSizeByEntrySlot = source.BatterylessSaveSizeByEntrySlot.ToDictionary(static pair => pair.Key, static pair => pair.Value),
             BatterylessSaveStatusTextByEntrySlot = source.BatterylessSaveStatusTextByEntrySlot.ToDictionary(static pair => pair.Key, static pair => pair.Value),
             MenuBackgroundBitmapData = source.MenuBackgroundBitmapData.ToArray(),
             MenuBackgroundPaletteData = source.MenuBackgroundPaletteData.ToArray(),

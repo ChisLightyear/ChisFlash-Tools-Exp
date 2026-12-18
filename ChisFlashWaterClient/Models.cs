@@ -469,6 +469,7 @@ public sealed class WaterCartScanResult
     public Dictionary<int, bool> LegacySaveDataByEntrySlot { get; set; } = [];
     public Dictionary<int, string> LegacySaveStatusTextByEntrySlot { get; set; } = [];
     public Dictionary<int, bool> BatterylessSaveDataByEntrySlot { get; set; } = [];
+    public Dictionary<int, int> BatterylessSaveSizeByEntrySlot { get; set; } = [];
     public Dictionary<int, string> BatterylessSaveStatusTextByEntrySlot { get; set; } = [];
     public byte[] MenuBackgroundBitmapData { get; set; } = [];
     public byte[] MenuBackgroundPaletteData { get; set; } = [];

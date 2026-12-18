@@ -208,10 +208,126 @@ public partial class Form1
     }
 
     private static BuildGameEntry GbaConversionGame(string path, string title, DetectedSaveTypeInfo save,
-        bool patchSram, bool batteryless, bool alreadyPatched = false, bool needsExpansion = false, string? cover = null) =>
-        new(true, title, path, null, 0, patchSram, save.Kind == DetectedSaveTypeKind.Sram || patchSram,
+        bool patchSram, bool batteryless, bool alreadyPatched = false, bool needsExpansion = false, string? cover = null,
+        int? saveSlot = null, byte? menuSaveType = null) =>
+        new(true, title, path, saveSlot, 0, patchSram, save.Kind == DetectedSaveTypeKind.Sram || patchSram,
             batteryless && !alreadyPatched, alreadyPatched, needsExpansion, (BuilderSaveKind)(int)save.Kind,
-            false, false, 1, cover);
+            false, false, 1, cover, MenuSaveType: menuSaveType);
+
+    private static byte? ResolveGbaConversionDesiredSaveType(
+        DetectedSaveTypeInfo detected,
+        PendingRomImportItem? pendingItem = null,
+        WaterCartEntry? cartEntry = null,
+        WaterCartScanResult? sourceScan = null)
+    {
+        if (pendingItem is not null)
+        {
+            return ResolveLegacyMenuSaveTypeOverride(pendingItem);
+        }
+
+        if (sourceScan?.MenuConfig is { IsDetected: true, Status.BatteryPresent: true } &&
+            cartEntry?.SaveType is byte existingSaveType and > 0)
+        {
+            return existingSaveType;
+        }
+
+        return ResolveLegacyMenuSaveTypeOverride(detected);
+    }
+
+    private static byte? ResolveGbaConversionPreferredSaveIndex(
+        PendingRomImportItem? pendingItem,
+        WaterCartEntry? cartEntry,
+        WaterCartScanResult? sourceScan) =>
+        pendingItem is null &&
+        sourceScan?.MenuConfig is { IsDetected: true, Status.BatteryPresent: true } &&
+        cartEntry?.SaveType is > 0
+            ? cartEntry.SaveIndex
+            : null;
+
+    // 带电池合卡整卡构建时，按增量导入相同的容量规则确定 SaveType 并分配不冲突的存档槽。
+    private IReadOnlyList<BuildGameEntry> AssignGbaConversionSaveSlots(
+        WaterCartScanResult layout,
+        BurnProfileMode mode,
+        int menuRomLength,
+        IReadOnlyList<BuildGameEntry> games,
+        IReadOnlyList<byte?> desiredSaveTypes,
+        IReadOnlyList<byte?> preferredSaveIndexes)
+    {
+        if (!IsBatteryPresentForSelectedMode(mode) || games.Count == 0)
+        {
+            return games;
+        }
+
+        var probeRequest = CreateGbaConversionRequest(layout, mode, string.Empty, string.Empty, []);
+        int maxSaveSlots = CompilationBuilder.GetMaxBatterySaveSlotCount(
+            menuRomLength,
+            probeRequest.Cartridge,
+            probeRequest.FlashCartMode);
+        byte[] resolvedTypes = new byte[games.Count];
+        int?[] assignedSlots = new int?[games.Count];
+        HashSet<int> usedSlots = [];
+
+        for (int i = 0; i < games.Count; i++)
+        {
+            byte saveType = desiredSaveTypes[i] ?? 2;
+            resolvedTypes[i] = saveType;
+            if (saveType == 0)
+            {
+                continue;
+            }
+
+            if (preferredSaveIndexes[i] is byte existing && existing < maxSaveSlots && usedSlots.Add(existing))
+            {
+                assignedSlots[i] = existing + 1;
+            }
+        }
+
+        for (int i = 0; i < games.Count; i++)
+        {
+            if (resolvedTypes[i] == 0 || assignedSlots[i].HasValue)
+            {
+                continue;
+            }
+
+            if (UsesChm1Mode(mode))
+            {
+                byte allocated = Chm1Layout.AllocateSaveSlot(usedSlots, maxSaveSlots);
+                usedSlots.Add(allocated);
+                assignedSlots[i] = allocated + 1;
+                continue;
+            }
+
+            int nextSlot = -1;
+            for (int candidate = 0; candidate < maxSaveSlots; candidate++)
+            {
+                if (usedSlots.Add(candidate))
+                {
+                    nextSlot = candidate;
+                    break;
+                }
+            }
+
+            if (nextSlot < 0)
+            {
+                throw new InvalidOperationException(
+                    Tf("error", "legacy_mode_no_save_slot", "No free legacy save slot remains for {0}.", games[i].Title));
+            }
+
+            assignedSlots[i] = nextSlot + 1;
+        }
+
+        BuildGameEntry[] result = new BuildGameEntry[games.Count];
+        for (int i = 0; i < games.Count; i++)
+        {
+            result[i] = games[i] with
+            {
+                SaveSlot = assignedSlots[i],
+                MenuSaveType = resolvedTypes[i],
+            };
+        }
+
+        return result;
+    }
 
     private async Task BurnGbaConversionAsync(bool repackMappedGames = false)
     {
@@ -262,6 +378,8 @@ public partial class Form1
             var games = rows.Select((row, index) => GbaConversionGame(PrepareGbaConversionWaitcnt(row.PendingItem!, staging, index), GetWorkspaceRowDisplayTitle(row),
                 row.PendingItem!.SaveTypeInfo, row.PendingItem.WantsSram(mode), row.PendingItem.WantsBatteryless(mode),
                 row.PendingItem.BatterylessAlreadyPatched, row.PendingItem.BatterylessCanExpand, row.PendingItem.CoverPath)).ToList();
+            var desiredSaveTypes = rows.Select(row => ResolveGbaConversionDesiredSaveType(row.PendingItem!.SaveTypeInfo, row.PendingItem)).ToList();
+            var preferredSaveIndexes = rows.Select(_ => (byte?)null).ToList();
             if (repackMappedGames)
             {
                 var retained = workspaceRows.Select((row, index) => (row, index))
@@ -277,7 +395,10 @@ public partial class Form1
                         var original = ReadMappedGbaRomFromDevice(protocol, kind, entry);
                         string path = Path.Combine(staging, $"retained-{index}.gba");
                         File.WriteAllBytes(path, original);
-                        games.Insert(index, GbaConversionGame(path, title, ChisFlash10Image.Analyze(original), false, false));
+                        var retainedSave = ChisFlash10Image.Analyze(original);
+                        games.Insert(index, GbaConversionGame(path, title, retainedSave, false, false));
+                        desiredSaveTypes.Insert(index, ResolveGbaConversionDesiredSaveType(retainedSave, null, entry, scan));
+                        preferredSaveIndexes.Insert(index, ResolveGbaConversionPreferredSaveIndex(null, entry, scan));
                     }
                 });
             }
@@ -304,8 +425,11 @@ public partial class Form1
                 games.Insert(keptGameIndex, GbaConversionGame(originalPath, GetGbaSingleGame()!.Title, save,
                     !moveHead && save.Kind is not (DetectedSaveTypeKind.None or DetectedSaveTypeKind.Unknown or DetectedSaveTypeKind.Sram),
                     !moveHead && UsesBatterylessPatch(mode)));
+                desiredSaveTypes.Insert(keptGameIndex, ResolveGbaConversionDesiredSaveType(save, null, source, scan));
+                preferredSaveIndexes.Insert(keptGameIndex, ResolveGbaConversionPreferredSaveIndex(null, source, scan));
             }
-            var request = CreateGbaConversionRequest(scan, mode, menuPath, Path.Combine(staging, "multicart.gba"), games);
+            var assignedGames = AssignGbaConversionSaveSlots(scan, mode, menu.Length, games, desiredSaveTypes, preferredSaveIndexes);
+            var request = CreateGbaConversionRequest(scan, mode, menuPath, Path.Combine(staging, "multicart.gba"), assignedGames);
             byte[] image = await Task.Run(() =>
             {
                 var result = new CompilationBuilder().Build(request, null, cancellation.Token);

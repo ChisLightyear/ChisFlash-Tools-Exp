@@ -16,4 +16,5 @@ public sealed record BuildGameEntry(
     bool Map256m,
     int TitleFont,
     string? CoverPath = null,
-    bool CoverCleared = false);
+    bool CoverCleared = false,
+    byte? MenuSaveType = null);

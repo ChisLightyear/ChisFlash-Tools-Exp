@@ -1,3 +1,17 @@
+2.046 r43 - 2026-12-18
+
+- Fixed an issue where full-cartridge multicart builds and exported images on battery-backed GBA profiles (ChisFlash 1.0G Ordinary Card and ChisFlash 1.0G Fragment Management With Battery) omitted menu save slot and save type assignments, causing installed games to appear as NONE and lose dedicated battery save slots.
+- Multicart image builds now record the exact menu save size (SRAM 256K, SRAM 512K or SRAM 1M) instead of hardcoding SRAM 512K, preserving full 128 KiB saves during save import and export on supported 1.0G/2.0G cartridges and keeping 32 KiB exports unpadded.
+- Improved the desktop Save and Patches / banks columns: installed games now show save presence (Has Save) and assigned slot numbers, WaterLink cartridges show SPI 128 KiB slots, batteryless multicarts show detected ROM-tail save sizes, unanalyzed header-only scans show Not analyzed, and pending ROM imports show SDK save identifiers or SRAM conversion origins.
+
+The desktop client passed 105 offline checks.
+
+- 修复带电池 GBA 合卡（普通带电池卡与 1.0G 碎片管理有电池）在空卡／单卡转合卡整卡烧录及导出整卡镜像时漏分菜单存档槽与 SaveType 的问题；此前该路径写出的游戏会统一显示为 NONE 且未分配独立电池存档槽。
+- 合卡打包引擎不再将菜单存档规格固定写为 SRAM 512K，现按实际存档容量精确写入 SRAM 256K（32 KiB）、SRAM 512K（64 KiB）或 SRAM 1M（128 KiB），确保支持 128 KiB 存档的 1.0G/2.0G 卡带在导入、导出大存档时不被截断，32 KiB 存档导出不再多带空白尾部。
+- 优化跨平台桌面端「存档」与「补丁 / 分配」列显示：卡内游戏可直接显示「有存档」状态与对应槽位号；水线合卡显示 SPI 128 KiB 及槽位，免电池合卡显示检出的尾部存档容量，仅扫头部的单卡或快速识别显示「未分析」，待写入 ROM 直接显示 SDK 存档特征串或 SRAM 补丁转换来源。
+
+桌面版通过 105 项离线检查。
+
 2.046 r42 - 2026-12-14
 
 - ChisFlash Water now runs on Windows, Linux and macOS. The desktop client includes four themes and highlights the next action in the cartridge workflow.

@@ -157,10 +157,12 @@ internal sealed partial class Form1
             if (options.Waitcnt) patches.Add("WAITCNT");
             if (options.Batteryless) patches.Add(ShellText("免电池", "Batteryless"));
             if (options.CanEditSave) patches.Add(options.Dedicated ? ShellText("独占", "Dedicated") : ShellText("共享", "Shared"));
+            if (item is null && entry is not null && !IsGb && FormatInstalledGbaAllocation(entry) is { Length: > 0 } slotText)
+                patches.Add(slotText);
             long size = item?.FileSizeBytes ?? (entry is null ? 0 : IsGb ? GetCartEntryAllocatedSizeBytes(entry) : KnownGbaSourceLength(entry));
             yield return new(i, item is null && row.DisplayTitleOverride.Length == 0 ? installed : pending, platform,
                 GetWorkspaceRowDisplayTitle(row), item?.HeaderTitle ?? entry?.HeaderGame?.Title ?? "",
-                size, item?.SaveTypeInfo.Kind.ToString() ?? entry?.SaveTypeText ?? "—", string.Join(" + ", patches),
+                size, FormatWorkspaceRowSave(item, entry), string.Join(" + ", patches),
                 entry is null ? "—" : entry.RomOffsetBank >= 0 ? $"0x{entry.RomOffsetBank * 16384:X6}" : $"0x{entry.StartAddress:X6}",
                 item is null);
         }
@@ -340,6 +342,94 @@ internal sealed partial class Form1
         encoded.BitmapData.CopyTo(gbaDraftMenu, offset);
         encoded.PaletteData.CopyTo(gbaDraftMenu, offset + GbaMenuBackgroundLocator.BitmapBytes);
         changed = true;
+    }
+
+    private string FormatWorkspaceRowSave(PendingRomImportItem? item, WaterCartEntry? entry)
+    {
+        if (item is not null)
+        {
+            var info = item.SaveTypeInfo;
+            if (info.Kind == DetectedSaveTypeKind.None) return T("value", "save_type_none", "NONE");
+            if (info.Kind == DetectedSaveTypeKind.Unknown) return ShellText("未知", "Unknown");
+            if (!IsGb && (info.IsSramPatched || !string.IsNullOrWhiteSpace(item.AppliedSramPatchIdentifier) ||
+                info.CodeEvidence is GbaFlashSavePatchService.EepromFlashCode or GbaFlashSavePatchService.SramFlashCode))
+            {
+                string sramLabel = ResolveLegacyMenuSaveTypeOverride(item) switch
+                {
+                    1 => "SRAM 256K",
+                    2 => "SRAM 512K",
+                    3 => "SRAM 1M",
+                    _ => "SRAM",
+                };
+                string rawSource = !string.IsNullOrWhiteSpace(item.AppliedSramPatchIdentifier)
+                    ? item.AppliedSramPatchIdentifier : info.Identifier ?? "";
+                string origin = rawSource.StartsWith("FLASH1M", StringComparison.OrdinalIgnoreCase) ? "FLASH1M" :
+                    rawSource.StartsWith("FLASH512", StringComparison.OrdinalIgnoreCase) ? "FLASH512" :
+                    rawSource.StartsWith("FLASH", StringComparison.OrdinalIgnoreCase) ? "FLASH" :
+                    rawSource.StartsWith("EEPROM", StringComparison.OrdinalIgnoreCase) ? "EEPROM" : "";
+                return origin.Length > 0 ? $"{sramLabel} ← {origin}" : sramLabel;
+            }
+            if (!string.IsNullOrWhiteSpace(info.Identifier)) return info.Identifier;
+            return info.Kind switch
+            {
+                DetectedSaveTypeKind.Sram => ResolveLegacyMenuSaveTypeOverride(item) switch
+                {
+                    1 => "SRAM 256K",
+                    2 => "SRAM 512K",
+                    3 => "SRAM 1M",
+                    _ => "SRAM",
+                },
+                DetectedSaveTypeKind.Eeprom => "EEPROM",
+                DetectedSaveTypeKind.Flash => "FLASH",
+                DetectedSaveTypeKind.Flash512 => "FLASH512",
+                DetectedSaveTypeKind.Flash1M => "FLASH1M",
+                _ => ShellText("未知", "Unknown"),
+            };
+        }
+
+        if (entry is null) return "—";
+        bool hasSave = ResolveWorkspaceSavePresence(entry) == true;
+        string hasSaveSuffix = ShellText(" · 有存档", " · Has Save");
+        if (IsGb)
+        {
+            string gbText = string.IsNullOrWhiteSpace(entry.SaveTypeText) ? "—" : entry.SaveTypeText;
+            return hasSave && gbText is not ("—" or "NONE") ? gbText + hasSaveSuffix : gbText;
+        }
+        if (IsGbaConversionDraft() || (!entry.FoundInMenuConfig && !entry.FoundInWlMapping))
+            return ShellText("未分析", "Not analyzed");
+        if (UsesWaterLinkTargetMode(Profile))
+            return "SPI 128 KiB" + (hasSave ? hasSaveSuffix : "");
+        if (UsesBatterylessPatch(Profile))
+        {
+            if (currentScanResult?.BatterylessSaveSizeByEntrySlot.TryGetValue(entry.EntrySlot, out int saveBytes) == true && saveBytes > 0)
+            {
+                string sizeText = FormatSaveTransferSize(saveBytes);
+                return ShellText($"免电池 {sizeText}", $"Batteryless {sizeText}") +
+                    (hasSave ? ShellText(" · 有存档", " · Saved") : "");
+            }
+            if (currentScanResult?.BatterylessSaveDataByEntrySlot.ContainsKey(entry.EntrySlot) == true)
+                return T("value", "save_type_none", "NONE");
+            return ShellText("免电池", "Batteryless");
+        }
+        string legacyText = string.IsNullOrWhiteSpace(entry.SaveTypeText) ? "—" : entry.SaveTypeText;
+        return entry.SaveType is > 0 && hasSave ? legacyText + hasSaveSuffix : legacyText;
+    }
+
+    private string FormatInstalledGbaAllocation(WaterCartEntry entry)
+    {
+        if (IsGbaConversionDraft() || (!entry.FoundInMenuConfig && !entry.FoundInWlMapping)) return "";
+        if (UsesWaterLinkTargetMode(Profile) && entry.EntrySlot >= 0)
+            return ShellText($"槽 {entry.EntrySlot + 1:00}", $"Slot {entry.EntrySlot + 1:00}");
+        if (UsesBatterylessPatch(Profile))
+        {
+            if (currentScanResult?.BatterylessSaveSizeByEntrySlot.TryGetValue(entry.EntrySlot, out int saveBytes) == true && saveBytes > 0)
+                return ShellText("免电池", "Batteryless");
+            return currentScanResult?.BatterylessSaveDataByEntrySlot.ContainsKey(entry.EntrySlot) == true
+                ? "" : ShellText("免电池", "Batteryless");
+        }
+        if (entry.SaveType is > 0 && entry.SaveIndex is byte slotIndex)
+            return ShellText($"槽 {slotIndex + 1:00}", $"Slot {slotIndex + 1:00}");
+        return "";
     }
 
     private void ValidateHeaderTitle(string title, int max)

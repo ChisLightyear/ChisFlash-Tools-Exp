@@ -704,19 +704,25 @@ public partial class Form1 : DpiAwareForm
     private static bool HasAppliedSramPatch(string appliedPatchIdentifier) =>
         !string.IsNullOrWhiteSpace(appliedPatchIdentifier);
 
-    private static int? ResolveDetectedSaveSizeBytes(PendingRomImportItem item)
+    private static int? ResolveDetectedSaveSizeBytes(PendingRomImportItem item) =>
+        ResolveDetectedSaveSizeBytes(item.SaveTypeInfo, item.AppliedSramPatchIdentifier, item.SramPatchTargetIdentifier);
+
+    private static int? ResolveDetectedSaveSizeBytes(
+        DetectedSaveTypeInfo saveTypeInfo,
+        string? appliedSramPatchIdentifier = null,
+        string? sramPatchTargetIdentifier = null)
     {
-        if (item.SaveTypeInfo.SizeBytes.HasValue) return item.SaveTypeInfo.SizeBytes;
-        if (item.SaveTypeInfo.CodeEvidence == "FLASH_BANK_AND_ID" && string.IsNullOrEmpty(item.SaveTypeInfo.Identifier)) return null;
-        int? identifierSizeBytes = ResolveDetectedSaveSizeBytes(item.AppliedSramPatchIdentifier) ??
-                                   ResolveDetectedSaveSizeBytes(item.SramPatchTargetIdentifier) ??
-                                   ResolveDetectedSaveSizeBytes(item.SaveTypeInfo.Identifier);
+        if (saveTypeInfo.SizeBytes.HasValue) return saveTypeInfo.SizeBytes;
+        if (saveTypeInfo.CodeEvidence == "FLASH_BANK_AND_ID" && string.IsNullOrEmpty(saveTypeInfo.Identifier)) return null;
+        int? identifierSizeBytes = ResolveDetectedSaveSizeBytes(appliedSramPatchIdentifier) ??
+                                   ResolveDetectedSaveSizeBytes(sramPatchTargetIdentifier) ??
+                                   ResolveDetectedSaveSizeBytes(saveTypeInfo.Identifier);
         if (identifierSizeBytes.HasValue)
         {
             return identifierSizeBytes;
         }
 
-        return item.SaveTypeInfo.Kind switch
+        return saveTypeInfo.Kind switch
         {
             DetectedSaveTypeKind.None => 0,
             DetectedSaveTypeKind.Sram => 0x8000,
@@ -759,9 +765,14 @@ public partial class Form1 : DpiAwareForm
         return null;
     }
 
-    private static byte? ResolveLegacyMenuSaveTypeOverride(PendingRomImportItem item)
+    private static byte? ResolveLegacyMenuSaveTypeOverride(PendingRomImportItem item) =>
+        ResolveLegacyMenuSaveTypeOverride(ResolveDetectedSaveSizeBytes(item));
+
+    private static byte? ResolveLegacyMenuSaveTypeOverride(DetectedSaveTypeInfo saveTypeInfo) =>
+        ResolveLegacyMenuSaveTypeOverride(ResolveDetectedSaveSizeBytes(saveTypeInfo));
+
+    private static byte? ResolveLegacyMenuSaveTypeOverride(int? saveSizeBytes)
     {
-        int? saveSizeBytes = ResolveDetectedSaveSizeBytes(item);
         if (!saveSizeBytes.HasValue)
         {
             return null;

@@ -57,6 +57,8 @@ RequiresBatterylessPatchButUnavailable
 GetEstimatedPreparedRomLengthBytes
 ResolveBatterylessCartridge
 GetWorkspaceRowDisplayTitle
+ResolveWorkspaceEntrySlot
+ResolveWorkspaceSavePresence
 
 [Form1.Actions.cs]
 SelectedRomExportTargetInfo
@@ -189,6 +191,9 @@ GbaScanAfterWrite
 ProgramLegacyGbaTitleSector
 CreateGbaConversionRequest
 GbaConversionGame
+ResolveGbaConversionDesiredSaveType
+ResolveGbaConversionPreferredSaveIndex
+AssignGbaConversionSaveSlots
 
 [Form1.GbaMenuRows.cs]
 gbaDraftMenu

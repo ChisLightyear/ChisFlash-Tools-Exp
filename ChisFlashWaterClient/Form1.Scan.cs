@@ -1020,10 +1020,13 @@ public partial class Form1
                 entry,
                 result.Geometry.DeviceSizeBytes,
                 out uint saveAddress,
-                out int saveLength) &&
-                TryIsRomRangeAllFf(protocol, programmerKind, saveAddress, saveLength, out bool isAllFf))
+                out int saveLength))
             {
-                hasData = !isAllFf;
+                result.BatterylessSaveSizeByEntrySlot[entry.EntrySlot] = saveLength;
+                if (TryIsRomRangeAllFf(protocol, programmerKind, saveAddress, saveLength, out bool isAllFf))
+                {
+                    hasData = !isAllFf;
+                }
             }
 
             map[entry.EntrySlot] = hasData;

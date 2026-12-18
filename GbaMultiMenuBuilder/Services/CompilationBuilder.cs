@@ -2747,7 +2747,7 @@ public sealed class CompilationBuilder
             CoverPath = game.CoverPath,
             CoverCleared = game.CoverCleared,
             SaveSlotIndex = saveSlotIndex,
-            SaveType = batteryPresent && saveSlotIndex.HasValue ? 2 : 0,
+            SaveType = ResolvePreparedMenuSaveType(game, sramPatchIdentifier, batteryPresent, saveSlotIndex),
             PatchedRomData = patchedRomData,
             SramPatchIdentifier = sramPatchIdentifier,
             BatterylessPatched = batterylessPatched,
@@ -2801,7 +2801,50 @@ public sealed class CompilationBuilder
             CoverPath = game.CoverPath,
             CoverCleared = game.CoverCleared,
             SaveSlotIndex = saveSlotIndex,
-            SaveType = batteryPresent && saveSlotIndex.HasValue ? 2 : 0,
+            SaveType = ResolvePreparedMenuSaveType(game, null, batteryPresent, saveSlotIndex),
+        };
+    }
+
+    private static int ResolvePreparedMenuSaveType(
+        BuildGameEntry game,
+        string? sramPatchIdentifier,
+        bool batteryPresent,
+        int? saveSlotIndex)
+    {
+        if (!batteryPresent || !saveSlotIndex.HasValue)
+        {
+            return 0;
+        }
+
+        if (game.MenuSaveType is > 0)
+        {
+            return game.MenuSaveType.Value;
+        }
+
+        if (!string.IsNullOrWhiteSpace(sramPatchIdentifier))
+        {
+            if (sramPatchIdentifier.StartsWith("FLASH1M", StringComparison.OrdinalIgnoreCase))
+            {
+                return 3;
+            }
+
+            if (sramPatchIdentifier.StartsWith("EEPROM", StringComparison.OrdinalIgnoreCase) ||
+                sramPatchIdentifier.StartsWith("SRAM", StringComparison.OrdinalIgnoreCase))
+            {
+                return 1;
+            }
+
+            if (sramPatchIdentifier.StartsWith("FLASH", StringComparison.OrdinalIgnoreCase))
+            {
+                return 2;
+            }
+        }
+
+        return game.SaveTypeKind switch
+        {
+            DetectedSaveTypeKind.Sram or DetectedSaveTypeKind.Eeprom => 1,
+            DetectedSaveTypeKind.Flash1M => 3,
+            _ => 2,
         };
     }
 
@@ -3530,6 +3573,21 @@ public sealed class CompilationBuilder
         // The UI does not yet have a selected base ROM at this point. Use the
         // canonical GBA menu head size, which is also the NS prepared head size.
         var itemListOffset = DivCeil(AlignToNextBlock(0x0B0000, 0x40000), cart.SectorSize);
+        return GetMaxBatterySaveSlotCount(cart, itemListOffset + 1);
+    }
+
+    internal static int GetMaxBatterySaveSlotCount(
+        int rawMenuRomLength,
+        CartridgeDefinition cart,
+        FlashCartMode mode)
+    {
+        if (mode.IsChm1Mode())
+        {
+            return Chm1Layout.SaveSlotCount;
+        }
+
+        int preparedMenuLength = rawMenuRomLength + ((0x10 - (rawMenuRomLength % 0x10)) % 0x10) + 0x20;
+        int itemListOffset = DivCeil(AlignToNextBlock(preparedMenuLength, 0x40000), cart.SectorSize);
         return GetMaxBatterySaveSlotCount(cart, itemListOffset + 1);
     }
 
