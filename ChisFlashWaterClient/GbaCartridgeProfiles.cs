@@ -2,24 +2,6 @@ using BurnProfileMode = ChisFlashWaterClient.Form1.BurnProfileMode;
 
 namespace ChisFlashWaterClient;
 
-internal enum GbaSaveMedium
-{
-    Unknown,
-    Sram,
-    Fram,
-    Flash,
-    VirtualFram,
-    VirtualFlash,
-}
-
-internal enum GbaClockKind
-{
-    Unknown,
-    None,
-    RealTime,
-    Virtual,
-}
-
 [Flags]
 internal enum GbaRomPatch
 {
@@ -34,13 +16,15 @@ internal enum GbaRomPatch
 
 internal sealed record GbaCartridgeProfile(
     BurnProfileMode Mode,
-    bool IsSingleGame,
+    ICartridgeNorStrategy Nor,
     GbaSaveMedium SaveMedium = GbaSaveMedium.Unknown,
     GbaClockKind Clock = GbaClockKind.Unknown,
     bool UsesMulticartSaveBattery = false,
     bool IsBatterylessMulticart = false,
     bool? DefaultWaitcntPatch = null)
 {
+    public bool IsSingleGame => Nor.IsSingleGame;
+
     public bool? DefaultSramPatch => SaveMedium switch
     {
         GbaSaveMedium.Sram or GbaSaveMedium.Fram or GbaSaveMedium.VirtualFram => true,
@@ -58,33 +42,35 @@ internal sealed record GbaCartridgeProfile(
 
 internal static class GbaCartridgeProfiles
 {
-    // 卡型描述决定默认选择。补丁是否适用于当前 ROM 由各补丁服务识别。
-    // 未指定默认项的卡型继续沿用现有工作区设置。
-    private static readonly GbaCartridgeProfile[] Profiles =
-    [
-        new(BurnProfileMode.GbaSingle, IsSingleGame: true),
-        new(BurnProfileMode.ChisFlashFram10, IsSingleGame: true, GbaSaveMedium.Fram),
-        new(BurnProfileMode.ChisFlashFlash11, IsSingleGame: true, GbaSaveMedium.Flash, GbaClockKind.None),
-        new(BurnProfileMode.ChisFlashFlash11Rtc, IsSingleGame: true, GbaSaveMedium.Flash, GbaClockKind.RealTime),
-        new(BurnProfileMode.ChisFlashFram12, IsSingleGame: true, GbaSaveMedium.Fram),
-        new(BurnProfileMode.ChisFlash10, IsSingleGame: true, GbaSaveMedium.Sram, GbaClockKind.None,
-            DefaultWaitcntPatch: false),
-        new(BurnProfileMode.ChisFlash11VRealClock, IsSingleGame: true, GbaSaveMedium.VirtualFlash, GbaClockKind.RealTime),
-        new(BurnProfileMode.ChisFlash11VVirtualClock, IsSingleGame: true, GbaSaveMedium.VirtualFlash, GbaClockKind.Virtual),
-        new(BurnProfileMode.ChisFlash12V, IsSingleGame: true, GbaSaveMedium.VirtualFram),
-        new(BurnProfileMode.BeggarNoBattery, IsSingleGame: false, IsBatterylessMulticart: true),
-        new(BurnProfileMode.BeggarFram, IsSingleGame: false, UsesMulticartSaveBattery: true),
-        new(BurnProfileMode.BeggarWithBattery, IsSingleGame: false, UsesMulticartSaveBattery: true),
-        new(BurnProfileMode.Chm1, IsSingleGame: false, UsesMulticartSaveBattery: true),
-        new(BurnProfileMode.Chm1NoBattery, IsSingleGame: false, IsBatterylessMulticart: true),
-        new(BurnProfileMode.WaterLinkSram, IsSingleGame: false, GbaSaveMedium.Sram),
-        new(BurnProfileMode.WaterLinkMultiNor, IsSingleGame: false),
-    ];
+    // 单卡属性和 ROM 访问能力与目录装配出的 NOR 策略共用同一份定义。
+    private static readonly GbaCartridgeProfile[] Profiles = BuildFromCatalog();
+
+    private static GbaCartridgeProfile[] BuildFromCatalog()
+    {
+        var list = new List<GbaCartridgeProfile>();
+        foreach (var entry in CartridgeCatalog.All)
+        {
+            if (entry.Platform != CartridgePlatform.GBA || entry.LegacyMode is null) continue;
+            if (!Enum.TryParse<BurnProfileMode>(entry.LegacyMode, out var mode))
+                throw new InvalidOperationException($"卡带目录 {entry.Id} 的 legacyMode 无法映射到 BurnProfileMode：{entry.LegacyMode}");
+
+            list.Add(new GbaCartridgeProfile(
+                Mode: mode,
+                Nor: CartridgeModuleResolver.Resolve(entry).Nor,
+                SaveMedium: entry.SaveMedium,
+                Clock: entry.Clock,
+                UsesMulticartSaveBattery: entry.UsesMulticartSaveBattery,
+                IsBatterylessMulticart: entry.IsBatterylessMulticart,
+                DefaultWaitcntPatch: entry.DefaultWaitcntPatch));
+        }
+        return list.ToArray();
+    }
 
     private static readonly Dictionary<BurnProfileMode, GbaCartridgeProfile> ByMode =
         Profiles.ToDictionary(profile => profile.Mode);
 
     public static GbaCartridgeProfile? Find(BurnProfileMode mode) => ByMode.GetValueOrDefault(mode);
 
-    public static IEnumerable<GbaCartridgeProfile> SingleGameProfiles => Profiles.Where(profile => profile.IsSingleGame);
+    public static IEnumerable<GbaCartridgeProfile> WritableSingleGameProfiles =>
+        Profiles.Where(profile => profile.IsSingleGame && !profile.Nor.IsReadOnly);
 }

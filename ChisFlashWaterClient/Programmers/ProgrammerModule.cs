@@ -22,7 +22,11 @@ internal enum ProgrammerProtocol
     Gbx,
     GbLink,
     Mori,
+    Mtp,
 }
+
+internal readonly record struct ProgrammerRuntimeInfo(
+    int? FirmwareVersion = null, bool? CanControlPower = null, int? PcbBoard = null);
 
 internal abstract class ProgrammerModule(
     ProgrammerWorkflow workflow,
@@ -36,12 +40,46 @@ internal abstract class ProgrammerModule(
     internal ProgrammerProtocol Protocol { get; } = protocol;
     internal virtual bool UsesGenericGbaProfileFallback => true;
 
+    internal virtual ProgrammerCapabilities DescribeCapabilities(ProgrammerRuntimeInfo? runtime = null) =>
+        ProgrammerCapabilities.Unknown with
+        {
+            Name = DisplayName(null),
+            SupportsGba = ModeSupport != ProgrammerModeSupport.GbcOnly,
+            SupportsGb = ModeSupport != ProgrammerModeSupport.GbaOnly,
+            FirmwareVersion = runtime?.FirmwareVersion,
+        };
+
+    // 两组协议共用存档指令，具体板型声明写入限制和可用外设。
+    protected ProgrammerCapabilities ChisCapabilities(ProgrammerRuntimeInfo? runtime, bool eepromWrite = true) =>
+        ProgrammerCapabilities.FromWorkflowAndName(DisplayName(null), isLk: false, isGbLink: false,
+            gbaOnly: ModeSupport == ProgrammerModeSupport.GbaOnly, gbcOnly: false, isChis: true) with
+        {
+            SupportsGbaEepromWrite = eepromWrite,
+            FirmwareVersion = runtime?.FirmwareVersion,
+        };
+
+    protected ProgrammerCapabilities LkCapabilities(ProgrammerRuntimeInfo? runtime, bool cameraClock = true, bool power = true) =>
+        ProgrammerCapabilities.FromWorkflowAndName(DisplayName(null), isLk: true, isGbLink: false,
+            gbaOnly: false, gbcOnly: false) with
+        {
+            SupportsCameraLiveView = cameraClock && runtime?.FirmwareVersion is null or >= 16,
+            SupportsPowerControl = power && (runtime?.CanControlPower ?? true),
+            FirmwareVersion = runtime?.FirmwareVersion,
+        };
+
     internal virtual bool Matches(string? pnpDeviceId, string? productName) => false;
     internal abstract string DisplayName(string? pnpDeviceId);
     internal virtual string LogName(string? pnpDeviceId) => DisplayName(pnpDeviceId);
 
-    internal virtual ProgrammerModule ConfirmPort(string portName)
+    internal virtual ProgrammerModule ConfirmPort(string portName, Action<ProgrammerRuntimeInfo>? confirmed = null)
     {
+        if (Protocol == ProgrammerProtocol.Gbx)
+        {
+            using var protocol = new WaterDeviceProtocol(portName);
+            Open(protocol, initializeCartPower: false);
+            confirmed?.Invoke(protocol.RuntimeInfo);
+            return this;
+        }
         using var connection = new SerialPort(portName);
         connection.Open();
         return this;

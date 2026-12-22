@@ -1,4 +1,5 @@
 using ChisFlashWaterClient.Programmers;
+using ChisFlashWaterClient.Services;
 using GbaMultiMenuBuilder.Fc;
 
 namespace ChisFlashWaterClient;
@@ -11,11 +12,24 @@ internal sealed partial class Form1
 
     internal string DescribeWrite()
     {
+        if (IsMtpSession)
+        {
+            var mtp = RequireMtpScan();
+            if (!changed) throw new InvalidOperationException(T("log", "workspace_no_changes", "No pending changes."));
+            int remove = mtp.Entries.Count - workspaceRows.Count(r => !r.IsPending);
+            return MtpCartridgeSession.Text("mtp_confirm", GameCount, remove, workspaceRows.Count(r => r.IsPending && Sidecar(r.PendingItem!) != null));
+        }
         var scan = WritableScan();
         string detail = $"{PortName} · {ProfileName(Profile)}\n{scan.ChipName}  {scan.RawNorIdHex}\n";
         if (Profile == BurnProfileMode.GbcUnselected) throw new InvalidOperationException(ProfileName(Profile));
         if (!changed) throw new InvalidOperationException(T("log", "workspace_no_changes", "No pending changes."));
-        if (HasTitleOnlyChange())
+        if (Profile == BurnProfileMode.WaterLinkChdr)
+        {
+            BuildChdrDirectoryDraft(scan);
+            detail += LocalizedText.T("client", "chdr_confirm",
+                "Commit the CHDR directory changes. Removed entries will disappear from the menu. ROM data and save slots are retained.");
+        }
+        else if (HasTitleOnlyChange())
             detail += ShellText("将仅擦写标题所在扇区。", "Rewrite only the sectors containing edited ROM titles.");
         else if (IsMix)
         {
@@ -51,10 +65,29 @@ internal sealed partial class Form1
 
     internal void Burn(CancellationToken token)
     {
+        if (IsMtpSession) { BurnMtp(token); return; }
         var scan = WritableScan();
         var kind = GetRequiredSelectedProgrammerKind();
         string name = RequirePort();
         token.ThrowIfCancellationRequested();
+        if (Profile == BurnProfileMode.WaterLinkChdr)
+        {
+            var draft = BuildChdrDirectoryDraft(scan);
+            if (kind != ProgrammerKind.WaterLink)
+                throw new NotSupportedException(LocalizedText.T("client", "chdr_write_requires",
+                    "CHDR writes require WaterLink sector passthrough and 128 KiB NOR sectors."));
+            using var protocol = new WaterDeviceProtocol(name, ReportTransferredBytes) { TransferCancellation = token };
+            OpenProgrammerProtocol(protocol, kind);
+            using var bus = new WaterChdrNorBus(protocol)
+            {
+                Geometry = scan.Geometry, EraseSector = TryEraseWaterLinkSectorPassthrough,
+            };
+            int active = ChdrCartridgeService.CommitDirectory(bus, draft, scan.ChdrActiveCopyIndex);
+            WaterCartScanner.ApplyChdrDirectory(scan, draft, active, legacy: false);
+            ResetWorkspace();
+            LoadInstalled(scan);
+            return;
+        }
         if (IsMix)
         {
             var expected = RequireMix();
@@ -114,6 +147,32 @@ internal sealed partial class Form1
         currentScanResult = after;
         ResetWorkspace();
         LoadInstalled(after);
+    }
+
+    internal ChdrDirectory BuildChdrDirectoryDraft(WaterCartScanResult scan)
+    {
+        if (scan.ChdrDirectory is not { } source || gbaDraftMenu is not null || gbaMenuRemoved ||
+            workspaceRows.Any(row => row.PendingItem is not null || row.CartEntry is null))
+            throw new NotSupportedException(LocalizedText.T("client", "chdr_directory_only",
+                "CHDR supports renaming, reordering and removing existing games. Use MTP for ROM or menu changes."));
+
+        // 草稿与活动目录分离。删除只释放条目，保留 SPI 归属；排序只改显示顺序。
+        var draft = new ChdrDirectory
+        {
+            Seq = source.Seq, NextOrder = source.NextOrder, MenuSize = source.MenuSize,
+            MenuFileName = source.MenuFileName, Reserved2Byte0 = source.Reserved2Byte0,
+        };
+        source.Owners.CopyTo(draft.Owners, 0);
+        var orders = workspaceRows.Select(row => source.Entries[row.CartEntry!.EntrySlot].Order).Order().ToArray();
+        for (int i = 0; i < workspaceRows.Count; i++)
+        {
+            var row = workspaceRows[i];
+            int slot = row.CartEntry!.EntrySlot;
+            draft.Entries[slot] = source.Entries[slot] with { Order = orders[i], Name = GetWorkspaceRowDisplayTitle(row) };
+        }
+        if (!ChdrDirectoryCodec.IsSane(draft))
+            throw new InvalidDataException(LocalizedText.T("client", "chdr_invalid", "Invalid CHDR directory or menu filename."));
+        return draft;
     }
 
     internal void InvalidateAfterFailedWrite()
@@ -209,6 +268,7 @@ internal sealed partial class Form1
 
     internal void Maintain(Maintenance task, CancellationToken token)
     {
+        if (IsMtpSession) throw new NotSupportedException(MtpCartridgeSession.Text("mtp_maintenance"));
         var scan = WritableScan();
         string name = RequirePort();
         var kind = GetRequiredSelectedProgrammerKind();

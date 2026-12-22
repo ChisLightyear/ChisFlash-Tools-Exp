@@ -7,7 +7,7 @@ namespace ChisFlashWaterClient;
 public static partial class ProgrammerPorts
 {
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    internal static IEnumerable<ProgrammerPort> EnumerateWindows(Func<string, ProgrammerModule?>? identifyCh340)
+    internal static IEnumerable<ProgrammerPort> EnumerateWindows()
     {
         using var searcher = new ManagementObjectSearcher("SELECT * FROM Win32_PnPEntity WHERE Caption LIKE '%(COM%'");
         using var devices = searcher.Get();
@@ -28,16 +28,10 @@ public static partial class ProgrammerPorts
                 ? ReadUsbProductName(device, pnpDeviceId)
                 : string.Empty;
             var module = ProgrammerModules.Resolve(pnpDeviceId, productName);
-            DateTime? arrival = null;
-            if (identifyCh340 is not null && Ch340Programmer.MatchesUsbId(pnpDeviceId))
-            {
-                module = identifyCh340(portName);
-                if (module is not null) arrival = ReadUsbLastArrival(device);
-            }
             yield return new ProgrammerPort(portName, pnpDeviceId, productName, string.IsNullOrWhiteSpace(caption) ? name : caption)
             {
                 Module = module,
-                UsbLastArrival = arrival,
+                UsbLastArrival = Ch340Programmer.MatchesUsbId(pnpDeviceId) ? ReadUsbLastArrival(device) : null,
             };
         }
     }

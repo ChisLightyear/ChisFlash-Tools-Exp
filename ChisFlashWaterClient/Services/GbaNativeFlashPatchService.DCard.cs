@@ -118,3 +118,4 @@ internal static partial class GbaNativeFlashPatchService
 
     private readonly record struct DCardFlash512Patch(int Boot, int Embedded, int SaveReturn, int Identify);
 }
+

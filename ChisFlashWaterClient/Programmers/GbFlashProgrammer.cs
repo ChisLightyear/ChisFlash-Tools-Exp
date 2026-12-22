@@ -8,14 +8,10 @@ internal sealed class GbFlashProgrammer() : ProgrammerModule(
     internal override bool Matches(string? pnpDeviceId, string? productName) =>
         Cdc.Matches(pnpDeviceId);
 
-    internal override string DisplayName(string? pnpDeviceId) => "GBFlash";
+    internal override ProgrammerCapabilities DescribeCapabilities(ProgrammerRuntimeInfo? runtime = null) =>
+        LkCapabilities(runtime);
 
-    internal override ProgrammerModule ConfirmPort(string portName)
-    {
-        using var connection = new WaterDeviceProtocol(portName);
-        Open(connection, initializeCartPower: false);
-        return this;
-    }
+    internal override string DisplayName(string? pnpDeviceId) => "GBFlash";
 
     internal override void Open(WaterDeviceProtocol protocol, bool initializeCartPower) =>
         protocol.OpenGbFlash();

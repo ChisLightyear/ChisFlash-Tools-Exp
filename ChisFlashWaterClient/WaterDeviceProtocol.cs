@@ -1,6 +1,5 @@
 using ClientText = ChisFlashWaterClient.Services.LocalizedText;
 using System;
-using System.Diagnostics;
 using System.IO.Ports;
 using System.Threading;
 using ChisFlashWaterClient.Programmers;
@@ -15,31 +14,84 @@ public sealed class WaterDeviceProtocol : IDisposable
     private readonly Action<int>? transferObserver;
     internal CancellationToken TransferCancellation { get; init; }
     internal GbaRomTiming RomTiming { get; } = new();
-    public byte? LastAckByte { get; private set; }
-    public bool LastAckTimedOut { get; private set; }
-    private bool lastReadTimedOut;
-    private bool carbonateFlashGbxCompatibility;
-    private bool useOriginalBeggarBufferHandling;
-    private LkCartTransport? lkTransport;
-    private GbLinkCartTransport? gbLink;
-    private GbLinkGbcTransport? gbLinkGbc;
-    internal GbLinkGbcTransport? GbLinkGbc => gbLinkGbc;
-    internal GbLinkCartTransport? GbLinkGba => gbLink;
+    private ICartridgeBusTransport? active;
+    internal ICartridgeBusTransport Bus => active ??= NewChis();
+    private ChisCartTransport NewChis(ProgrammerModule? programmer = null) =>
+        new(port, transferObserver, TransferCancellation, BeforeRomWrite, programmer);
+    public byte? LastAckByte => Bus.LastAckByte;
+    public bool LastAckTimedOut => Bus.LastAckTimedOut;
+    internal GbLinkGbcTransport? GbLinkGbc => (Bus as GbLinkBusTransport)?.Gbc;
+    internal GbLinkCartTransport? GbLinkGba => (Bus as GbLinkBusTransport)?.Gba;
     internal bool GbLinkBooted { get; private set; }
-    internal ProgrammerModule? IdentifiedProgrammer { get; private set; }
-    private LkCartTransport? GbxTransport => IdentifiedProgrammer?.Protocol == ProgrammerProtocol.Gbx ? lkTransport : null;
+    // 保留旧调用方以 null 判断原生 Chis 路径的约定。
+    internal ProgrammerModule? IdentifiedProgrammer => Bus.Programmer is { Protocol: not ProgrammerProtocol.Chis } module ? module : null;
+    internal LkCartTransport? OfficialSaveTransport => Bus as LkCartTransport;
+    internal ProgrammerRuntimeInfo RuntimeInfo => active is LkCartTransport lk ? lk.RuntimeInfo : default;
+    internal int FirmwareVersion => Bus.FirmwareVersion;
+    internal LkCartTransport CameraTransport =>
+        Bus is LkCartTransport { SupportsCameraLiveView: true } lk
+            ? lk : throw new NotSupportedException(CameraText.Get("requires"));
+    internal void ToggleClock(uint pulses, byte frequencyMhz) => Bus.ToggleClock(pulses, frequencyMhz);
+    internal byte[] ReadCameraRamNoCsPulse(uint address, int length) =>
+        CameraTransport.ReadCameraRamNoCsPulse(address, length);
+    internal void WriteCameraRamNoCsPulse(uint address, byte[] data) =>
+        CameraTransport.WriteCameraRamNoCsPulse(address, data);
     public string PortName => port.PortName;
     internal LegacySramRestore? BankSaveRestore { get; set; }
+    internal CartridgePowerPolicy? PowerPolicy { get; private set; }
+    internal Action<string>? PowerLog { get; private set; }
+    internal Action<int>? DelayAction { get; set; }
+    internal bool HasWriteActivity { get; private set; }
+    private bool bootSettled;
+
+    internal void ConfigurePowerPolicy(CartridgePowerPolicy? policy, Action<string>? log = null)
+    {
+        PowerPolicy = policy;
+        PowerLog = log;
+    }
+
+    internal void MarkWriteActivity() => HasWriteActivity = true;
+
+    internal void ApplyBootSettleIfNeeded()
+    {
+        if (bootSettled || PowerPolicy is not { Mode: CartridgePowerMode.DelayedPowerOff, BootSettleMs: > 0 } policy)
+            return;
+        bootSettled = true;
+        int ms = policy.BootSettleMs.Value;
+        PowerLog?.Invoke(ClientText.Tf("client", "power_boot_settle", "供电策略：上电稳定等待 {0}ms。", ms));
+        WaitPowerDelay(ms, allowCancel: true);
+    }
+
+    private void HoldPowerBeforeCloseIfNeeded()
+    {
+        if (!HasWriteActivity || PowerPolicy is not { Mode: CartridgePowerMode.DelayedPowerOff, SaveCommitHoldMs: > 0 } policy)
+            return;
+        int ms = policy.SaveCommitHoldMs.Value;
+        PowerLog?.Invoke(ClientText.Tf("client", "power_commit_hold", "供电策略：写入已完成，保持供电等待 {0}ms 以便卡带固化。", ms));
+        WaitPowerDelay(ms, allowCancel: false);
+    }
+
+    private void WaitPowerDelay(int milliseconds, bool allowCancel)
+    {
+        if (milliseconds <= 0) return;
+        if (DelayAction is { } custom)
+        {
+            custom(milliseconds);
+            return;
+        }
+        if (allowCancel && TransferCancellation.CanBeCanceled)
+        {
+            if (TransferCancellation.WaitHandle.WaitOne(milliseconds))
+                throw new OperationCanceledException(TransferCancellation);
+            return;
+        }
+        Thread.Sleep(milliseconds);
+    }
 
     internal bool SelectLegacyRomBucket(int bucket, int timeout) =>
         bucket >= 0 && (BankSaveRestore?.Select(this, bucket, timeout) ?? WriteLegacyRomBucket(bucket, timeout));
 
-    internal bool WriteLegacyRomBucket(int bucket, int timeout)
-    {
-        if (gbLink is not null) return gbLink.SelectBucket(bucket);
-        return WriteRamCommand(2, [(byte)(((bucket / 8) & 0x0f) << 4)], timeout) &&
-            WriteRamCommand(3, [(byte)(0x40 | ((bucket % 8) << 3))], timeout);
-    }
+    internal bool WriteLegacyRomBucket(int bucket, int timeout) => Bus.WriteLegacyRomBucket(bucket, timeout);
 
     public WaterDeviceProtocol(string portName, Action<int>? transferObserver = null)
     {
@@ -55,27 +107,15 @@ public sealed class WaterDeviceProtocol : IDisposable
     }
 
     public void Open(bool carbonateFlashGbxCompatibility = false, bool initializeCartPower = false,
-        bool useOriginalBeggarBufferHandling = false)
+        bool useOriginalBeggarBufferHandling = false) =>
+        OpenChis(null, carbonateFlashGbxCompatibility, initializeCartPower, useOriginalBeggarBufferHandling);
+
+    internal void OpenChis(ProgrammerModule? programmer, bool carbonateFlashGbxCompatibility = false,
+        bool initializeCartPower = false, bool useOriginalBeggarBufferHandling = false)
     {
-        this.carbonateFlashGbxCompatibility = carbonateFlashGbxCompatibility;
-        this.useOriginalBeggarBufferHandling = useOriginalBeggarBufferHandling;
-        if (TransferCancellation.CanBeCanceled)
-        {
-            port.ReadTimeout = 3000;
-            port.WriteTimeout = 3000;
-        }
-        port.Open();
-        port.RtsEnable = true;
-        port.DtrEnable = true;
-        port.RtsEnable = false;
-        port.DtrEnable = false;
-        DiscardInputSafely();
-        if (carbonateFlashGbxCompatibility && initializeCartPower)
-        {
-            // 退出FlashGBX会话后恢复3.3V，避免沿用其关电或5V状态。
-            // 该固件切换电源保留200ms隔离窗口，期间不再翻转控制线。
-            SetCartPower(1);
-        }
+        var connection = NewChis(programmer);
+        connection.Open(carbonateFlashGbxCompatibility, initializeCartPower, useOriginalBeggarBufferHandling);
+        active = connection;
     }
 
     public void Dispose()
@@ -89,8 +129,12 @@ public sealed class WaterDeviceProtocol : IDisposable
         {
             try
             {
-                try { CloseTransport(); }
-                finally { port.Dispose(); }
+                try { HoldPowerBeforeCloseIfNeeded(); }
+                finally
+                {
+                    try { active?.Close(); }
+                    finally { port.Dispose(); }
+                }
             }
             // 拔线时不能用串口关闭错误覆盖原值和未还原提示。
             catch (Exception close) when (failure is not null && close is IOException or InvalidOperationException or UnauthorizedAccessException)
@@ -98,57 +142,56 @@ public sealed class WaterDeviceProtocol : IDisposable
         }
     }
 
-    private void CloseTransport()
+    public void OpenGbFlash() => OpenLk(new GbFlashProfile());
+    internal void OpenGameBub() => OpenLk(new GameBubProfile());
+    internal void OpenJoeyJr() => OpenLk(new JoeyJrProfile());
+
+    internal void OpenLk(LkBoardProfile profile)
     {
-        lkTransport?.CloseJoeyJr();
-        if (gbLinkGbc is not { } agent) return;
-        gbLinkGbc = null;
-        // 与 Cart Doctor 一致，返回菜单失败时保留原操作的结果。
-        try { agent.Disconnect(); }
-        catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException) { }
+        var connection = new LkCartTransport(port, transferObserver, profile);
+        try { connection.Open(); }
+        catch
+        {
+            // Joey Jr 可能已进入 LK 模式，仍需按原协议退出。
+            connection.Close();
+            throw;
+        }
+        active = connection;
     }
 
-    public void OpenGbFlash()
-    {
-        var connection = new LkCartTransport(port, transferObserver);
-        connection.OpenGbFlash();
-        lkTransport = connection;
-        IdentifiedProgrammer = ProgrammerModules.GbFlash;
-    }
-
-    private GbLinkSession OpenGbLinkPort(int readTimeout)
-    {
-        port.BaudRate = 115200;
-        port.ReadTimeout = readTimeout;
-        port.WriteTimeout = 3000;
-        port.DtrEnable = true;
-        port.Open();
-        return new GbLinkSession(port.BaseStream);
-    }
-
-    internal void BootGbLinkGbc() => OpenGbLinkPort(3000).BootGbc();
+    internal void BootGbLinkGbc() => new GbLinkBusTransport(port, transferObserver).BootGbc();
 
     internal void OpenGbLinkGbc(int capacity)
     {
-        var agent = new GbLinkGbcTransport(OpenGbLinkPort(5000), transferObserver) { UseMbcx = capacity == 0x2000000 };
-        agent.Connect();
-        gbLinkGbc = agent;
-        IdentifiedProgrammer = ProgrammerModules.GbLink;
+        var connection = new GbLinkBusTransport(port, transferObserver);
+        connection.OpenGbc(capacity);
+        active = connection;
     }
 
     internal void OpenGbLink(bool allowMultiboot)
     {
-        var session = OpenGbLinkPort(3000);
-        GbLinkBooted = session.Configure(allowMultiboot);
-        gbLink = new GbLinkCartTransport(session, transferObserver);
-        IdentifiedProgrammer = ProgrammerModules.GbLink;
+        var connection = new GbLinkBusTransport(port, transferObserver);
+        GbLinkBooted = connection.OpenGba(allowMultiboot);
+        active = connection;
     }
 
-    internal void OpenJoeyJr()
+    internal bool TryOpenCarbonateCameraLk(ProgrammerModule carbonate)
     {
-        lkTransport = new LkCartTransport(port, transferObserver, joeyJr: true);
-        lkTransport.OpenJoeyJr();
-        IdentifiedProgrammer = ProgrammerModules.JoeyJr;
+        if (carbonate is not CarbonateProgrammer) return false;
+        int timeout = port.ReadTimeout;
+        try
+        {
+            OpenLk(new CarbonateLkProfile(carbonate));
+            return true;
+        }
+        catch (Exception ex) when (port.IsOpen && ex is TimeoutException or IOException)
+        {
+            // 纯原生固件把单字节 A1 当作未完成的帧。重开串口后由 Chis 重置控制线。
+            active = null;
+            port.Close();
+            port.ReadTimeout = timeout;
+            return false;
+        }
     }
 
     internal bool TryOpenGbFlash()
@@ -161,11 +204,18 @@ public sealed class WaterDeviceProtocol : IDisposable
         catch (Exception ex) when (port.IsOpen && ex is TimeoutException or IOException)
         {
             port.Close();
+            active = null;
             return false;
         }
     }
 
-    internal ProgrammerModule IdentifyGbXCart() => ReadGbXCartIdentity(expected: null).Programmer;
+    internal ProgrammerModule IdentifyGbXCart(out ProgrammerRuntimeInfo runtime)
+    {
+        var connection = ReadGbXCartIdentity(expected: null);
+        var firmware = connection.Firmware;
+        runtime = new(firmware.LkVersion, firmware.CanControlPower, firmware.Board);
+        return connection.Programmer;
+    }
 
     internal ProgrammerModule OpenGbXCart(GbXCartProgrammer expected)
     {
@@ -173,8 +223,7 @@ public sealed class WaterDeviceProtocol : IDisposable
         var identified = connection.Programmer;
         identified.ConfigurePort(port, connection.Firmware);
         port.ReadTimeout = 5000;
-        lkTransport = new LkCartTransport(port, transferObserver, connection);
-        IdentifiedProgrammer = identified;
+        active = new LkCartTransport(port, transferObserver, identified.Profile(connection.Firmware, port.BaudRate));
         return identified;
     }
 
@@ -193,28 +242,8 @@ public sealed class WaterDeviceProtocol : IDisposable
         return connection;
     }
 
-    public bool TryReadLegacyNorId(out byte[] id, int timeoutMs = Timeout.Infinite)
-    {
-        if (gbLink is not null) { id = gbLink.ReadNorId(); return true; }
-        if (GbxTransport is { } transport)
-        {
-            id = new byte[8];
-            transport.WriteGbaNorCommands([(0x555u, 0xAA), (0x2AAu, 0x55), (0x555u, 0x90)]);
-            try
-            {
-                byte[] words = new byte[4];
-                transport.Read(false, false, 0, words);
-                words.CopyTo(id, 0);
-                transport.Read(false, false, 0x1C, words);
-                words.CopyTo(id, 4);
-                return true;
-            }
-            finally { transport.WriteGbaNorCommands([(0u, 0xF0)]); }
-        }
-        SendPackage([0xF0]);
-        id = new byte[8];
-        return TryReadPayload(id, timeoutMs);
-    }
+    public bool TryReadLegacyNorId(out byte[] id, int timeoutMs = Timeout.Infinite) =>
+        Bus.TryReadLegacyNorId(out id, timeoutMs);
 
     public bool TryReadLocalMagicId(out byte[] payload)
     {
@@ -239,17 +268,15 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryReadExtendedId(out byte[] payload)
     {
-        if (GbxTransport is not null || gbLink is not null) { payload = []; return false; }
-        SendPackage([0xA4]);
+        if (!Bus.SupportsWaterLinkCommands) { payload = []; return false; }
         payload = new byte[32];
-        return TryReadPayload(payload, Timeout.Infinite);
+        return Bus.SendVendorCommand(ChisCommand.ExtendedId, Timeout.Infinite, response: payload);
     }
 
     public bool TryReadSysInfo(out WaterSysInfo info, int timeoutMs = Timeout.Infinite)
     {
-        SendPackage([0xA2]);
         byte[] payload = new byte[32];
-        if (!TryReadPayload(payload, timeoutMs))
+        if (!Bus.SendVendorCommand(ChisCommand.SystemInfo, timeoutMs, response: payload))
         {
             info = default;
             return false;
@@ -272,9 +299,8 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryReadSaveSlotSummary(out byte[] payload, int timeoutMs = Timeout.Infinite)
     {
-        SendPackage([0xA5]);
         payload = new byte[4 + 1 + WaterSaveSlotSummaryInfo.SlotCount];
-        return TryReadPayload(payload, timeoutMs);
+        return Bus.SendVendorCommand(ChisCommand.SlotSummary, timeoutMs, response: payload);
     }
 
     public bool TryReadSaveSlotSummaryFiltered(IReadOnlyCollection<byte> gameSlots, out byte[] payload, int timeoutMs = Timeout.Infinite)
@@ -283,55 +309,18 @@ public sealed class WaterDeviceProtocol : IDisposable
             .Where(slot => slot < WaterSaveSlotSummaryInfo.SlotCount)
             .Take(WaterSaveSlotSummaryInfo.SlotCount)
             .ToArray();
-        byte[] pack = new byte[1 + 1 + slots.Length];
-        pack[0] = 0xA6;
-        pack[1] = (byte)slots.Length;
-        Array.Copy(slots, 0, pack, 2, slots.Length);
-
-        SendPackage(pack);
         payload = new byte[4 + 1 + (slots.Length * 2)];
-        return TryReadPayload(payload, timeoutMs);
+        return Bus.SendVendorCommand(ChisCommand.FilteredSummary, timeoutMs, data: slots, response: payload);
     }
 
-    public bool TryReadSaveSlotWindow(byte gameSlot, uint slotOffset, byte[] buffer, int timeoutMs = Timeout.Infinite)
-    {
-        byte[] pack = new byte[1 + 1 + 4 + 2];
-        pack[0] = 0xA7;
-        pack[1] = gameSlot;
-        Array.Copy(BitConverter.GetBytes(slotOffset), 0, pack, 2, 4);
-        Array.Copy(BitConverter.GetBytes((ushort)buffer.Length), 0, pack, 6, 2);
+    public bool TryReadSaveSlotWindow(byte gameSlot, uint slotOffset, byte[] buffer, int timeoutMs = Timeout.Infinite) =>
+        Bus.SendVendorCommand(ChisCommand.SlotWindow, timeoutMs, slotOffset, [gameSlot], buffer);
 
-        SendPackage(pack);
-        return TryReadPayload(buffer, timeoutMs);
-    }
+    public bool TryReadSpiFlash(uint byteAddress, byte[] buffer, int timeoutMs = Timeout.Infinite) =>
+        Bus.SendVendorCommand(ChisCommand.ReadSpi, timeoutMs, byteAddress, response: buffer);
 
-    public bool TryReadSpiFlash(uint byteAddress, byte[] buffer, int timeoutMs = Timeout.Infinite)
-    {
-        byte[] pack = new byte[1 + 4 + 2];
-        pack[0] = 0xA8;
-        Array.Copy(BitConverter.GetBytes(byteAddress), 0, pack, 1, 4);
-        Array.Copy(BitConverter.GetBytes((ushort)buffer.Length), 0, pack, 5, 2);
-
-        SendPackage(pack);
-        return TryReadPayload(buffer, timeoutMs);
-    }
-
-    public void SetCartPower(byte mode)
-    {
-        SendPackage([0xA0, mode]);
-        if (carbonateFlashGbxCompatibility)
-        {
-            Thread.Sleep(250);
-            DiscardInputSafely();
-        }
-        else PulseControlSignals(tailDelayMs: 10);
-    }
-
-    public void SetCartPhiDiv(byte divider)
-    {
-        SendPackage([0xA1, (byte)(divider & 0x7F)]);
-        PulseControlSignals(tailDelayMs: 0);
-    }
+    public void SetCartPower(byte mode) => Bus.SendVendorCommand(ChisCommand.Power, Timeout.Infinite, mode);
+    public void SetCartPhiDiv(byte divider) => Bus.SendVendorCommand(ChisCommand.PhiDiv, Timeout.Infinite, divider);
 
     public bool TryReadSpiFlashRange(uint byteAddress, byte[] buffer, int chunkSize = 4096, int timeoutMsPerChunk = Timeout.Infinite)
     {
@@ -356,103 +345,46 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryEraseSpiFlashBlock(uint byteAddress, int timeoutMs = Timeout.Infinite)
     {
-        byte[] pack = new byte[1 + 4];
-        pack[0] = 0xA9;
-        Array.Copy(BitConverter.GetBytes(byteAddress), 0, pack, 1, 4);
-
-        SendPackage(pack);
-        return TryReadAck(timeoutMs);
+        MarkWriteActivity();
+        return Bus.SendVendorCommand(ChisCommand.EraseSpi, timeoutMs, byteAddress);
     }
 
     public bool TryWriteSpiFlash(uint byteAddress, byte[] bytes, int timeoutMs = Timeout.Infinite)
     {
-        byte[] pack = new byte[1 + 4 + bytes.Length];
-        pack[0] = 0xAA;
-        Array.Copy(BitConverter.GetBytes(byteAddress), 0, pack, 1, 4);
-        Array.Copy(bytes, 0, pack, 5, bytes.Length);
+        MarkWriteActivity();
+        return Bus.SendVendorCommand(ChisCommand.WriteSpi, timeoutMs, byteAddress, bytes);
+    }
 
-        SendPackage(pack);
-        return TryReadAck(timeoutMs);
+    private void BeforeRomWrite(uint wordAddress)
+    {
+        if (wordAddress == 0x800000) BankSaveRestore?.BeforeChangingSavePage();
+        else BankSaveRestore?.RequirePowerConfirmation(changingBucket: false);
     }
 
     public bool TryWriteRom(uint wordAddress, byte[] bytes, int timeoutMs = Timeout.Infinite)
     {
-        if (wordAddress == 0x800000) BankSaveRestore?.BeforeChangingSavePage();
-        else BankSaveRestore?.RequirePowerConfirmation(changingBucket: false);
-        if (gbLink is not null) { gbLink.WriteRom(wordAddress, bytes); return true; }
-        if (GbxTransport is { } transport) { transport.WriteBus(false, wordAddress << 1, bytes); return true; }
-        byte[] pack = new byte[1 + 4 + bytes.Length];
-        pack[0] = 0xF5;
-        Array.Copy(BitConverter.GetBytes(wordAddress), 0, pack, 1, 4);
-        Array.Copy(bytes, 0, pack, 5, bytes.Length);
-
-        SendPackage(pack);
-        return TryReadAck(timeoutMs);
+        BeforeRomWrite(wordAddress);
+        return Bus.TryWriteRom(wordAddress, bytes, timeoutMs);
     }
 
-    internal bool TryWriteGbaNorCommands(ReadOnlySpan<(uint WordAddress, ushort Value)> commands, int timeoutMs)
-    {
-        if (gbLink is not null) { gbLink.WriteNorCommands(commands); return true; }
-        if (GbxTransport is { } transport)
-        {
-            transport.WriteGbaNorCommands(commands);
-            return true;
-        }
-
-        foreach (var (wordAddress, value) in commands)
-            if (!TryWriteRom(wordAddress, BitConverter.GetBytes(value), timeoutMs)) return false;
-        return true;
-    }
+    internal bool TryWriteGbaNorCommands(ReadOnlySpan<(uint WordAddress, ushort Value)> commands, int timeoutMs) =>
+        Bus.TryWriteGbaNorCommands(commands, timeoutMs);
 
     public bool TryReadRom(uint byteAddress, byte[] buffer, int timeoutMs = Timeout.Infinite)
     {
         TransferCancellation.ThrowIfCancellationRequested();
-        if (gbLink is not null) { gbLink.Read(false, byteAddress, buffer); return true; }
-        if (GbxTransport is { } transport) { transport.Read(false, false, byteAddress, buffer); return true; }
-        byte[] pack = new byte[1 + 4 + 2];
-        pack[0] = 0xF6;
-        Array.Copy(BitConverter.GetBytes(byteAddress), 0, pack, 1, 4);
-        Array.Copy(BitConverter.GetBytes((ushort)buffer.Length), 0, pack, 5, 2);
-
-        SendPackage(pack);
-        return TryReadPayload(buffer, timeoutMs);
+        return Bus.TryReadRom(byteAddress, buffer, timeoutMs);
     }
 
     public bool TryReadRomRange(uint byteAddress, byte[] buffer, int chunkSize = 4096, int timeoutMsPerChunk = Timeout.Infinite,
-        Action<int>? onRead = null)
-    {
-        if (buffer.Length == 0)
-            return true;
-
-        chunkSize = Math.Clamp(chunkSize, 1, ushort.MaxValue);
-
-        for (int offset = 0; offset < buffer.Length; offset += chunkSize)
-        {
-            int readLength = Math.Min(chunkSize, buffer.Length - offset);
-            byte[] chunk = new byte[readLength];
-
-            if (!TryReadRom(byteAddress + (uint)offset, chunk, timeoutMsPerChunk))
-                return false;
-
-            Buffer.BlockCopy(chunk, 0, buffer, offset, readLength);
-            onRead?.Invoke(readLength);
-        }
-
-        return true;
-    }
+        Action<int>? onRead = null) =>
+        RomRangeReader.TryReadLinear(byteAddress, buffer, chunkSize, timeoutMsPerChunk, TryReadRom, onRead);
 
     public bool TryEraseLegacyRomChip(int timeoutMs = Timeout.Infinite)
     {
+        MarkWriteActivity();
         BankSaveRestore?.RequirePowerConfirmation(changingBucket: false);
-        if (GbxTransport is not null || gbLink is not null)
-        {
-            return TryWriteGbaNorCommands([
-                (0x555u, 0xAA), (0x2AAu, 0x55), (0x555u, 0x80),
-                (0x555u, 0xAA), (0x2AAu, 0x55), (0x555u, 0x10),
-            ], timeoutMs);
-        }
-        SendPackage([0xF1]);
-        return TryReadAck(timeoutMs);
+        return Bus.TryEraseLegacyRomChip(timeoutMs);
     }
 
     /// <summary>
@@ -467,13 +399,8 @@ public sealed class WaterDeviceProtocol : IDisposable
     /// </summary>
     public bool TryWriteEraseSequence(uint wordAddress, byte[] payload, int timeoutMs = Timeout.Infinite)
     {
-        byte[] pack = new byte[1 + 4 + payload.Length];
-        pack[0] = 0xAD;
-        Array.Copy(BitConverter.GetBytes(wordAddress), 0, pack, 1, 4);
-        Array.Copy(payload, 0, pack, 5, payload.Length);
-
-        SendPackage(pack);
-        return TryReadAck(timeoutMs);
+        MarkWriteActivity();
+        return Bus.SendVendorCommand(ChisCommand.EraseSequence, timeoutMs, wordAddress, payload);
     }
 
     [Obsolete("Firmware-side 0xF3 erase is unsafe. Use the host-controlled per-sector passthrough erase sequence.", error: true)]
@@ -485,86 +412,60 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     public bool TryProgramRom(uint byteAddress, byte[] bytes, ushort bufferWriteBytes, int timeoutMs = Timeout.Infinite)
     {
+        MarkWriteActivity();
         BankSaveRestore?.RequirePowerConfirmation(changingBucket: false);
-        if (gbLink is not null) { gbLink.ProgramRom(byteAddress, bytes, bufferWriteBytes); return true; }
-        if (GbxTransport is { } transport) { transport.ProgramRom(false, byteAddress, bytes, bufferWriteBytes); return true; }
-        byte[] pack = new byte[1 + 4 + 2 + bytes.Length];
-        pack[0] = 0xF4;
-        Array.Copy(BitConverter.GetBytes(byteAddress), 0, pack, 1, 4);
-        Array.Copy(BitConverter.GetBytes(bufferWriteBytes), 0, pack, 5, 2);
-        Array.Copy(bytes, 0, pack, 7, bytes.Length);
-
-        SendPackage(pack);
-        return TryReadAck(timeoutMs);
+        return Bus.TryProgramRom(byteAddress, bytes, bufferWriteBytes, timeoutMs);
     }
 
     public bool TryWriteRam(uint byteAddress, byte[] bytes, int timeoutMs = Timeout.Infinite)
     {
+        // 单字节写入常用于 Flash 存档切 bank / 发命令；多字节数据写入才自动标记固化等待。
+        if (bytes.Length > 1) MarkWriteActivity();
         if (byteAddress <= 3 && (long)byteAddress + bytes.Length > 2)
             BankSaveRestore?.BeforeChangingSavePage();
         return WriteRamCommand(byteAddress, bytes, timeoutMs);
     }
 
-    internal bool WriteRamCommand(uint byteAddress, byte[] bytes, int timeoutMs)
-    {
-        if (gbLink is not null) { gbLink.WriteRam(byteAddress, bytes); return true; }
-        if (GbxTransport is { } transport) { transport.WriteRam(false, byteAddress, bytes); return true; }
-        byte[] pack = new byte[1 + 4 + bytes.Length];
-        pack[0] = 0xF7;
-        Array.Copy(BitConverter.GetBytes(byteAddress), 0, pack, 1, 4);
-        Array.Copy(bytes, 0, pack, 5, bytes.Length);
+    internal bool WriteRamCommand(uint byteAddress, byte[] bytes, int timeoutMs) =>
+        Bus.TryWriteRam(byteAddress, bytes, timeoutMs);
 
-        SendPackage(pack);
-        return TryReadAck(timeoutMs);
-    }
-
-    public bool TryReadRam(uint byteAddress, byte[] buffer, int timeoutMs = Timeout.Infinite)
-    {
-        if (gbLink is not null) { gbLink.Read(true, byteAddress, buffer); return true; }
-        if (GbxTransport is { } transport) { transport.Read(false, true, byteAddress, buffer); return true; }
-        byte[] pack = new byte[1 + 4 + 2];
-        pack[0] = 0xF8;
-        Array.Copy(BitConverter.GetBytes(byteAddress), 0, pack, 1, 4);
-        Array.Copy(BitConverter.GetBytes((ushort)buffer.Length), 0, pack, 5, 2);
-
-        SendPackage(pack);
-        return TryReadPayload(buffer, timeoutMs);
-    }
+    public bool TryReadRam(uint byteAddress, byte[] buffer, int timeoutMs = Timeout.Infinite) =>
+        Bus.TryReadRam(byteAddress, buffer, timeoutMs);
 
     public bool TryProgramFlashSave(uint byteAddress, byte[] data)
     {
-        if (GbxTransport is { } transport) { transport.WriteRam(false, byteAddress, data, flashSave: true); return true; }
-        byte[] packet = new byte[5 + data.Length];
-        packet[0] = 0xF9;
-        BitConverter.GetBytes(byteAddress).CopyTo(packet, 1);
-        data.CopyTo(packet, 5);
-        SendPackage(packet);
-        return TryReadAck(Timeout.Infinite);
+        MarkWriteActivity();
+        return Bus.TryProgramFlashSave(byteAddress, data);
+    }
+
+    internal void ReadGbaEeprom(bool is64K, uint startBlock, byte[] destination) =>
+        Bus.ReadGbaEeprom(is64K, startBlock, destination);
+
+    internal void WriteGbaEeprom(bool is64K, uint startBlock, byte[] data)
+    {
+        MarkWriteActivity();
+        Bus.WriteGbaEeprom(is64K, startBlock, data);
+    }
+
+    internal void ReadGbcMbc7Eeprom(uint address, byte[] destination) =>
+        Bus.ReadGbcMbc7Eeprom(address, destination);
+
+    internal void WriteGbcMbc7Eeprom(uint address, byte[] data)
+    {
+        MarkWriteActivity();
+        Bus.WriteGbcMbc7Eeprom(address, data);
     }
 
     public bool TryWriteFramSave(uint byteAddress, byte[] data)
     {
-        if (GbxTransport is not null || gbLink is not null) return TryWriteRam(byteAddress, data);
-        byte[] packet = new byte[6 + data.Length];
-        packet[0] = 0xE7;
-        BitConverter.GetBytes(byteAddress).CopyTo(packet, 1);
-        packet[5] = 25;
-        data.CopyTo(packet, 6);
-        SendPackage(packet);
-        return TryReadAck(Timeout.Infinite);
+        MarkWriteActivity();
+        if (Bus.FramUsesRam && byteAddress <= 3 && (long)byteAddress + data.Length > 2)
+            BankSaveRestore?.BeforeChangingSavePage();
+        return Bus.TryWriteFramSave(byteAddress, data);
     }
 
-    public bool TryReadFramSave(uint byteAddress, byte[] buffer)
-    {
-        if (GbxTransport is not null || gbLink is not null) return TryReadRam(byteAddress, buffer);
-        byte[] packet = new byte[8];
-        packet[0] = 0xE8;
-        BitConverter.GetBytes(byteAddress).CopyTo(packet, 1);
-        BitConverter.GetBytes((ushort)buffer.Length).CopyTo(packet, 5);
-        packet[7] = 25;
-        SendPackage(packet);
-        return TryReadPayload(buffer, Timeout.Infinite);
-    }
+    public bool TryReadFramSave(uint byteAddress, byte[] buffer) =>
+        Bus.TryReadFramSave(byteAddress, buffer);
 
     public bool TryReadRamRange(uint byteAddress, byte[] buffer, int chunkSize = 4096, int timeoutMsPerChunk = Timeout.Infinite,
         CancellationToken cancellationToken = default)
@@ -589,181 +490,20 @@ public sealed class WaterDeviceProtocol : IDisposable
         return true;
     }
 
-    public bool TryWriteGbc(uint byteAddress, byte[] bytes, int timeoutMs = Timeout.Infinite)
-    {
-        if (gbLinkGbc is not null) { gbLinkGbc.Write(byteAddress, bytes); return true; }
-        if (GbxTransport is { } transport)
-        {
-            if (bytes.Length > 1 && byteAddress is >= 0xA000 and < 0xC000) transport.WriteRam(true, byteAddress, bytes);
-            else transport.WriteBus(true, byteAddress, bytes);
-            return true;
-        }
-        byte[] pack = new byte[1 + 4 + bytes.Length];
-        pack[0] = 0xFA;
-        Array.Copy(BitConverter.GetBytes(byteAddress), 0, pack, 1, 4);
-        Array.Copy(bytes, 0, pack, 5, bytes.Length);
+    public bool TryWriteGbc(uint byteAddress, byte[] bytes, int timeoutMs = Timeout.Infinite) =>
+        Bus.TryWriteGbc(byteAddress, bytes, timeoutMs);
 
-        SendPackage(pack);
-        return TryReadAck(timeoutMs);
-    }
-
-    public bool TryReadGbc(uint byteAddress, byte[] buffer, int timeoutMs = Timeout.Infinite)
-    {
-        if (gbLinkGbc is not null) { gbLinkGbc.Read(byteAddress, buffer); return true; }
-        if (GbxTransport is { } transport) { transport.Read(true, byteAddress is >= 0xA000 and < 0xC000, byteAddress, buffer); return true; }
-        byte[] pack = new byte[1 + 4 + 2];
-        pack[0] = 0xFB;
-        Array.Copy(BitConverter.GetBytes(byteAddress), 0, pack, 1, 4);
-        Array.Copy(BitConverter.GetBytes((ushort)buffer.Length), 0, pack, 5, 2);
-
-        SendPackage(pack);
-        return TryReadPayload(buffer, timeoutMs);
-    }
+    public bool TryReadGbc(uint byteAddress, byte[] buffer, int timeoutMs = Timeout.Infinite) =>
+        Bus.TryReadGbc(byteAddress, buffer, timeoutMs);
 
     internal int GbcProgramLimit { get; set; } = ushort.MaxValue;
 
     public bool TryProgramGbcRom(uint byteAddress, byte[] bytes, ushort bufferWriteBytes, int timeoutMs = Timeout.Infinite)
     {
-        if (gbLinkGbc is not null) { gbLinkGbc.ProgramRom(byteAddress, bytes); return true; }
+        MarkWriteActivity();
         bufferWriteBytes = (ushort)Math.Min((int)bufferWriteBytes, GbcProgramLimit);
-        if (GbxTransport is { } transport) { transport.ProgramRom(true, byteAddress, bytes, bufferWriteBytes); return true; }
-        byte[] pack = new byte[1 + 4 + 2 + bytes.Length];
-        pack[0] = 0xFC;
-        Array.Copy(BitConverter.GetBytes(byteAddress), 0, pack, 1, 4);
-        Array.Copy(BitConverter.GetBytes(bufferWriteBytes), 0, pack, 5, 2);
-        Array.Copy(bytes, 0, pack, 7, bytes.Length);
-
-        SendPackage(pack);
-        return TryReadAck(timeoutMs);
+        return Bus.TryProgramGbcRom(byteAddress, bytes, bufferWriteBytes, timeoutMs);
     }
 
-    private void SendPackage(byte[] bytes)
-    {
-        if (gbLink is not null || gbLinkGbc is not null)
-            throw new NotSupportedException(ClientText.Tf("client", "gblink_unsupported", "GB-Link does not support command 0x{0:X2}.", bytes[0]));
-        if (GbxTransport is not null)
-            throw new NotSupportedException(IdentifiedProgrammer is GbXCartProgrammer
-                ? ClientText.Tf("client", "gbxcart_waterlink_command", "GBxCart RW does not support WaterLink command 0x{0:X2}.", bytes[0])
-                : ClientText.Tf("client", "gbflash_waterlink_command", "GBFlash does not support WaterLink command 0x{0:X2}.", bytes[0]));
-        lastReadTimedOut = false;
-        IReadOnlyList<byte[]> frames = LegacyCommandFraming.BuildFrames(bytes, carbonateFlashGbxCompatibility);
-        for (int index = 0; index < frames.Count; index++)
-        {
-            if (!useOriginalBeggarBufferHandling) DiscardInputSafely();
-            byte[] frame = frames[index];
-            port.Write(frame, 0, frame.Length);
-            transferObserver?.Invoke(frame.Length - 4);
-            // 中间分包各自等ACK；最后一个应答仍由原命令调用者处理。
-            if (index + 1 < frames.Count && !TryReadAck(Timeout.Infinite))
-                throw new IOException(ClientText.T("client", "carbonate_packet_ack", "No ACK received for the calcium carbonate packet: ") + DescribeLastAckFailure());
-        }
-    }
-
-    private void PulseControlSignals(int tailDelayMs)
-    {
-        Thread.Sleep(10);
-        port.RtsEnable = true;
-        port.DtrEnable = true;
-        port.RtsEnable = false;
-        port.DtrEnable = false;
-        if (tailDelayMs > 0)
-        {
-            Thread.Sleep(tailDelayMs);
-        }
-    }
-
-    private bool TryReadAck(int timeoutMs)
-    {
-        LastAckByte = null;
-        LastAckTimedOut = false;
-        Stopwatch stopwatch = Stopwatch.StartNew();
-
-        while (port.BytesToRead == 0)
-        {
-            CheckCancelledWait(timeoutMs, stopwatch);
-            if (timeoutMs >= 0 && stopwatch.ElapsedMilliseconds >= timeoutMs)
-            {
-                LastAckTimedOut = true;
-                DiscardInputSafely();
-                return false;
-            }
-        }
-
-        byte[] ack = new byte[1];
-        port.Read(ack, 0, 1);
-        LastAckByte = ack[0];
-        DiscardInputSafely();
-
-        return ack[0] == AckOk;
-    }
-
-    public string DescribeLastAckFailure()
-    {
-        if (lastReadTimedOut) return "Read timeout";
-        if (LastAckTimedOut)
-        {
-            return "ACK timeout";
-        }
-
-        if (!LastAckByte.HasValue)
-        {
-            return "ACK failed";
-        }
-
-        return $"unexpected ACK byte 0x{LastAckByte.Value:X2}";
-    }
-
-    // 给已发出的命令留出收完应答的时间。回零和存档收尾有独立的有限超时。
-    private void CheckCancelledWait(int timeoutMs, Stopwatch stopwatch)
-    {
-        if (timeoutMs == Timeout.Infinite && TransferCancellation.IsCancellationRequested &&
-            stopwatch.ElapsedMilliseconds >= 1500)
-            throw new OperationCanceledException(TransferCancellation);
-    }
-
-    private bool TryReadPayload(byte[] payload, int timeoutMs)
-    {
-        int expectedCount = payload.Length + 2;
-        byte[] buffer = new byte[expectedCount];
-        Stopwatch stopwatch = Stopwatch.StartNew();
-        int receivedCount = 0;
-
-        while (receivedCount < expectedCount)
-        {
-            CheckCancelledWait(timeoutMs, stopwatch);
-            int bytesToRead = port.BytesToRead;
-            if (bytesToRead > 0)
-            {
-                if (bytesToRead + receivedCount > expectedCount)
-                    bytesToRead = expectedCount - receivedCount;
-
-                receivedCount += port.Read(buffer, receivedCount, bytesToRead);
-                stopwatch.Restart();
-            }
-            else
-            {
-                if (timeoutMs >= 0 && stopwatch.ElapsedMilliseconds >= timeoutMs)
-                {
-                    lastReadTimedOut = true;
-                    DiscardInputSafely();
-                    return false;
-                }
-            }
-        }
-
-        Array.Copy(buffer, 2, payload, 0, payload.Length);
-        transferObserver?.Invoke(payload.Length);
-        return true;
-    }
-
-    private void DiscardInputSafely()
-    {
-        try
-        {
-            port.DiscardInBuffer();
-        }
-        catch
-        {
-        }
-    }
+    public string DescribeLastAckFailure() => Bus.DescribeLastAckFailure();
 }

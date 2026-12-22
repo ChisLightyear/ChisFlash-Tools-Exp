@@ -29,11 +29,14 @@ internal sealed class CarbonateProgrammer(bool flashGbxCompatibility) : Programm
             : @"^\s*ChisFlash\s+Carbonate(?:\s+Original)?\s*$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    internal override ProgrammerCapabilities DescribeCapabilities(ProgrammerRuntimeInfo? runtime = null) =>
+        ChisCapabilities(runtime, eepromWrite: !flashGbxCompatibility) with { SupportsCameraLiveView = true };
+
     internal override string DisplayName(string? pnpDeviceId) => flashGbxCompatibility
         ? ClientText.T("value", "programmer_carbonate_flashgbx", "ChisFlash Carbonate (FlashGBX compatible)")
         : ClientText.T("value", "programmer_carbonate", "chisflash newflasher");
 
     internal override void Open(WaterDeviceProtocol protocol, bool initializeCartPower) =>
-        protocol.Open(carbonateFlashGbxCompatibility: flashGbxCompatibility, initializeCartPower: initializeCartPower,
+        protocol.OpenChis(this, carbonateFlashGbxCompatibility: flashGbxCompatibility, initializeCartPower: initializeCartPower,
             useOriginalBeggarBufferHandling: !flashGbxCompatibility);
 }

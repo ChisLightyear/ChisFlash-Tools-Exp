@@ -22,7 +22,7 @@ public partial class Form1
         currentScanResult?.IsBeggarMaxGbcMode != true;
 
     private static bool IsSingleGameOnlyGbaScan(WaterCartScanResult? scan) => scan is { NoCartridgeDetected: false, IsBeggarMaxGbcMode: false, IsChm1: false, IsChwq: false, StandardWaterLinkId: null } &&
-        WaterCartScanner.IsSingleGameGbaNor(scan.NorId);
+        (scan.IsOfficialMaskRomDetected || WaterCartScanner.IsSingleGameGbaNor(scan.NorId));
 
     private bool IsGbaSingleCardMode() => SupportsGbaCardMode() && IsGbaMulticartUnavailable();
 

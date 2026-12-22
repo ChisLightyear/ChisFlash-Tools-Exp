@@ -32,9 +32,9 @@ internal sealed class GbLinkCartTransport(GbLinkSession session, Action<int>? tr
     internal void DumpRange(uint start, Span<byte> data, CancellationToken token) =>
         session.DumpRange(start, data, transferObserver, token);
 
-    internal byte[] TransferSave(byte[]? input)
+    internal byte[] TransferSave(byte[]? input, int? expectedBytes = null)
     {
-        byte[] data = session.TransferSave(input);
+        byte[] data = session.TransferSave(input, expectedBytes);
         transferObserver?.Invoke(data.Length);
         return data;
     }

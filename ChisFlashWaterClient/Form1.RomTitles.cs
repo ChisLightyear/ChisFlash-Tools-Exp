@@ -15,8 +15,8 @@ public partial class Form1
     private RomTitleLayout GetGbWorkspaceTitleLayout()
     {
         if (!IsGbcWorkspaceMode()) return RomTitleLayout.Other;
-        if (!IsGbcFreeWorkspace()) return RomTitleLayout.Other;
-        return HasGbcFreeMenu() || workspaceRows.Count > 1
+        if (!IsGbcFreeWorkspace() && !IsVfhramWorkspace()) return RomTitleLayout.Other;
+        return HasGbcFreeMenu() || IsVfhramWorkspace() || IsGbcFreeWorkspace() && workspaceRows.Count > 1
             ? RomTitleLayout.FreeMulticart
             : RomTitleLayout.Single;
     }

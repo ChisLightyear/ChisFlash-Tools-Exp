@@ -105,14 +105,17 @@ public partial class Form1
         WaterCartScanResult initialScan,
         IReadOnlyList<WorkspaceListRow> workspaceSnapshot,
         WorkspaceMetadataPlan metadataPlan,
-        WorkspaceHeadAreaRewritePlan? headPlan)
+        WorkspaceHeadAreaRewritePlan? headPlan,
+        ref int selectedBucket)
     {
-        if (!workspaceSnapshot.Any(row => row.PendingItem?.ImportedPlatform == RomPlatform.Gba)) return;
+        bool hasPendingGba = workspaceSnapshot.Any(row => row.PendingItem?.ImportedPlatform == RomPlatform.Gba);
+        bool hasInstalledCoverEdit = workspaceSnapshot.Any(row => row.PendingItem is null && row.CartEntry is not null && row.HasCoverEdit);
+        if (!hasPendingGba && !hasInstalledCoverEdit) return;
         if (headPlan is not null && !GbaMenuRomService.SupportsCovers(headPlan.HeadAreaImage)) return;
         if (headPlan is null && !initialScan.GbaMenuFirstScreenPreview.IsDetected) return;
 
-        byte[] menuArea = headPlan?.HeadAreaImage ?? ReadRomRangeFromDevice(
-            protocol, programmerKind, 0, metadataPlan.MenuConfig.Status.ItemListAddress);
+        byte[] menuArea = headPlan?.HeadAreaImage ?? ReadRomRangeInWindow(
+            protocol, programmerKind, 0, metadataPlan.MenuConfig.Status.ItemListAddress, ref selectedBucket);
         PrepareWorkspaceGbaCoverImage(initialScan, workspaceSnapshot, metadataPlan, headPlan, menuArea);
     }
 
@@ -167,16 +170,26 @@ public partial class Form1
                 else if (row.CartEntry is not null)
                 {
                     gameCode = row.CartEntry.HeaderGame?.GameCode ?? string.Empty;
-                    if (row.CartEntry.MenuItem is not null)
+                    if (string.IsNullOrWhiteSpace(gameCode) && row.CartEntry.MenuItem is not null &&
+                        initialScan.GbaMenuFirstScreenPreview.GameCodesByIndex.TryGetValue(row.CartEntry.MenuItem.CoverIndex, out string? packedCode))
+                        gameCode = packedCode ?? string.Empty;
+
+                    if (row.CoverClearedOverride)
+                    {
+                        cover = null;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(row.CoverPathOverride))
+                    {
+                        using Image source = Image.FromFile(row.CoverPathOverride);
+                        cover = GbaMenuCoverPackBuilder.FitCover(source);
+                    }
+                    else if (row.CartEntry.MenuItem is not null)
                     {
                         cover = DecodeGbaMenuCover(initialScan.GbaMenuFirstScreenPreview, row.CartEntry.MenuItem, palette);
                         if (initialScan.GbaMenuFirstScreenPreview.IsDetected &&
                             (row.CartEntry.MenuItem.CoverFlags & 1) != 0 && cover is null)
                             throw new InvalidOperationException(T("error", "preserve_menu_covers_failed",
                                 "The current NS menu cover pack could not be preserved. Burn preparation was stopped."));
-                        if (string.IsNullOrWhiteSpace(gameCode) &&
-                            initialScan.GbaMenuFirstScreenPreview.GameCodesByIndex.TryGetValue(row.CartEntry.MenuItem.CoverIndex, out string? packedCode))
-                            gameCode = packedCode ?? string.Empty;
                     }
                 }
                 covers.Add(cover);

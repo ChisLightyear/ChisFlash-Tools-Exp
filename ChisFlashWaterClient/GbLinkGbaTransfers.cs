@@ -101,7 +101,7 @@ internal sealed partial class GbLinkSession
     private static IOException MissingCart() => new(ClientText.T("client", "gblink_missing_cart", "No GBA cartridge detected."));
 
     // 单卡存档由 GBA 程序判定实际介质和长度，写入前须收到主机的 GO。
-    internal byte[] TransferSave(byte[]? input)
+    internal byte[] TransferSave(byte[]? input, int? expectedBytes = null)
     {
         BeginCommand(input is null ? 0x47420002u : 0x47420003u);
         WaitDone(60000);
@@ -110,7 +110,8 @@ internal sealed partial class GbLinkSession
         if (sizes[0] == uint.MaxValue) throw MissingCart();
         uint length = sizes[1];
         if (length == 0) throw new IOException(ClientText.T("client", "gblink_missing_save", "No cartridge save memory detected."));
-        if (length > 0x20000 || length % 256 != 0 || input is not null && input.Length < length)
+        if (length > 0x20000 || length % 256 != 0 || input is not null && input.Length < length ||
+            expectedBytes.HasValue && length != expectedBytes.Value)
         {
             Exchange(Abort);
             throw new IOException(ClientText.Tf("client", "gblink_save_length", "GB-Link: cartridge save requires {0} bytes.", length));

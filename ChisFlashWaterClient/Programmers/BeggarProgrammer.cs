@@ -15,9 +15,12 @@ internal sealed class BeggarProgrammer() : ProgrammerModule(
              string.Equals(name, "ChisFlash Beggar", StringComparison.OrdinalIgnoreCase));
     }
 
+    internal override ProgrammerCapabilities DescribeCapabilities(ProgrammerRuntimeInfo? runtime = null) =>
+        ChisCapabilities(runtime);
+
     internal override string DisplayName(string? pnpDeviceId) =>
         ClientText.T("value", "programmer_beggar", "chisburner");
 
     internal override void Open(WaterDeviceProtocol protocol, bool initializeCartPower) =>
-        protocol.Open(useOriginalBeggarBufferHandling: true);
+        protocol.OpenChis(this, useOriginalBeggarBufferHandling: true);
 }

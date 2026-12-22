@@ -137,3 +137,4 @@ internal static partial class GbaSramFlashPatchService
         DecodeThumbCall(rom, retry + 0x2A) == verify && Matches(rom, verify, DCardEepromVerifyWrapper) &&
         DecodeThumbCall(rom, verify + 0x28) == driver.Read;
 }
+

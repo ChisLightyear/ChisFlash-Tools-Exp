@@ -12,6 +12,9 @@ internal sealed class GbLinkProgrammer() : ProgrammerModule(
         (UsbProductIdentity!.Value.Matches(pnpDeviceId) &&
          string.Equals(productName?.Trim(), "GBLink USB", StringComparison.OrdinalIgnoreCase));
 
+    internal override ProgrammerCapabilities DescribeCapabilities(ProgrammerRuntimeInfo? runtime = null) =>
+        base.DescribeCapabilities(runtime) with { SupportsGbLinkNative = true };
+
     internal override string DisplayName(string? pnpDeviceId) => "GB-Link";
 
     internal override void Open(WaterDeviceProtocol protocol, bool initializeCartPower) =>

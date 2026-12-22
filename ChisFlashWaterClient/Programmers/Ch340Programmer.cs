@@ -6,9 +6,13 @@ internal static class Ch340Programmer
 
     internal static bool MatchesUsbId(string? pnpDeviceId) => UsbId.Matches(pnpDeviceId);
 
-    internal static ProgrammerModule Identify(string portName)
+    internal static ProgrammerModule Identify(string portName) => Identify(portName, out _);
+
+    internal static ProgrammerModule Identify(string portName, out ProgrammerRuntimeInfo runtime)
     {
         using var connection = new WaterDeviceProtocol(portName);
-        return connection.TryOpenGbFlash() ? ProgrammerModules.GbFlash : connection.IdentifyGbXCart();
+        if (!connection.TryOpenGbFlash()) return connection.IdentifyGbXCart(out runtime);
+        runtime = connection.RuntimeInfo;
+        return ProgrammerModules.GbFlash;
     }
 }

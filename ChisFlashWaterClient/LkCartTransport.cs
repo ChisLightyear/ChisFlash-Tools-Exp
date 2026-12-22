@@ -1,97 +1,111 @@
 using ClientText = ChisFlashWaterClient.Services.LocalizedText;
 using System.Buffers.Binary;
 using System.IO.Ports;
-using System.Text;
 using ChisFlashWaterClient.Programmers;
 
 namespace ChisFlashWaterClient;
 
-// GBFlash 与 GBxCart 复用 LK 总线命令，连接和板型参数由各设备模块决定。
-internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObserver, GbXCartConnection? gbXCart = null,
-    bool joeyJr = false)
+internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObserver,
+    ILkBoardProfile profile) : ICartridgeBusTransport
 {
     private bool? gbMode;
-    private int firmware = gbXCart?.Firmware.LkVersion ?? 0;
-    private bool supportsCartPower;
-    private bool joeySession;
+    public ProgrammerModule Programmer => profile.Programmer;
+    internal ProgrammerRuntimeInfo RuntimeInfo => new(profile.FirmwareVersion, profile.SupportsCartPower, profile.Board);
+    public int FirmwareVersion => profile.FirmwareVersion;
+    public bool SupportsCameraLiveView => profile.SupportsCameraClock(profile.Board) &&
+        (FirmwareVersion >= 16 || (profile.SupportsLegacy5ByteCameraClock && FirmwareVersion >= 12));
+    public bool SupportsGbaEeprom => true;
+    public bool SupportsGbaAtmelFlash => true;
+    public bool SupportsGbaDacsWrite => true;
+    public bool SupportsGbcMbc7Eeprom => true;
+    public bool SupportsGbcMbc6FlashWrite => true;
     private (bool Gb, ushort Page)? flashConfiguration;
     private uint? transferSize;
     private bool? gbWriteCsPulse;
     private (byte Command, uint Address)? nextRomTransfer;
     private int flashProgramAck = 1;
-    private const int ReadLimit = 0x1000;
-    private int WriteLimit => gbXCart is null ? 0x800 : port.BaudRate == GbXCartHandshake.BaseBaudRate ? 0x100 : 0x400;
 
-    public void OpenGbFlash()
+    public void Open() => profile.Open(this, port);
+    public void Close() => profile.CloseSession(this, port, gbMode.HasValue);
+    public bool SendVendorCommand(ChisCommand command, int timeoutMs, uint address, byte[]? data, byte[]? response) =>
+        throw new NotSupportedException(ClientText.Tf("client", "lk_vendor_unsupported",
+            "{0} does not support WaterLink command 0x{1:X2}.", profile.DisplayName, (byte)command));
+
+    public bool TryReadLegacyNorId(out byte[] id, int timeoutMs)
     {
-        port.BaudRate = 2_000_000;
-        port.ReadTimeout = 1000;
-        port.Open();
-        port.DiscardInBuffer();
-        Send([0xA1]);
-        if (port.ReadByte() != 8) throw new IOException(ClientText.T("client", "gbflash_lk_response", "GBFlash did not return the expected LK identification response."));
-        byte[] identity = new byte[8];
-        ReadExact(identity);
-        firmware = BinaryPrimitives.ReadUInt16BigEndian(identity.AsSpan(1, 2));
-        if (identity[0] != (byte)'L') throw new IOException(ClientText.T("client", "gbflash_lk_firmware", "The firmware on this port did not identify itself as FlashGBX LK."));
-        if (firmware >= 12)
+        id = new byte[8];
+        WriteGbaNorCommands([(0x555u, 0xAA), (0x2AAu, 0x55), (0x555u, 0x90)]);
+        try
         {
-            byte[] name = new byte[port.ReadByte()];
-            ReadExact(name);
-            byte[] capabilities = new byte[2];
-            ReadExact(capabilities);
-            supportsCartPower = (capabilities[0] & 1) != 0;
-            if (!Encoding.UTF8.GetString(name).Trim('\0', ' ').Equals("GBFlash", StringComparison.OrdinalIgnoreCase))
-                throw new IOException(ClientText.T("client", "gbflash_model", "The device on this port did not identify itself as GBFlash."));
+            byte[] words = new byte[4];
+            Read(false, false, 0, words);
+            words.CopyTo(id, 0);
+            Read(false, false, 0x1C, words);
+            words.CopyTo(id, 4);
+            return true;
         }
-        else if (identity[3] is not (5 or 12 or 13))
-        {
-            throw new IOException(ClientText.T("client", "gbflash_board", "Could not identify the GBFlash board on this port."));
-        }
-        port.ReadTimeout = 5000;
+        finally { WriteGbaNorCommands([(0u, 0xF0)]); }
     }
 
-    public void OpenJoeyJr()
+    public bool TryReadRom(uint byteAddress, byte[] buffer, int timeoutMs)
     {
-        port.BaudRate = 2_000_000;
-        port.ReadTimeout = 1000;
-        port.Open();
-        port.DiscardInBuffer();
-        Send([0x55, 0xAA]);
-        Thread.Sleep(10);
-        byte[] banner = GbXCartHandshake.ReadExact(port, port.BytesToRead);
-        string identity = Encoding.ASCII.GetString(banner);
-        if (!identity.Contains("Joey") || !identity.Contains("FW L"))
-            throw new IOException(ClientText.T("client", "joey_lk_required", "Joey Jr with LK firmware was not detected on this port."));
-        if (banner[0] == 0)
-        {
-            Send([(byte)'L', (byte)'K']);
-            if (port.ReadByte() != 0xFF)
-                throw new IOException(ClientText.T("client", "joey_lk_enable_failed", "Joey Jr did not enter LK mode."));
-        }
-        joeySession = true;
-        Send([0xA1]);
-        if (port.ReadByte() != 8)
-            throw new IOException(ClientText.T("client", "joey_identity_failed", "Invalid Joey Jr firmware identity."));
-        byte[] info = GbXCartHandshake.ReadExact(port, 8);
-        firmware = BinaryPrimitives.ReadUInt16BigEndian(info.AsSpan(1));
-        if (info[0] != (byte)'L' || firmware < 1 || (info[3] & 0x7F) is < 1 or > 3)
-            throw new IOException(ClientText.T("client", "joey_identity_failed", "Invalid Joey Jr firmware identity."));
-        if (firmware >= 12)
-        {
-            GbXCartHandshake.ReadExact(port, port.ReadByte());
-            supportsCartPower = (GbXCartHandshake.ReadExact(port, 2)[0] & 1) != 0;
-        }
-        port.ReadTimeout = 5000;
+        Read(false, false, byteAddress, buffer);
+        return true;
     }
 
-    public void CloseJoeyJr()
+    public bool TryWriteRom(uint wordAddress, byte[] bytes, int timeoutMs)
     {
-        if (!joeySession || !port.IsOpen) return;
-        joeySession = false;
-        if (gbMode.HasValue) Command([0xA4], firmware >= 12);
-        Send([(byte)'K', (byte)'L']);
-        port.ReadByte();
+        WriteBus(false, wordAddress << 1, bytes);
+        return true;
+    }
+
+    public bool TryWriteGbaNorCommands(ReadOnlySpan<(uint WordAddress, ushort Value)> commands, int timeoutMs)
+    {
+        WriteGbaNorCommands(commands);
+        return true;
+    }
+
+    public bool TryProgramRom(uint byteAddress, byte[] bytes, ushort bufferWriteBytes, int timeoutMs)
+    {
+        ProgramRom(false, byteAddress, bytes, bufferWriteBytes);
+        return true;
+    }
+
+    public bool TryReadRam(uint byteAddress, byte[] buffer, int timeoutMs)
+    {
+        Read(false, true, byteAddress, buffer);
+        return true;
+    }
+
+    public bool TryWriteRam(uint byteAddress, byte[] bytes, int timeoutMs)
+    {
+        WriteRam(false, byteAddress, bytes);
+        return true;
+    }
+
+    public bool TryProgramFlashSave(uint byteAddress, byte[] data)
+    {
+        WriteRam(false, byteAddress, data, flashSave: true);
+        return true;
+    }
+
+    public bool TryReadGbc(uint byteAddress, byte[] buffer, int timeoutMs)
+    {
+        Read(true, byteAddress is >= 0xA000 and < 0xC000, byteAddress, buffer);
+        return true;
+    }
+
+    public bool TryWriteGbc(uint byteAddress, byte[] bytes, int timeoutMs)
+    {
+        if (bytes.Length > 1 && byteAddress is >= 0xA000 and < 0xC000) WriteRam(true, byteAddress, bytes);
+        else WriteBus(true, byteAddress, bytes);
+        return true;
+    }
+
+    public bool TryProgramGbcRom(uint byteAddress, byte[] bytes, ushort bufferWriteBytes, int timeoutMs)
+    {
+        ProgramRom(true, byteAddress, bytes, bufferWriteBytes);
+        return true;
     }
 
     private void Prepare(bool gb)
@@ -100,34 +114,12 @@ internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObse
         nextRomTransfer = null;
         transferSize = null;
         gbWriteCsPulse = null;
-        Command([gb ? (byte)0xA3 : (byte)0xA2], firmware >= 12);
-        Command([gb ? (byte)0xA5 : (byte)0xA4], firmware >= 12);
+        Command([gb ? (byte)0xA3 : (byte)0xA2], FirmwareVersion >= 12);
+        Command([gb ? (byte)0xA5 : (byte)0xA4], FirmwareVersion >= 12);
         Variable(1, gb ? 11u : 12u, gb ? 1u : 0u);
         Variable(1, 0, gb ? 1u : 2u);
-        if (!gb && firmware >= 12) Variable(1, 16, 0);
-        if (joeyJr) Variable(4, 0, 0);
-        if (gbXCart is { } device)
-        {
-            Variable(4, 0, 0);
-            device.Programmer.PrepareCart(port, gb, device.Firmware, bytes => Command(bytes));
-        }
-        else if (supportsCartPower)
-        {
-            Send([0xF4]);
-            if (port.ReadByte() == 0)
-            {
-                if (joeyJr) Command([gb ? (byte)0xA3 : (byte)0xA2]);
-                Command([0xF2]);
-                if (joeyJr)
-                {
-                    Send([0xF4]);
-                    port.ReadByte();
-                }
-                Command([gb ? (byte)0xB4 : (byte)0xC9]);
-            }
-        }
-        else if (joeyJr && firmware >= 12)
-            Command([0xF5, 0x40, 0, 0, 0, gb ? (byte)1 : (byte)0]);
+        if (!gb && FirmwareVersion >= 12) Variable(1, 16, 0);
+        profile.PrepareCart(this, port, gb);
         gbMode = gb;
         flashConfiguration = null;
     }
@@ -151,7 +143,7 @@ internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObse
             Variable(1, 1, ram ? 3u : 1u);
             Variable(1, 8, ram ? 1u : 0u);
         }
-        int readLimit = gbXCart is not null && ram ? 64 : joeyJr ? 0x2000 : ReadLimit;
+        int readLimit = ram ? profile.MaxRamReadChunk : profile.MaxReadChunk;
         for (int offset = 0; offset < buffer.Length; offset += readLimit)
         {
             int count = Math.Min(readLimit, buffer.Length - offset);
@@ -162,7 +154,7 @@ internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObse
         }
         if (!ram)
             nextRomTransfer = (opcode, address + (uint)buffer.Length);
-        else if (gb && (gbXCart is not null || joeyJr))
+        else if (gb && profile.UsesStreamingWrite)
             Variable(1, 8, 0);
         if (buffer != destination) buffer.AsSpan(prefix, destination.Length).CopyTo(destination);
     }
@@ -181,7 +173,7 @@ internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObse
             BinaryPrimitives.WriteUInt32BigEndian(command.AsSpan(1), (address + (uint)offset) / (uint)unit);
             if (gb) command[5] = data[offset];
             else BinaryPrimitives.WriteUInt16BigEndian(command.AsSpan(5), BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(offset)));
-            Command(command, firmware >= 12);
+            Command(command, FirmwareVersion >= 12);
         }
     }
 
@@ -191,7 +183,7 @@ internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObse
         nextRomTransfer = null;
 
         // FlashGBX 通过 LK 的 Flash 写通道发送 NOR 指令。L1 逐字下发，L6 起打包下发。
-        if (firmware < 6)
+        if (FirmwareVersion < 6)
         {
             byte[] command = new byte[7];
             command[0] = 0xD2;
@@ -222,15 +214,211 @@ internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObse
         nextRomTransfer = null;
         if (gb)
         {
-            if (gbXCart is not null || joeyJr) Variable(1, 1, 4);
+            if (profile.UsesStreamingWrite) Variable(1, 1, 4);
             SetGbWriteCsPulse(true);
         }
         WriteBlocks(gb ? (byte)0xB3 : flashSave ? (byte)0xC7 : (byte)0xC4, address, data, flashSave);
-        if (gb && (gbXCart is not null || joeyJr))
+        if (gb && profile.UsesStreamingWrite)
         {
             Variable(4, 0, 0);
             SetGbWriteCsPulse(false);
         }
+    }
+
+    public void ReadGbaEeprom(bool is64K, uint startBlock, byte[] destination)
+    {
+        Prepare(gb: false);
+        nextRomTransfer = null;
+        byte type = is64K ? (byte)2 : (byte)1;
+        Variable(4, 0, startBlock);
+        int readLimit = profile.MaxRamReadChunk;
+        for (int offset = 0; offset < destination.Length; offset += readLimit)
+        {
+            int count = Math.Min(readLimit, destination.Length - offset);
+            SetTransferSize(count);
+            Send([0xC5, type]);
+            ReadExact(destination, offset, count);
+            transferObserver?.Invoke(count);
+        }
+    }
+
+    public void WriteGbaEeprom(bool is64K, uint startBlock, byte[] data)
+    {
+        Prepare(gb: false);
+        nextRomTransfer = null;
+        byte type = is64K ? (byte)2 : (byte)1;
+        Variable(4, 0, startBlock);
+        int limit = profile.MaxEepromWriteChunk;
+        for (int offset = 0; offset < data.Length; offset += limit)
+        {
+            int count = Math.Min(limit, data.Length - offset);
+            SetTransferSize(count);
+            WriteData([0xC6, type], data, offset, count);
+            transferObserver?.Invoke(count);
+        }
+    }
+
+    public void ReadGbcMbc7Eeprom(uint address, byte[] destination)
+    {
+        Prepare(gb: true);
+        nextRomTransfer = null;
+        // 对齐 FlashGBX 5.2.1 LK_Device.py:1895：MBC7 EEPROM 每次传输上限为 32 字节
+        const int maxLength = 32;
+        Variable(4, 0, address);
+        for (int offset = 0; offset < destination.Length; offset += maxLength)
+        {
+            int count = Math.Min(maxLength, destination.Length - offset);
+            SetTransferSize(count);
+            Send([0xB5]);
+            ReadExact(destination, offset, count);
+            transferObserver?.Invoke(count);
+        }
+    }
+
+    public void WriteGbcMbc7Eeprom(uint address, byte[] data)
+    {
+        Prepare(gb: true);
+        nextRomTransfer = null;
+        // 对齐 FlashGBX 5.2.1 LK_Device.py:2068：MBC7 EEPROM 每次写入上限为 32 字节
+        const int maxLength = 32;
+        Variable(4, 0, address);
+        for (int offset = 0; offset < data.Length; offset += maxLength)
+        {
+            int count = Math.Min(maxLength, data.Length - offset);
+            SetTransferSize(count);
+            WriteData([0xB6], data, offset, count);
+            transferObserver?.Invoke(count);
+        }
+    }
+
+    public void ResetGbcMbc()
+    {
+        Prepare(gb: true);
+        nextRomTransfer = null;
+        Command([0xB4]);
+    }
+
+    public void SetGbCsPulse(bool readPulse, bool writePulse)
+    {
+        Prepare(gb: true);
+        Variable(1, 8, readPulse ? 1u : 0u);
+        SetGbWriteCsPulse(writePulse);
+    }
+
+    internal static byte[] ClockPacket(int version, uint pulses, byte frequencyMhz) =>
+        ClockPacket(version, pulses, frequencyMhz, allowLegacy5Byte: false);
+
+    internal static byte[] ClockPacket(int version, uint pulses, byte frequencyMhz, bool allowLegacy5Byte = false)
+    {
+        if (version < 12 || (version < 16 && frequencyMhz != 0 && !allowLegacy5Byte))
+            throw new NotSupportedException(CameraText.Get("clock"));
+        var packet = new byte[version >= 16 ? 6 : 5];
+        packet[0] = 0xA9;
+        BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(1), pulses);
+        if (version >= 16) packet[5] = frequencyMhz;
+        return packet;
+    }
+
+    public void ToggleClock(uint pulses, byte frequencyMhz) =>
+        Command(ClockPacket(FirmwareVersion, pulses, frequencyMhz, allowLegacy5Byte: profile.SupportsLegacy5ByteCameraClock));
+
+    private uint ReadVariable(byte size, byte id)
+    {
+        Send([0xAD, size, 0, 0, 0, id]);
+        return BinaryPrimitives.ReadUInt32BigEndian(GbXCartHandshake.ReadExact(port, 4));
+    }
+
+    public Action BeginCamera()
+    {
+        Prepare(gb: true);
+        uint time = ReadVariable(4, 1), enabled = ReadVariable(1, 15);
+        uint write = ReadVariable(1, 9), read = ReadVariable(1, 8);
+        int timeout = port.ReadTimeout;
+        void Restore()
+        {
+            try
+            {
+                try { Variable(1, 9, write); }
+                finally { Variable(1, 8, read); }
+            }
+            finally
+            {
+                gbWriteCsPulse = null;
+                port.ReadTimeout = timeout;
+                try { Variable(4, 1, time); }
+                finally { Variable(1, 15, enabled); }
+            }
+        }
+        try
+        {
+            port.ReadTimeout = 5000;
+            Variable(1, 15, 0);
+            Variable(4, 1, 0);
+            gbWriteCsPulse = null;
+            SetGbCsPulse(false, false);
+            Thread.Sleep(200);
+            return Restore;
+        }
+        catch { Restore(); throw; }
+    }
+
+    // 取景期间一直保持两个 CS Pulse 为零，不能走会重新开启脉冲的普通存档路径。
+    public byte[] ReadCameraRamNoCsPulse(uint address, int length)
+    {
+        Prepare(gb: true);
+        nextRomTransfer = null;
+        Variable(4, 0, address);
+        Variable(1, 1, 3);
+        SetTransferSize(length);
+        Send([0xB1]);
+        byte[] buffer = new byte[length];
+        ReadExact(buffer, 0, length);
+        return buffer;
+    }
+
+    public void WriteCameraRamNoCsPulse(uint address, byte[] data)
+    {
+        Prepare(gb: true);
+        nextRomTransfer = null;
+        Variable(1, 1, 4);
+        WriteBlocks(0xB3, address, data);
+    }
+
+    public void WriteGbcSramByte(uint address, byte value)
+    {
+        Prepare(gb: true);
+        nextRomTransfer = null;
+        bool prevWritePulse = gbWriteCsPulse ?? false;
+        SetGbWriteCsPulse(true);
+        try
+        {
+            byte[] command = [0xB2, 0, 0, 0, 0, value];
+            BinaryPrimitives.WriteUInt32BigEndian(command.AsSpan(1), address);
+            Command(command, FirmwareVersion >= 12);
+        }
+        finally
+        {
+            SetGbWriteCsPulse(prevWritePulse);
+        }
+    }
+
+    public void BeginGbcMbc6FlashWrite()
+    {
+        Prepare(gb: true);
+        nextRomTransfer = null;
+        flashConfiguration = null;
+        Variable(1, 3, 0x04); // FLASH_METHOD = FLASH_METHOD_DMG_MBC6
+        Variable(1, 4, 0x01); // FLASH_WE_PIN = WR
+    }
+
+    public void WriteGbcMbc6FlashBlock(uint address, byte[] data)
+    {
+        Prepare(gb: true);
+        nextRomTransfer = null;
+        SetTransferSize(data.Length);
+        Variable(4, 0, address);
+        WriteData([0xB7], data, 0, data.Length);
+        transferObserver?.Invoke(data.Length);
     }
 
     public void ProgramRom(bool gb, uint address, byte[] data, ushort bufferWriteBytes)
@@ -240,7 +428,7 @@ internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObse
         int unit = gb ? 1 : 2;
         if (address % unit != 0 || data.Length % unit != 0)
             throw new InvalidOperationException(ClientText.T("client", "gbflash_nor_alignment", "The GBFlash NOR programming address and length must be aligned."));
-        ushort page = gbXCart is null && !joeyJr ? (ushort)Math.Min((int)bufferWriteBytes, WriteLimit) : bufferWriteBytes;
+        ushort page = profile.ClampFlashPageToWriteLimit ? (ushort)Math.Min((int)bufferWriteBytes, profile.MaxWriteChunk) : bufferWriteBytes;
         if (flashConfiguration != (gb, page))
         {
             nextRomTransfer = null;
@@ -259,14 +447,14 @@ internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObse
                 BinaryPrimitives.WriteUInt32BigEndian(command.AsSpan(4 + i * 6), sequence[i].Address);
                 BinaryPrimitives.WriteUInt16BigEndian(command.AsSpan(8 + i * 6), sequence[i].Value);
             }
-            Command(command, firmware >= 12);
+            Command(command, FirmwareVersion >= 12);
             Variable(2, 1, page);
             flashConfiguration = (gb, page);
         }
         const byte opcode = 0xD3;
         bool continuesRomWrite = nextRomTransfer == (opcode, address);
         nextRomTransfer = null;
-        if (gbXCart is null && !joeyJr)
+        if (!profile.UsesStreamingWrite)
             WriteBlocks(opcode, address / (uint)unit, data, setAddress: !continuesRomWrite);
         else
             WriteStreamingRom(address / (uint)unit, data, page, setAddress: !continuesRomWrite);
@@ -275,7 +463,7 @@ internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObse
 
     private void WriteStreamingRom(uint address, byte[] data, ushort page, bool setAddress)
     {
-        int limit = page > 0 ? Math.Min(WriteLimit, page) : WriteLimit;
+        int limit = page > 0 ? Math.Min(profile.MaxWriteChunk, page) : profile.MaxWriteChunk;
         if (setAddress)
         {
             Variable(4, 0, address);
@@ -292,30 +480,66 @@ internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObse
         }
     }
 
-    private void WriteBlocks(byte opcode, uint address, byte[] data, bool flashSave = false, bool setAddress = true)
+    public void WriteGbaAtmelSavePage(uint address, byte[] data)
+    {
+        Prepare(gb: false);
+        nextRomTransfer = null;
+        WriteBlocks(0xC7, address / 128, data, flashSave: true, saveMode: 2);
+    }
+
+    public void BeginGbaDacsWrite()
+    {
+        Prepare(gb: false);
+        nextRomTransfer = null;
+        flashConfiguration = null;
+        Variable(1, 7, 1); // FLASH_SHARP_VERIFY_SR
+        // LK 的 Intel 单字编程序列，地址和数据占位符由固件在编程时替换。
+        byte[] command = new byte[4 + 6 * 6];
+        command[0] = 0xA7;
+        command[1] = 2;
+        command[2] = 1;
+        command[9] = 0x70;
+        command[15] = 0x10;
+        Command(command, FirmwareVersion >= 12);
+        Variable(2, 1, 0);
+    }
+
+    public void ProgramGbaDacs(uint address, byte[] data)
+    {
+        nextRomTransfer = null;
+        if (!profile.UsesStreamingWrite) WriteBlocks(0xD3, address >> 1, data);
+        else WriteStreamingRom(address >> 1, data, 0, setAddress: true);
+    }
+
+    public void EndGbaDacsWrite() => Variable(1, 7, 0);
+
+    private void WriteBlocks(byte opcode, uint address, byte[] data, bool flashSave = false, bool setAddress = true, byte saveMode = 1)
     {
         if (setAddress) Variable(4, 0, address);
-        int prefix = flashSave ? 2 : 1;
-        int limit = gbXCart is null ? WriteLimit : 0x100;
+        int limit = profile.MaxBlockWriteChunk;
         for (int offset = 0; offset < data.Length; offset += limit)
         {
             int count = Math.Min(limit, data.Length - offset);
             SetTransferSize(count);
-            if (gbXCart is not null || joeyJr)
-            {
-                Send(flashSave ? [opcode, 1] : [opcode]);
-                port.Write(data, offset, count);
-                ReadCommandAck(opcode);
-            }
-            else
-            {
-                byte[] command = new byte[prefix + count];
-                command[0] = opcode;
-                if (flashSave) command[1] = 1;
-                data.AsSpan(offset, count).CopyTo(command.AsSpan(prefix));
-                Command(command);
-            }
+            WriteData(flashSave ? [opcode, saveMode] : [opcode], data, offset, count);
             transferObserver?.Invoke(count);
+        }
+    }
+
+    private void WriteData(byte[] header, byte[] data, int offset, int count)
+    {
+        if (profile.UsesStreamingWrite)
+        {
+            Send(header);
+            port.Write(data, offset, count);
+            ReadCommandAck(header[0]);
+        }
+        else
+        {
+            byte[] command = new byte[header.Length + count];
+            header.CopyTo(command, 0);
+            data.AsSpan(offset, count).CopyTo(command.AsSpan(header.Length));
+            Command(command);
         }
     }
 
@@ -334,17 +558,17 @@ internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObse
         gbWriteCsPulse = enabled;
     }
 
-    private void Variable(byte size, uint identifier, uint value)
+    internal void Variable(byte size, uint identifier, uint value)
     {
         byte[] command = [0xA6, size, 0, 0, 0, 0, 0, 0, 0, 0];
         BinaryPrimitives.WriteUInt32BigEndian(command.AsSpan(2), identifier);
         BinaryPrimitives.WriteUInt32BigEndian(command.AsSpan(6), value);
-        Command(command, firmware >= 12);
+        Command(command, FirmwareVersion >= 12);
     }
 
-    private void Send(byte[] command) => port.Write(command, 0, command.Length);
+    internal void Send(byte[] command) => profile.Send(command, port.Write);
 
-    private void Command(byte[] command, bool ack = true)
+    internal void Command(byte[] command, bool ack = true)
     {
         Send(command);
         if (ack) ReadCommandAck(command[0]);
@@ -353,16 +577,9 @@ internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObse
     private int ReadCommandAck(byte command)
     {
         int response = port.ReadByte();
-        if (joeyJr && command == 0xD3 && response == 3) return response;
-        if (response == 1 || gbXCart is not null && response == 3 && command != 0xD4) return response;
-        if (joeyJr)
-            throw new IOException(ClientText.Tf("client", "joey_ack", "Joey Jr command 0x{0:X2} returned ACK 0x{1:X2}.", command, response));
-        throw new IOException(gbXCart is null
-            ? ClientText.Tf("client", "gbflash_ack", "GBFlash command 0x{0:X2} returned ACK 0x{1:X2}.", command, response)
-            : ClientText.Tf("client", "gbxcart_ack", "GBxCart RW command 0x{0:X2} returned ACK 0x{1:X2}.", command, response));
+        if (response == 1 || response == 3 && profile.AcceptsAck3(command)) return response;
+        throw new IOException(ClientText.Tf("client", profile.AckErrorKey, profile.AckErrorFallback, command, response));
     }
-
-    private void ReadExact(byte[] data) => ReadExact(data, 0, data.Length);
 
     private void ReadExact(byte[] data, int offset, int count)
     {

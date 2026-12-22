@@ -115,6 +115,11 @@ public partial class Form1
 
     private bool CanEraseEntireNorCurrentScan(out string reason)
     {
+        if (currentScanResult?.IsVfhram == true)
+        {
+            reason = ShellText("VFHRAM 保留系统区，请使用卡带菜单的卡带维护。", "Use the VFHRAM cartridge maintenance menu to preserve the system area.");
+            return false;
+        }
         WaterCartScanResult? scan = GetEntireNorEraseScanSnapshot();
         if (string.IsNullOrWhiteSpace(GetSelectedPortName()) || scan is null)
         {
@@ -903,7 +908,7 @@ public partial class Form1
         menuStartBurn.Text = buttonQueueBurn.Text;
         buttonQueueAdd.Enabled=!workspaceUiBusy&&!isAnalyzingQueueImports;
         menuAddRom.Enabled=buttonQueueAdd.Enabled;
-        if (IsGbcFreeWorkspace())
+        if (IsGbcFreeWorkspace() || IsVfhramWorkspace())
         {
             buttonQueueAdd.Text = menuAddRom.Text = GbaCardText("add_game", "添加游戏", "Add Game");
             buttonQueueClear.Text = menuClearRomQueue.Text = T("ui", "clear_workspace", "Clear Workspace");
@@ -914,6 +919,14 @@ public partial class Form1
                 (workspaceRows.Count > 0 || HasGbcFreeMenu());
         }
         UpdateSelectionCommandStates();
+        if (IsVfhramWorkspace())
+        {
+            menuEraseConfig.Enabled = false;
+            menuUpdateMenu.Enabled = false;
+            menuRepairMenu.Enabled = false;
+            menuReplaceMenuFile.Enabled = false;
+            menuUpdateBackground.Enabled = false;
+        }
         if(TryGetSelectedPendingImportItem(out var selectedImport,out _) && selectedImport?.MdRom is not null)
         {
             menuExportSelectedRom.Enabled=menuItemExportRom.Enabled=false;

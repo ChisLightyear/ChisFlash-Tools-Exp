@@ -1,0 +1,632 @@
+{
+    "schemaVersion":  3,
+    "catalogVersion":  "2026-12-20",
+    "vendor":  "spansion-infineon",
+    "entries":  [
+                    {
+                        "id":  "s29gl064_model04",
+                        "family":  "S29GL064M/N/S Model 04 / W29GL064CB",
+                        "wordId":  "01007E2210220022",
+                        "byteId":  "017E1000",
+                        "capacityMiB":  8,
+                        "writeDefault":  32,
+                        "variantRules":  [
+                                             {
+                                                 "bufferBytes":  [
+                                                                     256
+                                                                 ],
+                                                 "name":  "S29GL064S Model 04"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     64
+                                                                 ],
+                                                 "siliconShiftRight2":  8,
+                                                 "name":  "S29GL064S Model 04"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  4,
+                                                 "name":  "S29GL064N Model 04"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  2,
+                                                 "name":  "S29GL064M"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  3,
+                                                 "name":  "W29GL064CB"
+                                             }
+                                         ]
+                    },
+                    {
+                        "id":  "s29gl064_model03",
+                        "family":  "S29GL064M/N/S Model 03 / W29GL064CT",
+                        "wordId":  "01007E2210220122",
+                        "byteId":  "017E1001",
+                        "capacityMiB":  8,
+                        "writeDefault":  32,
+                        "variantRules":  [
+                                             {
+                                                 "bufferBytes":  [
+                                                                     256
+                                                                 ],
+                                                 "name":  "S29GL064S Model 03"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     64
+                                                                 ],
+                                                 "siliconShiftRight2":  8,
+                                                 "name":  "S29GL064S Model 03"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  4,
+                                                 "name":  "S29GL064N Model 03"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  2,
+                                                 "name":  "S29GL064M"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  3,
+                                                 "name":  "W29GL064CT"
+                                             }
+                                         ]
+                    },
+                    {
+                        "id":  "s29gl064_01_02_v1_v2",
+                        "family":  "S29GL064M/N/S 01/02/V1/V2 / W29GL064C H/L",
+                        "wordId":  "01007E220C220122",
+                        "byteId":  "017E0C01",
+                        "capacityMiB":  8,
+                        "writeDefault":  32,
+                        "variantRules":  [
+                                             {
+                                                 "bufferBytes":  [
+                                                                     256
+                                                                 ],
+                                                 "name":  "S29GL064S 01/02/V1/V2"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     64
+                                                                 ],
+                                                 "siliconShiftRight2":  8,
+                                                 "name":  "S29GL064S 01/02/V1/V2"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  4,
+                                                 "name":  "S29GL064N 01/02/V1/V2"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  2,
+                                                 "name":  "S29GL064M"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  3,
+                                                 "name":  "W29GL064C H/L"
+                                             }
+                                         ]
+                    },
+                    {
+                        "id":  "s29gl064_06_07_v6_v7",
+                        "family":  "S29GL064M/N/S 06/07/V6/V7",
+                        "wordId":  "01007E2213220122",
+                        "byteId":  null,
+                        "capacityMiB":  8,
+                        "writeDefault":  32,
+                        "variantRules":  [
+                                             {
+                                                 "bufferBytes":  [
+                                                                     256
+                                                                 ],
+                                                 "name":  "S29GL064S 06/07/V6/V7"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     64
+                                                                 ],
+                                                 "siliconShiftRight2":  8,
+                                                 "name":  "S29GL064S 06/07/V6/V7"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  4,
+                                                 "name":  "S29GL064N 06/07/V6/V7"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  2,
+                                                 "name":  "S29GL064M"
+                                             }
+                                         ]
+                    },
+                    {
+                        "id":  "s29gl064m_r0",
+                        "family":  "S29GL064M R0",
+                        "wordId":  null,
+                        "byteId":  "017E1300",
+                        "capacityMiB":  8,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "s29gl032m_r0",
+                        "family":  "S29GL032M R0",
+                        "wordId":  null,
+                        "byteId":  "017E1C00",
+                        "capacityMiB":  4,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "s29gl032_bottom",
+                        "family":  "S29GL032M/N (Bottom) / W29GL032CB",
+                        "wordId":  "01007E221A220022",
+                        "byteId":  "017E1A00",
+                        "capacityMiB":  4,
+                        "writeDefault":  32,
+                        "variantRules":  [
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  2,
+                                                 "name":  "S29GL032M (Bottom)"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  4,
+                                                 "name":  "S29GL032N (Bottom)"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  3,
+                                                 "name":  "W29GL032CB"
+                                             }
+                                         ]
+                    },
+                    {
+                        "id":  "s29gl032_top",
+                        "family":  "S29GL032M/N (Top) / W29GL032CT",
+                        "wordId":  "01007E221A220122",
+                        "byteId":  "017E1A01",
+                        "capacityMiB":  4,
+                        "writeDefault":  32,
+                        "variantRules":  [
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  2,
+                                                 "name":  "S29GL032M (Top)"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  4,
+                                                 "name":  "S29GL032N (Top)"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  3,
+                                                 "name":  "W29GL032CT"
+                                             }
+                                         ]
+                    },
+                    {
+                        "id":  "s29gl032_uniform",
+                        "family":  "S29GL032M/N (Uniform)",
+                        "wordId":  "01007E221D220022",
+                        "byteId":  "017E1D00",
+                        "capacityMiB":  4,
+                        "writeDefault":  32,
+                        "variantRules":  [
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  2,
+                                                 "name":  "S29GL032M (Uniform)"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "siliconShiftRight2":  4,
+                                                 "name":  "S29GL032N (Uniform)"
+                                             }
+                                         ]
+                    },
+                    {
+                        "id":  "w29gl032c_hl",
+                        "family":  "W29GL032C H/L",
+                        "wordId":  "01007E221D220122",
+                        "byteId":  "017E1D01",
+                        "capacityMiB":  4,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "s29gl128m",
+                        "family":  "S29GL128M",
+                        "wordId":  "01007E2212220022",
+                        "byteId":  "017E1200",
+                        "capacityMiB":  16,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "s29gl256m",
+                        "family":  "S29GL256M",
+                        "wordId":  "01007E2212220122",
+                        "byteId":  "017E1201",
+                        "capacityMiB":  32,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "s29gl128nps_w29gl128c",
+                        "family":  "S29GL128N/P/S / W29GL128C",
+                        "wordId":  "01007E2221220122",
+                        "byteId":  "017E2101",
+                        "capacityMiB":  16,
+                        "writeDefault":  32,
+                        "byteFamily":  "S29GL128N/P / W29GL128C",
+                        "variantRules":  [
+                                             {
+                                                 "bufferBytes":  [
+                                                                     512
+                                                                 ],
+                                                 "interfaceCode":  [
+                                                                       1,
+                                                                       -1
+                                                                   ],
+                                                 "name":  "S29GL128S"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "interfaceCode":  [
+                                                                       2,
+                                                                       -1
+                                                                   ],
+                                                 "name":  "S29GL128N"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     64
+                                                                 ],
+                                                 "interfaceCode":  [
+                                                                       2,
+                                                                       -1
+                                                                   ],
+                                                 "silicon":  12,
+                                                 "name":  "W29GL128C"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     64
+                                                                 ],
+                                                 "interfaceCode":  [
+                                                                       2,
+                                                                       -1
+                                                                   ],
+                                                 "silicon":  20,
+                                                 "name":  "S29GL128P"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     64
+                                                                 ],
+                                                 "interfaceCode":  [
+                                                                       2,
+                                                                       -1
+                                                                   ],
+                                                 "name":  "S29GL128P / W29GL128C"
+                                             }
+                                         ],
+                        "byteVariantRules":  [
+                                                 {
+                                                     "bufferBytes":  [
+                                                                         32
+                                                                     ],
+                                                     "name":  "S29GL128N"
+                                                 },
+                                                 {
+                                                     "bufferBytes":  [
+                                                                         64
+                                                                     ],
+                                                     "silicon":  12,
+                                                     "name":  "W29GL128C"
+                                                 },
+                                                 {
+                                                     "bufferBytes":  [
+                                                                         64
+                                                                     ],
+                                                     "silicon":  20,
+                                                     "name":  "S29GL128P"
+                                                 },
+                                                 {
+                                                     "bufferBytes":  [
+                                                                         64
+                                                                     ],
+                                                     "name":  "S29GL128P / W29GL128C"
+                                                 }
+                                             ]
+                    },
+                    {
+                        "id":  "s29gl256nps",
+                        "family":  "S29GL256N/P/S",
+                        "wordId":  "01007E2222220122",
+                        "byteId":  "017E2201",
+                        "capacityMiB":  32,
+                        "writeDefault":  32,
+                        "byteFamily":  "S29GL256N/P",
+                        "variantRules":  [
+                                             {
+                                                 "bufferBytes":  [
+                                                                     512
+                                                                 ],
+                                                 "interfaceCode":  [
+                                                                       1,
+                                                                       -1
+                                                                   ],
+                                                 "name":  "S29GL256S"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "interfaceCode":  [
+                                                                       2,
+                                                                       -1
+                                                                   ],
+                                                 "name":  "S29GL256N"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     64
+                                                                 ],
+                                                 "interfaceCode":  [
+                                                                       2,
+                                                                       -1
+                                                                   ],
+                                                 "name":  "S29GL256P"
+                                             }
+                                         ],
+                        "byteVariantRules":  [
+                                                 {
+                                                     "bufferBytes":  [
+                                                                         32
+                                                                     ],
+                                                     "name":  "S29GL256N"
+                                                 },
+                                                 {
+                                                     "bufferBytes":  [
+                                                                         64
+                                                                     ],
+                                                     "name":  "S29GL256P"
+                                                 }
+                                             ]
+                    },
+                    {
+                        "id":  "s29gl512",
+                        "family":  "S29GL512N/P/S/T",
+                        "wordId":  "01007E2223220122",
+                        "byteId":  "017E2301",
+                        "capacityMiB":  64,
+                        "writeDefault":  32,
+                        "byteFamily":  "S29GL512N/P/T",
+                        "byteProgramLimit":  256,
+                        "variantRules":  [
+                                             {
+                                                 "bufferBytes":  [
+                                                                     32
+                                                                 ],
+                                                 "name":  "S29GL512N"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     64
+                                                                 ],
+                                                 "name":  "S29GL512P"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     512
+                                                                 ],
+                                                 "interfaceCode":  [
+                                                                       1
+                                                                   ],
+                                                 "name":  "S29GL512S"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     512
+                                                                 ],
+                                                 "interfaceCode":  [
+                                                                       2
+                                                                   ],
+                                                 "name":  "S29GL512T"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     512
+                                                                 ],
+                                                 "name":  "S29GL512S/T"
+                                             }
+                                         ],
+                        "byteVariantRules":  [
+                                                 {
+                                                     "bufferBytes":  [
+                                                                         32
+                                                                     ],
+                                                     "name":  "S29GL512N"
+                                                 },
+                                                 {
+                                                     "bufferBytes":  [
+                                                                         64
+                                                                     ],
+                                                     "name":  "S29GL512P"
+                                                 },
+                                                 {
+                                                     "bufferBytes":  [
+                                                                         256,
+                                                                         512
+                                                                     ],
+                                                     "name":  "S29GL512T"
+                                                 }
+                                             ]
+                    },
+                    {
+                        "id":  "s29gl01g",
+                        "family":  "S29GL01GP/S/T",
+                        "wordId":  "01007E2228220122",
+                        "byteId":  "017E2801",
+                        "capacityMiB":  128,
+                        "writeDefault":  64,
+                        "byteFamily":  "S29GL01GP/T",
+                        "byteProgramLimit":  256,
+                        "variantRules":  [
+                                             {
+                                                 "bufferBytes":  [
+                                                                     64
+                                                                 ],
+                                                 "name":  "S29GL01GP"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     512
+                                                                 ],
+                                                 "interfaceCode":  [
+                                                                       1
+                                                                   ],
+                                                 "name":  "S29GL01GS"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     512
+                                                                 ],
+                                                 "interfaceCode":  [
+                                                                       2
+                                                                   ],
+                                                 "name":  "S29GL01GT"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     512
+                                                                 ],
+                                                 "name":  "S29GL01GS/GT"
+                                             }
+                                         ],
+                        "byteVariantRules":  [
+                                                 {
+                                                     "bufferBytes":  [
+                                                                         64
+                                                                     ],
+                                                     "name":  "S29GL01GP"
+                                                 },
+                                                 {
+                                                     "bufferBytes":  [
+                                                                         256,
+                                                                         512
+                                                                     ],
+                                                     "name":  "S29GL01GT"
+                                                 }
+                                             ]
+                    },
+                    {
+                        "id":  "s70gl02g",
+                        "family":  "S70GL02GP/S/T",
+                        "wordId":  "01007E2248220122",
+                        "byteId":  "017E4801",
+                        "capacityMiB":  256,
+                        "isDualDie":  true,
+                        "writeDefault":  64,
+                        "byteFamily":  "S70GL02GP/T",
+                        "byteProgramLimit":  256,
+                        "variantRules":  [
+                                             {
+                                                 "bufferBytes":  [
+                                                                     64
+                                                                 ],
+                                                 "name":  "S70GL02GP"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     512
+                                                                 ],
+                                                 "interfaceCode":  [
+                                                                       1
+                                                                   ],
+                                                 "name":  "S70GL02GS"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     512
+                                                                 ],
+                                                 "interfaceCode":  [
+                                                                       2
+                                                                   ],
+                                                 "name":  "S70GL02GT"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     512
+                                                                 ],
+                                                 "name":  "S70GL02GS/GT"
+                                             }
+                                         ],
+                        "byteVariantRules":  [
+                                                 {
+                                                     "bufferBytes":  [
+                                                                         64
+                                                                     ],
+                                                     "name":  "S70GL02GP"
+                                                 },
+                                                 {
+                                                     "bufferBytes":  [
+                                                                         256,
+                                                                         512
+                                                                     ],
+                                                     "name":  "S70GL02GT"
+                                                 }
+                                             ]
+                    }
+                ]
+}

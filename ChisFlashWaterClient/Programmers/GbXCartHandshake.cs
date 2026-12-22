@@ -38,9 +38,10 @@ internal static class GbXCartHandshake
         port.ReadTimeout = 1000;
         Send(port, [0x56]);
         int originalFirmware = port.ReadByte();
-        if (!programmer.SupportsFastBaud && originalFirmware != 0)
+        // XMAS 和 Mini 虽使用旧版传输参数，但按 PCB 编号走新版原厂版本判别。
+        if (board == 2 && originalFirmware == 2 || board >= 5 && originalFirmware == 0) return null;
+        if (board < 5 && originalFirmware != 0)
             return new(programmer, new(board, 0, string.Empty, false));
-        if (programmer.SupportsFastBaud && originalFirmware == 0) return null;
 
         Send(port, [0xA1]);
         if (port.ReadByte() != 8) return null;
@@ -52,9 +53,13 @@ internal static class GbXCartHandshake
 
         string name = Encoding.UTF8.GetString(ReadExact(port, port.ReadByte())).Trim('\0', ' ');
         byte[] capabilities = ReadExact(port, 2);
-        if (!string.Equals(name, "GBxCart RW", StringComparison.OrdinalIgnoreCase)) return null;
+        if (!MatchesLkName(board, name)) return null;
         return new(programmer, new(board, version, name, (capabilities[0] & 1) != 0));
     }
+
+    internal static bool MatchesLkName(byte board, string name) =>
+        name.Equals("GBxCart RW", StringComparison.OrdinalIgnoreCase) ||
+        board == 101 && name.Equals("GBxCart RW Pro", StringComparison.OrdinalIgnoreCase);
 
     internal static byte[] ReadExact(SerialPort port, int size)
     {

@@ -16,10 +16,18 @@
                       LogicalName="ChisFlashWaterClient.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../Assets/flash_sram_serial_patch.bin;../../Assets/flash_sram_tracker64_patch.bin;../../Assets/flash_sram_m4g_patch.bin"
                       LogicalName="ChisFlashWaterClient.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../data/nor/*.json"
+                      LogicalName="ChisFlashWaterClient.nor.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../data/cartridge/*.json"
+                      Exclude="../../data/cartridge/nor-hints.json"
+                      LogicalName="ChisFlashWaterClient.cartridge.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../data/cartridge/nor-hints.json"
+                      LogicalName="ChisFlashWaterClient.cartridge-hints.nor-hints.json" />
     <Content Include="../../save_types.ini" Link="save_types.ini" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../Languages/*.ini" Link="Languages/%(Filename)%(Extension)" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
     <InternalsVisibleTo Include="ChisFlashWaterClient" />
     <InternalsVisibleTo Include="ChisFlash.Devices" />
     <InternalsVisibleTo Include="ChisFlash.Desktop" />
+    <InternalsVisibleTo Include="ChisFlash.DesktopChecks" />
   </ItemGroup>
 </Project>

@@ -38,6 +38,7 @@ public partial class Form1 : DpiAwareForm
         FcMbcx,
         WaterLinkSram,
         WaterLinkMultiNor,
+        WaterLinkChdr,
         Chm1,
         Chm1NoBattery,
         Mbc5EightMiB,
@@ -54,7 +55,29 @@ public partial class Form1 : DpiAwareForm
         ChisFlash11VRealClock,
         ChisFlash11VVirtualClock,
         ChisFlash12V,
+        ChisFlash12L,
         BeggarMaxLegacyFree,
+        Vfhram,
+        OfficialGbaSram,
+        OfficialGbaEeprom,
+        OfficialGbaFlash,
+        OfficialGbaFlashRtc,
+        OfficialGbaDacs8M,
+        OfficialGbaGyroRumble,
+        OfficialGbaTilt,
+        OfficialGbaSolarRtc,
+        OfficialGbaRumbleSram,
+        OfficialGbcMbc1,
+        OfficialGbcMbc2,
+        OfficialGbcMbc3Rtc,
+        OfficialGbcMbc5,
+        OfficialGbcMbc6,
+        OfficialGbcMbc7,
+        OfficialGbcMmm01,
+        OfficialGbcHuc1,
+        OfficialGbcHuc3,
+        OfficialGbcTama5,
+        OfficialGbcCamera,
     }
 
     private enum GbcMenuLanguageMode
@@ -173,6 +196,9 @@ public partial class Form1 : DpiAwareForm
         public bool IsLoadingPlaceholder { get; set; }
         public string DisplayTitleOverride { get; set; } = string.Empty;
         public bool? GbcDedicatedSaveAllocationOverride { get; set; }
+        public string? CoverPathOverride { get; set; }
+        public bool CoverClearedOverride { get; set; }
+        public bool HasCoverEdit => !string.IsNullOrWhiteSpace(CoverPathOverride) || CoverClearedOverride;
         public bool IsPending => PendingItem is not null;
         public bool IsCartEntry => CartEntry is not null;
     }
@@ -579,7 +605,7 @@ public partial class Form1 : DpiAwareForm
     {
         if (pictureBoxMenuBackgroundPreview is not null)
             pictureBoxMenuBackgroundPreview.Visible = pictureBoxMenuBackgroundPreview.Image is not null && !IsSingleGbaMenuPreviewDisabled();
-        bool imageProfile = IsGbcRawImageMode() || IsGbcProfileUnselected() || IsGbaSingleCardMode();
+        bool imageProfile = IsGbcRawImageMode() || IsGbcProfileUnselected() || IsGbaSingleCardMode() || IsVfhramWorkspace();
         bool visible = IsGbcWorkspaceMode() && !IsFcWorkspaceActive && !IsMbc5FixedSlotMode() && !imageProfile;
         if (gbcMenuOptions is not null) gbcMenuOptions.Visible = visible && !IsGbcFreeWorkspace();
         labelGbcMenuLanguageCaption.Visible = visible;
@@ -1013,8 +1039,11 @@ public partial class Form1 : DpiAwareForm
     private static bool UsesWlTargetPlanningMode(BurnProfileMode burnProfileMode) =>
         UsesWaterLinkTargetMode(burnProfileMode) || UsesChm1Mode(burnProfileMode);
 
+    private static CartridgeCatalog.Entry? FindCartridge(BurnProfileMode mode) =>
+        CartridgeCatalog.FindByLegacyMode(mode.ToString());
+
     private static bool UsesChm1Mode(BurnProfileMode mode) =>
-        mode is BurnProfileMode.Chm1 or BurnProfileMode.Chm1NoBattery;
+        FindCartridge(mode)?.IsChm1 == true;
 
     private bool UsesEffectiveWlWorkspaceMode(WaterCartScanResult? scanResult)
     {
@@ -1022,10 +1051,10 @@ public partial class Form1 : DpiAwareForm
     }
 
     private static bool UsesWaterLinkTargetMode(BurnProfileMode burnProfileMode) =>
-        burnProfileMode is BurnProfileMode.WaterLinkSram or BurnProfileMode.WaterLinkMultiNor;
+        FindCartridge(burnProfileMode)?.IsWaterLink == true;
 
     private static bool IsBeggarMaxMode(BurnProfileMode burnProfileMode) =>
-        burnProfileMode is BurnProfileMode.BeggarMaxSram or BurnProfileMode.BeggarMaxLegacyFree;
+        FindCartridge(burnProfileMode)?.IsBeggarMaxFree == true;
 
     private bool UsesSelectedWaterLinkTargetMode() =>
         UsesWaterLinkTargetMode(GetSelectedBurnProfileMode());
@@ -1345,7 +1374,7 @@ public partial class Form1 : DpiAwareForm
             return fallbackMode;
         if (programmerKind != ProgrammerKind.WaterLink &&
             (GetSelectedBeggarCartMode() == BeggarCartMode.Gb || scanResult?.IsBeggarMaxGbcMode == true))
-            return GetGbcProfileModes().Contains(fallbackMode)
+            return scanResult?.IsVfhram == true ? BurnProfileMode.Vfhram : GetGbcProfileModes().Contains(fallbackMode)
                 ? fallbackMode : BurnProfileMode.GbcUnselected;
         if (IsBeggarCompatibleProgrammer(programmerKind) && scanResult?.IsChm1 == true &&
             (scanResult.WlMapping.IsDetected || !scanResult.MenuConfig.IsDetected || UsesChm1Mode(fallbackMode)))
@@ -1442,6 +1471,8 @@ public partial class Form1 : DpiAwareForm
 
     private readonly LegacyCoverBankWindow legacyCoverWindow = new();
 
+    private ProgrammerRuntimeInfo? runtimeInfo;
+
     private int OpenProgrammerProtocol(WaterDeviceProtocol protocol, ProgrammerKind? programmerKind = null, bool initializeCartPower = false,
         WaterCartScanResult? coverScan = null, CancellationTokenSource? coverCancellation = null)
     {
@@ -1456,19 +1487,39 @@ public partial class Form1 : DpiAwareForm
             int capacity = !initializeCartPower && string.Equals(lastScannedPortName, protocol.PortName, StringComparison.OrdinalIgnoreCase)
                 ? currentScanResult?.Geometry.DeviceSizeBytes ?? 0 : 0;
             protocol.OpenGbLinkGbc(capacity);
+            runtimeInfo = protocol.RuntimeInfo;
             return bucket;
         }
         module.Open(protocol, initializeCartPower);
+        runtimeInfo = protocol.RuntimeInfo;
+        protocol.ConfigurePowerPolicy(GetActivePowerPolicy(), AppendLog);
         if (entry.Kind == ProgrammerKind.BeggarLegacy && module.Protocol is ProgrammerProtocol.Chis or ProgrammerProtocol.GbLink)
             ConfigureLegacySramRestore(protocol, entry, initializeCartPower);
+        protocol.ApplyBootSettleIfNeeded();
         return bucket;
+    }
+
+    private CartridgePowerPolicy? GetActivePowerPolicy()
+    {
+        BurnProfileMode mode = InvokeRequired
+            ? (BurnProfileMode)Invoke(new Func<BurnProfileMode>(GetSelectedBurnProfileMode))
+            : GetSelectedBurnProfileMode();
+        return FindCartridge(mode)?.Power;
+    }
+
+    private ICartridgeSaveIoStrategy? GetActiveSaveIo()
+    {
+        BurnProfileMode mode = InvokeRequired
+            ? (BurnProfileMode)Invoke(new Func<BurnProfileMode>(GetSelectedBurnProfileMode))
+            : GetSelectedBurnProfileMode();
+        return CartridgeModuleResolver.ResolveByLegacyMode(mode.ToString())?.SaveIo;
     }
 
     private void ConfigureLegacySramRestore(WaterDeviceProtocol protocol, SerialPortEntry entry, bool analyzing)
     {
         var scan = !analyzing && string.Equals(lastScannedPortName, protocol.PortName, StringComparison.OrdinalIgnoreCase)
             ? currentScanResult : null;
-        if (scan is not null && (scan.IsChwq || scan.StandardWaterLinkId is not null || scan.IsBeggarMaxGbcMode)) return;
+        if (scan is not null && (scan.IsChwq || scan.StandardWaterLinkId is not null || scan.IsVfhram || scan.IsBeggarMaxGbcMode)) return;
         string id = string.IsNullOrWhiteSpace(entry.PnpDeviceId) ? entry.PortName : entry.PnpDeviceId;
         string gbLinkHint = entry.Module is GbLinkProgrammer
             ? ShellText("请保持 GBA 开机，拔出再插回卡带即可给卡带重新上电。", "Keep the GBA on. Remove and reinsert the cartridge to power-cycle it.") + "\n\n"
@@ -1568,37 +1619,26 @@ public partial class Form1 : DpiAwareForm
     private static bool UsesBatterylessPatch(BurnProfileMode mode) =>
         GbaCartridgeProfiles.Find(mode)?.DefaultPatches.HasFlag(GbaRomPatch.Batteryless) == true;
 
-    private string GetBurnProfileModeDisplayName(BurnProfileMode mode) =>
-        mode switch
-        {
-            BurnProfileMode.GbaSingle => GbaCardText("single_profile",
-                "普通单卡（请按产品丝印选择单卡型号）",
-                "Ordinary single game (select the model printed on the cartridge)"),
-            BurnProfileMode.ChisFlashFram10 => "ChisFlash 1.0 · FRAM/SRAM",
-            BurnProfileMode.ChisFlashFlash11 => ClientText.T("client", "chis11_no_rtc", "ChisFlash 1.1 · FLASH · No RTC"),
-            BurnProfileMode.ChisFlashFlash11Rtc => ClientText.T("client", "chis11_rtc", "ChisFlash 1.1 · FLASH · RTC"),
-            BurnProfileMode.ChisFlashFram12 => ClientText.T("client", "chis12_rumble", "ChisFlash 1.2 · FRAM · Rumble"),
-            BurnProfileMode.ChisFlash10 => T("value", "burn_profile_chisflash10", "ChisFlash 1.0V · Virtual FRAM · 32MB"),
-            BurnProfileMode.ChisFlash11VRealClock => ClientText.T("client", "chis11_real_clock", "ChisFlash 1.1V · Virtual FLASH · Real-Time Clock"),
-            BurnProfileMode.ChisFlash11VVirtualClock => ClientText.T("client", "chis11_virtual_clock", "ChisFlash 1.1V · Virtual FLASH · Virtual Clock"),
-            BurnProfileMode.ChisFlash12V => ClientText.T("client", "chis12v_linear_rumble", "ChisFlash 1.2V · Virtual FRAM · Linear Rumble"),
-            BurnProfileMode.BeggarNoBattery => T("value", "burn_profile_beggar_no_battery", "ChisFlash 1.0G · Ordinary Card (Batteryless)"),
-            BurnProfileMode.BeggarFram => T("value", "burn_profile_beggar_fram", "ChisFlash 1.0G · Ordinary Card (With Battery)"),
-            BurnProfileMode.BeggarWithBattery => T("value", "burn_profile_beggar_with_battery", "ChisFlash 1.0G · Ordinary Card (With Battery)"),
-            BurnProfileMode.BeggarMaxLegacyFree => T("gbc_profile", "free_legacy", "32M · MAX/MBCX · Legacy Free Multicart"),
-            BurnProfileMode.BeggarMaxSram => T("gbc_profile", "free", "32M · MAX/MBCX · Free Multicart"),
-            BurnProfileMode.GbcUnselected => T("gbc_profile", GetGbcProfileCapacity() is null ? "pending" : "choose", GetGbcProfileCapacity() is null ? "Capacity not read · choose cartridge type" : "Choose cartridge type"),
-            BurnProfileMode.Mbc5EightMiB => T("gbc_profile", "fixed_8m", "8M · MBC5 · 3-in-1 / 4-in-1"),
-            BurnProfileMode.MbcxRtcEightMiB => T("gbc_profile", "rtc_8m", "8M · MBCX · RTC Single Game"),
-            BurnProfileMode.MbcxRtcThirtyTwoMiB => T("gbc_profile", "rtc_32m", "32M · MBCX · RTC Single Game"),
-            BurnProfileMode.GbcSixteenInOne => T("gbc_profile", "fixed_32m", "32M · MBC5 MAX · 16-in-1"),
-            BurnProfileMode.FcMbcx => T("gbc_profile", "mix", "32M · MIX · NES / MD / SNES"),
-            BurnProfileMode.Chm1 => T("value", "burn_profile_chm1", "ChisFlash 1.0G · Fragment Management (With Battery)"),
-            BurnProfileMode.Chm1NoBattery => T("value", "burn_profile_chm1_no_battery", "ChisFlash 1.0G · Fragment Management (Batteryless)"),
-            BurnProfileMode.WaterLinkSram when currentScanResult?.StandardWaterLinkId is string id => StandardWaterLinkName(id),
-            BurnProfileMode.WaterLinkMultiNor => T("value", "burn_profile_waterlink_multi_nor", "Chimera WaterLink"),
-            _ => T("value", "burn_profile_waterlink_sram", "WaterLink"),
-        };
+    private string GetBurnProfileModeDisplayName(BurnProfileMode mode)
+    {
+        if (mode == BurnProfileMode.GbcUnselected)
+            return T("gbc_profile", GetGbcProfileCapacity() is null ? "pending" : "choose",
+                GetGbcProfileCapacity() is null ? "Capacity not read · choose cartridge type" : "Choose cartridge type");
+        if (mode == BurnProfileMode.WaterLinkSram && currentScanResult?.StandardWaterLinkId is string id)
+            return StandardWaterLinkName(id);
+
+        if (FindCartridge(mode) is not { } entry)
+            return T("value", "burn_profile_waterlink_sram", "WaterLink");
+
+        string fallbackEn = entry.DisplayFallbackEn ?? entry.DisplayName;
+        if (entry.DisplayTextSection is null || entry.DisplayTextKey is null)
+            return fallbackEn;
+        if (entry.DisplayTextSection == "client")
+            return ClientText.T("client", entry.DisplayTextKey, fallbackEn);
+        if (entry.DisplayTextSection == "gba_card")
+            return GbaCardText(entry.DisplayTextKey, entry.DisplayFallbackZh ?? entry.DisplayName, fallbackEn);
+        return T(entry.DisplayTextSection, entry.DisplayTextKey, fallbackEn);
+    }
 
     private bool CanApplyBatterylessPatch(PendingRomImportItem item, BurnProfileMode mode)
     {

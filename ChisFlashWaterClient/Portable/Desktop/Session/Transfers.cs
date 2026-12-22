@@ -15,6 +15,7 @@ internal sealed partial class Form1
 
     private WaterCartScanResult WritableScan()
     {
+        EnsureWritableGbaRom();
         if (!EnsureCurrentScanIsWritable(out string reason)) throw new InvalidOperationException(reason);
         return currentScanResult!;
     }
@@ -78,6 +79,15 @@ internal sealed partial class Form1
             }
             return bytes;
         }
+        if (IsMtpSession)
+        {
+            var (mtp, game) = MtpGame(index);
+            using var client = MtpDeviceDiscovery.Open(mtp.MtpDeviceId!);
+            var data = MtpCartridgeSession.ExportRom(client, mtp.MtpObjectMap[game.EntrySlot],
+                MtpProgress(game.AllocatedSizeBytesOverride), token);
+            CompleteMeasuredProgress();
+            return data;
+        }
         selectedEntry = row.CartEntry;
         if (AutomaticGbLinkRead && !IsGb && selectedEntry?.StartAddress == 0) return ReadHead(0);
         if (!TryResolveSelectedRomExportTarget(out var target, out string error) || target is null)
@@ -97,6 +107,30 @@ internal sealed partial class Form1
     private SelectedSaveTargetInfo SaveTarget(int index, bool importing)
     {
         string name = RequirePort();
+        if (IsOfficialGba)
+        {
+            var plan = OfficialGbaSavePlan.Create(currentScanResult!, Profile.ToString());
+            if ((uint)index >= workspaceRows.Count || workspaceRows[index].IsPending ||
+                workspaceRows[index].CartEntry is not { StartBucket: 0 } game)
+                throw new InvalidOperationException(ShellText("请选择卡内游戏。", "Select an installed game."));
+            return new SelectedSaveTargetInfo
+            {
+                Entry = game, Kind = SelectedSaveStorageKind.OfficialGba, OfficialGba = plan,
+                SourceDescription = plan.Io.ChipStorageLabel ?? plan.Io.Strategy.ToString(),
+            };
+        }
+        if (IsOfficialGbc)
+        {
+            var plan = OfficialGbcSavePlan.Create(currentScanResult!, Profile.ToString());
+            if ((uint)index >= workspaceRows.Count || workspaceRows[index].IsPending ||
+                workspaceRows[index].CartEntry is not { } game)
+                throw new InvalidOperationException(ShellText("请选择卡内游戏。", "Select an installed game."));
+            return new SelectedSaveTargetInfo
+            {
+                Entry = game, Kind = SelectedSaveStorageKind.OfficialGbc, OfficialGbc = plan,
+                SourceDescription = plan.Io.ChipStorageLabel ?? plan.Mapper.ToString(),
+            };
+        }
         if (IsRtc) return ReadRtcSramTarget(name);
         if (IsFixed)
         {
@@ -113,23 +147,7 @@ internal sealed partial class Form1
         if (selectedEntry is null || workspaceRows[index].IsPending)
             throw new InvalidOperationException(ShellText("请选择卡内游戏。", "Select an installed game."));
         if (!IsGb && !HasScannedGbaMulticart() && selectedEntry.StartBucket == 0 && Module?.Workflow == ProgrammerWorkflow.BeggarCompatible)
-        {
-            var medium = GbaCartridgeProfiles.Find(Profile)?.SaveMedium;
-            var storage = medium switch
-            {
-                GbaSaveMedium.Flash => SelectedSaveStorageKind.BeggarFlash,
-                GbaSaveMedium.Fram => SelectedSaveStorageKind.BeggarFram,
-                _ => SelectedSaveStorageKind.BeggarChipRam,
-            };
-            return new SelectedSaveTargetInfo
-            {
-                Entry = selectedEntry, Kind = storage, SaveLength = storage == SelectedSaveStorageKind.BeggarFlash ? 65536 : 32768,
-                MaximumTransferLength = 131072, SourceDescription = storage switch
-                {
-                    SelectedSaveStorageKind.BeggarFlash => "FLASH", SelectedSaveStorageKind.BeggarFram => "FRAM", _ => "SRAM",
-                },
-            };
-        }
+            return ResolveGbaSingleSaveTarget(selectedEntry, Profile, appendChipSuffix: false);
         if (!TryResolveSelectedSaveTarget(out var target, out string reason, importing) || target is null)
             throw new InvalidOperationException(reason);
         return target;
@@ -137,6 +155,14 @@ internal sealed partial class Form1
 
     internal byte[] ExportSave(int index, int? requestedBytes, CancellationToken token)
     {
+        if (IsMtpSession)
+        {
+            var (mtp, game) = MtpGame(index);
+            using var client = MtpDeviceDiscovery.Open(mtp.MtpDeviceId!);
+            var result = MtpCartridgeSession.ExportSave(client, game.Title, MtpProgress(game.SaveLengthBytesOverride), token);
+            CompleteMeasuredProgress();
+            return result;
+        }
         if (IsMix)
         {
             var expected = RequireMix();
@@ -145,6 +171,18 @@ internal sealed partial class Form1
         }
         if (!IsFixed && workspaceRows[index].PendingItem?.EmbeddedDCardSave is { } embedded) return embedded;
         var target = SaveTarget(index, false);
+        if (target.OfficialGba is { } plan)
+        {
+            if (requestedBytes.HasValue) plan.CheckSize(requestedBytes.Value);
+            token.ThrowIfCancellationRequested();
+            return ExportSelectedSaveFromDevice(RequirePort(), GetRequiredSelectedProgrammerKind(), target, requestedBytes ?? 0);
+        }
+        if (target.OfficialGbc is { } gbcPlan)
+        {
+            int exportLen = gbcPlan.ResolveExportLength(requestedBytes);
+            token.ThrowIfCancellationRequested();
+            return ExportSelectedSaveFromDevice(RequirePort(), GetRequiredSelectedProgrammerKind(), target, exportLen);
+        }
         int limit = GetSelectedSaveMaximumExportBytes(target, currentScanResult!);
         int length = requestedBytes ?? GetSelectedSaveAutomaticExportBytes(target, limit);
         if (length <= 0 || length > limit || target.Kind == SelectedSaveStorageKind.BeggarFlash && length < 65536)
@@ -154,6 +192,29 @@ internal sealed partial class Form1
 
     internal void ImportSave(int index, string path, CancellationToken token)
     {
+        if (IsMtpSession)
+        {
+            var (mtp, game) = MtpGame(index);
+            byte[] bytes = File.ReadAllBytes(path);
+            MtpCartridgeSession.ValidateSave(bytes);
+            if (!Confirm(MtpCartridgeSession.Text("mtp_overwrite", game.Title, Path.GetFileName(path))))
+                throw new OperationCanceledException();
+            using var client = MtpDeviceDiscovery.Open(mtp.MtpDeviceId!);
+            try
+            {
+                string id = MtpCartridgeSession.ImportSave(client, game.Title, bytes, MtpProgress(bytes.Length), token);
+                MtpCartridgeSession.SetSave(mtp, game, id, MtpCartridgeSession.SaveSize(bytes));
+                CompleteMeasuredProgress();
+            }
+            catch (IOException)
+            {
+                MtpCartridgeSession.SetSave(mtp, game, null, 0);
+                mtp.WaterLinkSaveDataByEntrySlot.Remove(game.EntrySlot);
+                mtp.WaterLinkSaveStatusTextByEntrySlot[game.EntrySlot] = T("client", "id_unknown", "Unknown");
+                throw;
+            }
+            return;
+        }
         string name = RequirePort();
         byte[] source = File.ReadAllBytes(path);
         if (source.Length == 0) throw new InvalidDataException(ShellText("存档为空。", "Empty save file."));
@@ -168,22 +229,80 @@ internal sealed partial class Form1
             return;
         }
         var target = SaveTarget(index, true);
+        byte[] rawSource;
+        GbaRtcFooter? gbaRtc = null;
+        Mbc3RtcFooter? mbc3Rtc = null;
+        byte[]? extraGbcRtcFooter = null;
+        bool hasRtcFooter = target.OfficialGbc is { } gbcImportPlan
+            ? gbcImportPlan.TrySplitRtcFooter(source, out rawSource, out mbc3Rtc, out extraGbcRtcFooter)
+            : SplitRtcSaveForImport(target, source, out rawSource, out gbaRtc, out mbc3Rtc);
         bool native = UsesGbLinkNativeSave(target);
-        int length = native ? source.Length : Math.Min(source.Length, GetSelectedSaveImportCapacityBytes(target, currentScanResult!));
-        if (length <= 0 || !native && target.Kind == SelectedSaveStorageKind.BeggarFlash && length is not (65536 or 131072))
-            throw new InvalidDataException(ShellText("FLASH 存档须为 64 或 128 KiB。", "FLASH saves must be 64 or 128 KiB."));
+        target.OfficialGba?.CheckSize(rawSource.Length);
+        target.OfficialGbc?.CheckSize(rawSource.Length);
+        int length = native || target.OfficialGba is not null || target.OfficialGbc is not null ? rawSource.Length :
+            Math.Min(rawSource.Length, GetSelectedSaveImportCapacityBytes(target, currentScanResult!));
+        if (length <= 0 || !native && target.Kind == SelectedSaveStorageKind.BeggarFlash)
+        {
+            var activeSaveIo = GetActiveSaveIo();
+            bool valid = length > 0 && (activeSaveIo is { UsesFlashSaveProtocol: true }
+                ? activeSaveIo.ValidateImportLength(length, native).IsValid
+                : length is 65536 or 131072);
+            if (!valid)
+                throw new InvalidDataException(ShellText("FLASH 存档须为 64 或 128 KiB。", "FLASH saves must be 64 or 128 KiB."));
+        }
         string file = $"{Path.GetFileName(path)} · {FormatSaveTransferSize(source.Length)}";
         string detail = ShellText($"将覆盖 {target.SourceDescription} 中的存档，写入 {FormatSaveTransferSize(length)}。",
             $"Overwrite the save in {target.SourceDescription} with {FormatSaveTransferSize(length)}?");
-        if (!Confirm($"{name} · {target.Entry.Title}\n{file}\n{detail}")) throw new OperationCanceledException();
+        if (target.OfficialGba is { Io.UsesEepromProtocol: true, DetectedBytes: null })
+            detail += "\n" + Tf("client", "official_eeprom_blank_hint",
+                "If the EEPROM reads as blank, the file size ({0} bytes) determines its addressing mode. Confirm the cartridge capacity before continuing.", length);
+        if (target.OfficialGba?.Io.Strategy == CartridgeSaveIoStrategy.GbaDacs8M)
+            detail = T("client", "official_dacs_confirm", "Overwrite the first 1016 KiB of the DACS save? The last 8 KiB is read-only.");
+        if (target.OfficialGba?.PreserveCalibration == true)
+            detail = T("client", "official_reader_confirm", "Restore the e-Reader save while keeping the cartridge's 8 KiB calibration area?");
+        if (target.OfficialGbc?.Mapper == OfficialGbcMapperKind.Mbc6)
+            detail = T("client", "official_mbc6_confirm", "Write 32 KiB SRAM and erase/program 1 MiB Flash on the MBC6 cartridge?");
+        if (hasRtcFooter)
+        {
+            string label = gbaRtc.HasValue
+                ? T("client", "rtc_footer_gba_label", "GBA 16 B")
+                : target.OfficialGbc?.RtcKind == OfficialGbcRtcKind.Huc3
+                    ? T("client", "rtc_footer_huc3_label", "HuC-3 12 B")
+                    : target.OfficialGbc?.RtcKind == OfficialGbcRtcKind.Tama5
+                        ? T("client", "rtc_footer_tama5_label", "TAMA5 40 B")
+                        : T("client", "rtc_footer_mbc3_label", "MBC3 48/44 B");
+            string prompt = Tf("client", "rtc_import_prompt_body",
+                "This save includes an RTC clock footer ({0}).\n\nSync the cartridge clock using elapsed time?", label);
+            if (!Confirm($"{name} · {target.Entry.Title}\n{file}\n{detail}")) throw new OperationCanceledException();
+            bool? syncChoice = ConfirmRtcSync is not null ? ConfirmRtcSync(prompt) : true;
+            if (syncChoice is null) throw new OperationCanceledException();
+            if (syncChoice == false)
+            {
+                gbaRtc = null;
+                mbc3Rtc = null;
+                extraGbcRtcFooter = null;
+                Log(T("client", "rtc_import_skip_log", "Skipped RTC clock sync as requested; wrote raw save only."));
+            }
+        }
+        else if (!Confirm($"{name} · {target.Entry.Title}\n{file}\n{detail}")) throw new OperationCanceledException();
         token.ThrowIfCancellationRequested();
-        var data = source[..length];
-        ImportSelectedSaveToDevice(name, GetRequiredSelectedProgrammerKind(), currentScanResult!, target, data);
+        var data = rawSource[..length];
+        ImportSelectedSaveToDevice(name, GetRequiredSelectedProgrammerKind(), currentScanResult!, target, data, gbaRtc, mbc3Rtc, extraGbcRtcFooter);
         UpdateLocalSaveStateAfterImport(target, data);
     }
 
     internal void ClearSave(int index)
     {
+        if (IsMtpSession)
+        {
+            var (mtp, game) = MtpGame(index);
+            if (!Confirm(MtpCartridgeSession.Text("mtp_clear", game.Title))) throw new OperationCanceledException();
+            using var client = MtpDeviceDiscovery.Open(mtp.MtpDeviceId!);
+            MtpCartridgeSession.ClearSave(client, game.Title);
+            MtpCartridgeSession.SetSave(mtp, game, null, 0);
+            return;
+        }
+        EnsureWritableGbaRom();
         string name = RequirePort();
         if (IsMix || IsRtc || IsFixed || workspaceRows[index].IsPending)
             throw new InvalidOperationException(ShellText("请选择卡内合卡游戏。", "Select an installed multicart game."));
@@ -210,5 +329,99 @@ internal sealed partial class Form1
         game.Info = info;
         mixGames[index] = game;
         changed = true;
+    }
+
+    internal GbaRtcFooter? ReadGbaRtcFromCart()
+    {
+        using var protocol = new WaterDeviceProtocol(RequirePort(), ReportTransferredBytes);
+        OpenProgrammerProtocol(protocol, GetRequiredSelectedProgrammerKind());
+        return CartridgeRtcProtocol.ReadGbaRtc(protocol);
+    }
+
+    /// <summary>在单次串口会话中连续读取两次 GBA S3511 时间并自动测算当前虚拟时钟倍速（不修改固件）。</summary>
+    internal (GbaRtcFooter? Latest, double? MeasuredSpeed, double ElapsedSeconds) ReadAndMeasureGbaRtcFromCart(
+        Action<GbaRtcFooter>? onFirstSample = null,
+        int sampleDelayMs = 2000,
+        CancellationToken ct = default)
+    {
+        using var protocol = new WaterDeviceProtocol(RequirePort(), ReportTransferredBytes) { TransferCancellation = ct };
+        OpenProgrammerProtocol(protocol, GetRequiredSelectedProgrammerKind());
+        var first = CartridgeRtcProtocol.ReadGbaRtc(protocol);
+        if (first is null) return (null, null, 0);
+        onFirstSample?.Invoke(first.Value);
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        if (ct.WaitHandle.WaitOne(Math.Max(500, sampleDelayMs)))
+            throw new OperationCanceledException(ct);
+        var second = CartridgeRtcProtocol.ReadGbaRtc(protocol);
+        sw.Stop();
+        if (second is null) return (first, null, sw.Elapsed.TotalSeconds);
+        double? speed = CartridgeRtcProtocol.ComputeMeasuredSpeed(first.Value, second.Value, sw.Elapsed.TotalSeconds);
+        return (second, speed, sw.Elapsed.TotalSeconds);
+    }
+
+    internal void WriteGbaRtcToCart(GbaRtcFooter footer)
+    {
+        using var protocol = new WaterDeviceProtocol(RequirePort(), ReportTransferredBytes);
+        OpenProgrammerProtocol(protocol, GetRequiredSelectedProgrammerKind());
+        CartridgeRtcProtocol.WriteGbaRtc(protocol, footer);
+    }
+
+    internal Mbc3RtcFooter ReadMbc3RtcFromCart()
+    {
+        using var protocol = new WaterDeviceProtocol(RequirePort(), ReportTransferredBytes);
+        OpenProgrammerProtocol(protocol, GetRequiredSelectedProgrammerKind());
+        return CartridgeRtcProtocol.ReadMbc3Rtc(protocol);
+    }
+
+    internal void WriteMbc3RtcToCart(Mbc3RtcFooter footer)
+    {
+        using var protocol = new WaterDeviceProtocol(RequirePort(), ReportTransferredBytes);
+        OpenProgrammerProtocol(protocol, GetRequiredSelectedProgrammerKind());
+        CartridgeRtcProtocol.WriteMbc3Rtc(protocol, footer);
+    }
+
+    internal WaterDeviceProtocol OpenSensorSession()
+    {
+        var protocol = new WaterDeviceProtocol(RequirePort(), ReportTransferredBytes);
+        try
+        {
+            OpenProgrammerProtocol(protocol, GetRequiredSelectedProgrammerKind());
+            return protocol;
+        }
+        catch
+        {
+            protocol.Dispose();
+            throw;
+        }
+    }
+
+    internal GyroSample ReadGyroSampleFromCart()
+    {
+        using var protocol = OpenSensorSession();
+        return CartridgeGyroProtocol.ReadGyro(protocol);
+    }
+
+    internal TiltSample ReadTiltSampleFromCart()
+    {
+        using var protocol = OpenSensorSession();
+        return CartridgeGyroProtocol.ReadTilt(protocol);
+    }
+
+    internal HapticLibraryStatus QueryHapticsLibraryFromCart(CancellationToken ct = default)
+    {
+        using var protocol = new WaterDeviceProtocol(RequirePort(), ReportTransferredBytes) { TransferCancellation = ct };
+        OpenProgrammerProtocol(protocol, GetRequiredSelectedProgrammerKind());
+        return CartridgeHapticsProtocol.QueryLibraryStatus(protocol, ct);
+    }
+
+    internal void WriteHapticsBankToCart(
+        IReadOnlyList<HapticSlot?> slots,
+        Action<int, int, int, int>? progress = null,
+        CancellationToken ct = default)
+    {
+        using var protocol = new WaterDeviceProtocol(RequirePort(), ReportTransferredBytes) { TransferCancellation = ct };
+        OpenProgrammerProtocol(protocol, GetRequiredSelectedProgrammerKind());
+        CartridgeHapticsProtocol.WriteBank(protocol, slots, progress, ct);
     }
 }

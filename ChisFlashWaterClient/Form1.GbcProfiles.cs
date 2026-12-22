@@ -42,7 +42,7 @@ public partial class Form1
         Geometry: { IsCfiWindowBlank: false, DeviceSizeBytes: 0x2000000 },
     } && scan.Entries.Any(entry => !entry.IsMenu && entry.RomOffsetBank >= 0 && entry.RomBankCount > 0);
 
-    private bool IsGbcRawImageMode() => GetSelectedBurnProfileMode() is BurnProfileMode.MbcxRtcEightMiB or BurnProfileMode.MbcxRtcThirtyTwoMiB;
+    private bool IsGbcRawImageMode() => FindCartridge(GetSelectedBurnProfileMode())?.IsGbcSingleImage == true;
     private bool IsGbcProfileUnselected() => GetSelectedBurnProfileMode() == BurnProfileMode.GbcUnselected;
-    private int SelectedGbcImageCapacity() => GetSelectedBurnProfileMode() == BurnProfileMode.MbcxRtcEightMiB ? 0x800000 : 0x2000000;
+    private int SelectedGbcImageCapacity() => (FindCartridge(GetSelectedBurnProfileMode())?.NominalCapacityMiB ?? 32) * 1024 * 1024;
 }

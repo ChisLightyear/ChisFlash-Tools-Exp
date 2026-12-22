@@ -15,6 +15,12 @@ public sealed partial class MainWindow : Window
     private readonly Form1 session;
     private readonly Queue<string> log = new();
     private readonly DispatcherTimer logTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private readonly DispatcherTimer rtcTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private GbaRtcFooter? lastGbaRtc;
+    private double? lastMeasuredVirtualRtcSpeed;
+    private Mbc3RtcFooter? lastMbc3Rtc;
+    private GyroSample? lastGyroSample;
+    private TiltSample? lastTiltSample;
     private bool updating;
     private bool busy;
     private bool logChanged;
@@ -26,6 +32,18 @@ public sealed partial class MainWindow : Window
     private Profile[] profiles = [];
     private ProgrammerModule?[] modules = [];
     private readonly int[] capacities = [32, 64, 128, 256, 512, 640];
+    private string? selectedHapticBankPath;
+    private HapticBankValidationResult? selectedHapticBankValidation;
+    private HapticBankParseResult? selectedHapticBankParsed;
+
+    internal void SetSelectedHapticBankForPreview(string path, string json)
+    {
+        selectedHapticBankPath = path;
+        selectedHapticBankParsed = HapticBankCodec.ParseBankJson(json);
+        selectedHapticBankValidation = new(true, null, selectedHapticBankParsed.Schema,
+            selectedHapticBankParsed.Sha256, selectedHapticBankParsed.Capacity, selectedHapticBankParsed.FileCrcs.Count);
+    }
+    private bool syncHapticOnBurn;
     private GameRow? Selected => Games.SelectedItem as GameRow;
     internal Form1 Session => session;
 
@@ -40,6 +58,7 @@ public sealed partial class MainWindow : Window
         session = new Form1
         {
             Confirm = ConfirmFromWorker,
+            ConfirmRtcSync = ConfirmRtcSyncFromWorker,
             Log = message => Dispatcher.UIThread.Post(() => AddLog(message)),
             Progress = value => Dispatcher.UIThread.Post(() => ShowProgress(value)),
         };
@@ -48,7 +67,7 @@ public sealed partial class MainWindow : Window
         Languages.ItemsSource = languages;
         Languages.SelectedIndex = languages.ToList().FindIndex(l => l.Code == LocalizedText.CurrentLanguage.Code);
         Sizes.ItemsSource = capacities.Select(c => $"{c} MiB").ToArray();
-        Ports.ItemsSource = new[] { new DeviceChoice("", "", null, L("离线", "Offline")) };
+        Ports.ItemsSource = new[] { new DeviceChoice("", "", null, TClient("desk_offline", "Offline")) };
         Ports.SelectedIndex = 0;
         WireCommands();
         Localize();
@@ -60,13 +79,15 @@ public sealed partial class MainWindow : Window
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ShowError(ex); }
         };
         Render();
-        Status.Text = L("就绪，可离线编辑或连接烧录器。", "Ready to edit offline or connect a programmer.");
+        Status.Text = TClient("desk_ready_offline", "Ready to edit offline or connect a programmer.");
         Opened += async (_, _) =>
         {
             logTimer.Start();
+            rtcTimer.Start();
             if (discover) await Run(() => RefreshDevices(false));
         };
         logTimer.Tick += (_, _) => FlushLog();
+        rtcTimer.Tick += (_, _) => RefreshGpioClockTextOnly();
         Closing += (_, args) =>
         {
             if (!busy) return;
@@ -77,6 +98,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             logTimer.Stop();
+            rtcTimer.Stop();
             (Preview.Source as IDisposable)?.Dispose();
             session.Dispose();
         };
@@ -85,9 +107,9 @@ public sealed partial class MainWindow : Window
     private void WireCommands()
     {
         Refresh.Click += async (_, _) => await Run(() => RefreshDevices(true));
-        Analyze.Click += async (_, _) => await Run(() => Scan(true));
-        Configuration.Click += async (_, _) => await Run(() => Scan(false));
+        Analyze.Click += async (_, _) => await Run(Scan);
         Add.Click += async (_, _) => await Run(() => AddGames(false));
+        ConfigButton.Click += async (_, _) => await Run(OpenCartridgeConfig);
         MenuButton.Click += async (_, _) => await Run(AddMenu);
         RemoveButton.Click += async (_, _) => await Run(RemoveSelected);
         ClearButton.Click += async (_, _) => await Run(ClearWorkspace);
@@ -109,13 +131,19 @@ public sealed partial class MainWindow : Window
             e.Handled = true;
             var enlarged = new Avalonia.Controls.Image { Source = image, Height = 430 };
             Avalonia.Media.RenderOptions.SetBitmapInterpolationMode(enlarged, Avalonia.Media.Imaging.BitmapInterpolationMode.None);
-            string title = session.Changed ? L("待写入预览", "Pending preview") : L("卡内菜单预览", "Installed menu");
+            string title = session.Changed ? TClient("desk_preview_pending_title", "Pending preview") : TClient("desk_preview_installed_title", "Installed menu");
             await Dialog(title, enlarged, 700).ShowDialog(this);
+        };
+        GpioCard.PointerPressed += async (_, e) =>
+        {
+            if (busy) return;
+            e.Handled = true;
+            await Run(OpenGpioCard);
         };
         Languages.SelectionChanged += (_, _) =>
         {
             if (updating || busy || Languages.SelectedItem is not UiLanguage value) return;
-            try { LocalizedText.SetCurrent(value); Localize(); Render(); Status.Text = L("就绪", "Ready"); }
+            try { LocalizedText.SetCurrent(value); Localize(); Render(); Status.Text = TClient("desk_ready", "Ready"); }
             catch (Exception ex) { ShowError(ex); }
         };
         Ports.SelectionChanged += async (_, _) =>
@@ -190,7 +218,7 @@ public sealed partial class MainWindow : Window
     {
         operation?.Cancel();
         BurnButton.IsEnabled = false;
-        Status.Text = L("正在取消…", "Cancelling…");
+        Status.Text = TClient("desk_cancelling", "Cancelling…");
     }
 
     private async Task Run(Func<Task> action, bool cancellable = false)
@@ -203,21 +231,21 @@ public sealed partial class MainWindow : Window
         try
         {
             await action();
-            Status.Text = L("就绪", "Ready");
-            if (session.EraseSpeed > 0) AddLog(L("平均擦除速度", "Erase speed") + $" · {session.EraseSpeed:F2} MiB/s");
+            Status.Text = TClient("desk_ready", "Ready");
+            if (session.EraseSpeed > 0) AddLog(TClient("desk_erase_speed", "Erase speed") + $" · {session.EraseSpeed:F2} MiB/s");
             Meter.Value = 100;
         }
         catch (OperationCanceledException)
         {
             Meter.Value = 0;
-            Status.Text = L("已取消", "Cancelled");
+            Status.Text = TClient("desk_cancelled", "Cancelled");
             AddLog(Status.Text);
         }
         catch (Exception ex)
         {
             Meter.Value = 0;
             ShowError(ex);
-            await Ask(L("操作未完成", "Operation failed"), Status.Text ?? ex.Message, false, L("关闭", "Close"));
+            await Ask(TClient("desk_op_failed", "Operation failed"), Status.Text ?? ex.Message, false, TClient("cfg_close", "Close"));
         }
         finally
         {
@@ -230,7 +258,7 @@ public sealed partial class MainWindow : Window
 
     private void ShowError(Exception ex)
     {
-        Status.Text = ex.GetBaseException().Message;
+        Status.Text = session.IsMtpSession ? ex.Message : ex.GetBaseException().Message;
         AddLog(Status.Text);
     }
 
@@ -242,12 +270,12 @@ public sealed partial class MainWindow : Window
             Games.IsEnabled = RowActions.IsEnabled = ExportButton.IsEnabled = !working;
         BurnButton.IsEnabled = !working || canCancel;
         BurnButton.Classes.Set("danger", canCancel);
-        BurnButton.Content = canCancel ? L("取消", "Cancel") : L("开始烧录", "Start burn");
+        BurnButton.Content = canCancel ? TClient("desk_cancel", "Cancel") : TClient("desk_start_burn", "Start burn");
         Meter.IsIndeterminate = working;
         if (working)
         {
             Rate.Text = "";
-            Status.Text = L("正在处理…", "Working…");
+            Status.Text = TClient("desk_working", "Working…");
         }
     }
 
@@ -257,9 +285,14 @@ public sealed partial class MainWindow : Window
         Meter.IsIndeterminate = !value.Percent.HasValue;
         Meter.Value = value.Percent ?? 0;
         Status.Text = value.Stage;
-        Rate.Text = (value.Elapsed.TotalSeconds > 0.3 && value.Bytes > 0
-            ? $"{value.Bytes / value.Elapsed.TotalSeconds / 1048576:F2} MiB/s    " : "") +
-            (value.Percent.HasValue ? $"{value.Percent:F0}%" : "");
+        string speedText = "";
+        if (value.BytesPerSecond is > 0 and var bps)
+        {
+            speedText = bps >= 1048576.0
+                ? $"{bps / 1048576.0:F2} MiB/s    "
+                : $"{bps / 1024.0:F1} KiB/s    ";
+        }
+        Rate.Text = speedText + (value.Percent.HasValue ? $"{value.Percent:F0}%" : "");
     }
 
     private void AddLog(string message)
@@ -278,14 +311,17 @@ public sealed partial class MainWindow : Window
     }
 
     private async Task<bool> DiscardChanges() => !session.Changed ||
-        await Confirm(L("切换后将丢弃当前工作区的待写入更改。", "Discard pending workspace changes and switch?"));
+        await Confirm(TClient("desk_discard_changes", "Discard pending workspace changes and switch?"));
 
     private async Task RefreshDevices(bool active)
     {
         var choices = await Task.Run(() => session.Discover(active));
-        var offline = new DeviceChoice("", "", null, L("离线", "Offline"));
-        var selected = active ? choices.FirstOrDefault(c => c.Module is not null) : null;
-        if (selected is not null && session.Changed && (session.IsGb && selected.Module?.ModeSupport == ProgrammerModeSupport.GbaOnly ||
+        var offline = new DeviceChoice("", "", null, TClient("desk_offline", "Offline"));
+        var selected = choices.FirstOrDefault(c => c.Port == session.PortName && session.IsMtpSession)
+            ?? (active ? choices.FirstOrDefault(c => c.Module != null)
+                : choices.Count == 1 && choices[0].Module?.Protocol == ProgrammerProtocol.Mtp ? choices[0] : null);
+        if (selected is not null && session.Changed && (selected.Module?.Protocol == ProgrammerProtocol.Mtp && !session.IsMtpSession ||
+            session.IsGb && selected.Module?.ModeSupport == ProgrammerModeSupport.GbaOnly ||
             !session.IsGb && selected.Module?.ModeSupport == ProgrammerModeSupport.GbcOnly) && !await DiscardChanges())
             selected = null;
         updating = true;
@@ -297,7 +333,9 @@ public sealed partial class MainWindow : Window
         finally { updating = false; }
         session.SelectDevice(selected);
         if (selected is not null) await Task.Run(session.Connect);
-        AddLog(L($"发现 {choices.Count} 个串口。", $"Found {choices.Count} serial ports."));
+        AddLog(choices.Any(c => c.Module?.Protocol == ProgrammerProtocol.Mtp)
+            ? MtpCartridgeSession.Text("mtp_found", choices.Count)
+            : TfClient("desk_found_ports", "Found {0} serial ports.", choices.Count));
     }
 
     private async Task ChangeDevice(ProgrammerModule? manual)
@@ -305,7 +343,8 @@ public sealed partial class MainWindow : Window
         var chosen = Ports.SelectedItem as DeviceChoice;
         if (chosen?.Port.Length == 0) chosen = null;
         var support = (manual ?? chosen?.Module)?.ModeSupport;
-        if ((support == ProgrammerModeSupport.GbaOnly && session.IsGb || support == ProgrammerModeSupport.GbcOnly && !session.IsGb)
+        if ((chosen?.Module?.Protocol == ProgrammerProtocol.Mtp && !session.IsMtpSession ||
+            support == ProgrammerModeSupport.GbaOnly && session.IsGb || support == ProgrammerModeSupport.GbcOnly && !session.IsGb)
             && !await DiscardChanges())
         {
             updating = true;
@@ -317,20 +356,19 @@ public sealed partial class MainWindow : Window
         if (session.Module is not null) await Task.Run(session.Connect);
     }
 
-    private async Task Scan(bool configuration)
+    private async Task Scan()
     {
         if (session.IsGb && session.Module is GbLinkProgrammer)
         {
-            int choice = await Ask("GB-Link", L("首次连接请保持卡槽为空并打开 GBA。若已进入 Cart Doctor 的 GBC 菜单，选择复用。",
-                "Start the GBA with the slot empty. If the Cart Doctor GBC menu is running, reuse it."),
-                false, L("发送引导", "Multiboot"), L("复用菜单", "Reuse menu"), L("取消", "Cancel"));
+            int choice = await Ask("GB-Link",
+                TClient("desk_gblink_prompt", "Start the GBA with the slot empty. If the Cart Doctor GBC menu is running, reuse it."),
+                false, TClient("desk_gblink_boot", "Multiboot"), TClient("desk_gblink_reuse", "Reuse menu"), TClient("desk_cancel", "Cancel"));
             if (choice is not (1 or 2)) throw new OperationCanceledException();
             if (choice == 1) await Task.Run(session.BootGbLink);
-            if (!await Confirm(L("等 GBC 菜单出现后，保持开机，插入 GB/GBC 卡带再继续。",
-                "Wait for the GBC menu, keep the GBA on and insert the cartridge."))) throw new OperationCanceledException();
+            if (!await Confirm(TClient("desk_gblink_insert", "Wait for the GBC menu, keep the GBA on and insert the cartridge."))) throw new OperationCanceledException();
         }
-        AddLog(configuration ? L("分析卡带", "Analyze cartridge") : L("快速识别", "Quick scan"));
-        await session.AnalyzeAsync(configuration);
-        if (session.Scan?.HasNorId != true) throw new IOException(L("未读到有效 NOR ID。", "No valid NOR ID."));
+        AddLog(TClient("desk_analyze", "Analyze cart"));
+        await session.AnalyzeAsync(true);
+        if (!session.HasCartResponse) throw new IOException(TClient("desk_no_nor_id", "No valid NOR ID."));
     }
 }

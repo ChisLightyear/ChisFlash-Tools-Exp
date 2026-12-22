@@ -247,6 +247,7 @@ public sealed class WaterCartEntry
     public WlRomMapRecordInfo? WlRecord { get; set; }
     public int AllocatedSizeBytesOverride { get; set; }
     public int EntrySlotOverride { get; set; } = -1;
+    internal IReadOnlyList<int>? PhysicalBucketsOverride { get; init; }
     public int SaveLengthBytesOverride { get; set; }
     public string SourceTextOverride { get; set; } = string.Empty;
     public string SaveTypeTextOverride { get; set; } = string.Empty;
@@ -281,6 +282,7 @@ public sealed class WaterCartEntry
     {
         get
         {
+            if (PhysicalBucketsOverride is { } buckets) return buckets;
             if (WlRecord is not null && WlRecord.PhysicalBuckets.Count > 0)
             {
                 return WlRecord.PhysicalBuckets;
@@ -432,6 +434,22 @@ public sealed class WaterCartScanResult
         (WlMapping.Header.Flags & GbaMultiMenuBuilder.Services.Chm1Layout.LocalSaveFlag) != 0;
     public bool NoCartridgeDetected { get; set; }
     public bool IsBeggarMaxGbcMode { get; set; }
+    internal bool IsVfhram { get; set; }
+    internal VfhramDirectory? VfhramDirectory { get; set; }
+    public bool IsMtpMode { get; init; }
+    public string? MtpDeviceId { get; init; }
+    public ulong MtpStorageTotalBytes { get; init; }
+    public ulong MtpStorageFreeBytes { get; internal set; }
+    public string? MtpMenuObjectId { get; internal set; }
+    public string? MtpMenuFileName { get; internal set; }
+    public ulong MtpMenuSizeBytes { get; internal set; }
+    public Dictionary<int, string> MtpObjectMap { get; } = [];
+    public Dictionary<int, string> MtpCoverObjectMap { get; } = [];
+    public Dictionary<int, string> MtpSaveObjectMap { get; } = [];
+    internal ChdrDirectory? ChdrDirectory { get; set; }
+    internal int ChdrActiveCopyIndex { get; set; } = -1;
+    internal bool IsChdrLegacyLocation { get; set; }
+    public bool IsChdrDetected => ChdrDirectory is not null;
     public byte[]? Mbc5EightMiBRomImage { get; set; }
     public byte[]? Mbc5FixedSlotRomImage { get; set; }
     public bool IsFcMbcxContent { get; set; }
@@ -440,6 +458,16 @@ public sealed class WaterCartScanResult
     internal string GameBoyMenuHeaderTitle { get; set; } = string.Empty;
     internal int GameBoyMenuTitleCapacity { get; set; } = 11;
     public bool IsChipRecognized { get; set; } = true;
+    public byte? DetectedGbcCartridgeType { get; set; }
+    internal byte[]? OfficialGbcHeader { get; set; }
+    public ushort? DetectedGbaSaveFlashId { get; set; }
+    internal byte[]? OfficialGbaHeader { get; set; }
+    internal int? DetectedGbaEepromBytes { get; set; }
+    public int? DetectedGbaSaveFlashBytes { get; set; }
+    public bool DetectedGbaHardwareRtc { get; set; }
+    public string? DetectedOfficialLegacyMode { get; set; }
+    public bool IsOfficialMaskRomDetected => !string.IsNullOrEmpty(DetectedOfficialLegacyMode);
+    internal CartridgeIdentity? Identity { get; set; }
     public bool IsWriteProtected { get; set; }
     public string WriteProtectionReason { get; set; } = string.Empty;
     public byte[] NorId { get; set; } = [];

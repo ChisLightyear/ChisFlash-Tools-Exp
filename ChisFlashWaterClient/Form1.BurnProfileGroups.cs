@@ -14,7 +14,7 @@ public partial class Form1
 
     private IEnumerable<BurnProfileModeOption> GetGbaSingleProfileOptions()
     {
-        foreach (var profile in GbaCartridgeProfiles.SingleGameProfiles)
+        foreach (var profile in GbaCartridgeProfiles.WritableSingleGameProfiles)
             yield return new(GetBurnProfileModeDisplayName(profile.Mode), profile.Mode);
     }
 

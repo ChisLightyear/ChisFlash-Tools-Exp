@@ -54,7 +54,7 @@ public static class GbcNorIdCatalog
     public static bool TryMatch(byte[] id, out string name, out GbcNorSectorLayout layout)
     {
         var entry = NorChipCatalog.FromByteId(id);
-        layout = entry?.Layout ?? GbcNorSectorLayout.Unknown;
+        layout = NorCartridgeHints.GetGbcSectorLayout(entry?.Id);
         name = layout != GbcNorSectorLayout.Unknown ? entry!.Family : string.Empty;
         return layout != GbcNorSectorLayout.Unknown;
     }

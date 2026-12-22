@@ -55,7 +55,7 @@ public partial class Form1
     }
 
     private bool HasScannedGbaMulticart() => currentScanResult is { } scan &&
-        (scan.MenuConfig.IsDetected || scan.WlMapping.IsDetected || scan.Games.Any(game => game.IsMenu && game.StartBucket == 0));
+        (scan.IsChdrDetected || scan.MenuConfig.IsDetected || scan.WlMapping.IsDetected || scan.Games.Any(game => game.IsMenu && game.StartBucket == 0));
     private bool HasGbaListMenu() => !IsGbaMulticartUnavailable() && (gbaDraftMenu is not null ||
         (!gbaMenuRemoved && HasScannedGbaMulticart()));
     private bool IsSelectedGbaMenuRow() => SupportsGbaCardMode() &&

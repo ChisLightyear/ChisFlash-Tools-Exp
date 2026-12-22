@@ -24,12 +24,12 @@ public sealed class DesktopTheme
     public ISolidColorBrush Accent { get; }
     internal ThemeVariant Variant { get; }
 
-    internal static DesktopTheme[] Options(bool chinese) =>
+    internal static DesktopTheme[] Options() =>
     [
-        new(Classic, chinese ? "经典" : "Classic", "#D1D5DA", "#075EAE"),
-        new(Cheese, chinese ? "起司" : "Cheese", "#FFCB55", "#A95504"),
-        new(ThemeVariant.Light, chinese ? "默认" : "Default", "#C6EEE3", "#00765D"),
-        new(ThemeVariant.Dark, chinese ? "黑夜" : "Night", "#1B2434", "#8BC9FF"),
+        new(Classic, LocalizedText.T("client", "desk_theme_classic", "Classic"), "#D1D5DA", "#075EAE"),
+        new(Cheese, LocalizedText.T("client", "desk_theme_cheese", "Cheese"), "#FFCB55", "#A95504"),
+        new(ThemeVariant.Light, LocalizedText.T("client", "desk_theme_default", "Default"), "#C6EEE3", "#00765D"),
+        new(ThemeVariant.Dark, LocalizedText.T("client", "desk_theme_night", "Night"), "#1B2434", "#8BC9FF"),
     ];
 
     internal static DesktopTheme Load(DesktopTheme[] options, string path)

@@ -123,11 +123,16 @@ internal sealed partial class Form1
             var item = CreatePendingRomImportItem(path, source.SourcePath, source.Title, false, IsGb);
             if (IsSingle) SetSramPatchDefaults(item, false);
             item.ApplyWaitcntPatch = !IsGb && GetDefaultWaitcntPatch(Profile);
+            if (IsMtpSession)
+            {
+                item.DisplayTitle = source.Title;
+                if (source.Title.Contains("[nopatch]", StringComparison.OrdinalIgnoreCase)) item.ApplyWaitcntPatch = false;
+            }
             pending.Add(item);
         }
         if (replace.HasValue && pending.Count != 1) throw new InvalidDataException("Select one game.");
         if (!IsGb && GbaCoverCatalog.FindCatalogDirectory() is not null) MatchPendingGbaCovers(pending);
-        if (!HasMenu && workspaceRows.Count + pending.Count - (replace is null ? 0 : 1) > 1)
+        if (!IsMtpSession && !HasMenu && !IsVfhramWorkspace() && workspaceRows.Count + pending.Count - (replace is null ? 0 : 1) > 1)
             throw new InvalidOperationException(CanHaveMenu
                 ? ShellText("请先添加菜单，再加入多个游戏。", "Add a menu before adding multiple games.")
                 : ShellText("单卡只容纳一个游戏。", "This profile accepts one game."));
@@ -135,7 +140,7 @@ internal sealed partial class Form1
         {
             var original = workspaceRows[target];
             var item = pending.Single();
-            if (!IsGb)
+            if (!IsGb && !IsMtpSession)
             {
                 int limit = original.PendingItem?.ReplacementCapacityBytes ?? 0;
                 if (limit <= 0 && original.CartEntry is { } cart)
@@ -220,6 +225,7 @@ internal sealed partial class Form1
     {
         if (IsFixed) return ActiveMbc5Layout.BuildImage();
         if (IsRtc) return BuildGbcImage();
+        if (IsVfhramWorkspace()) throw new InvalidOperationException(ShellText("VFHRAM 请使用按游戏导出。", "Export individual VFHRAM games."));
         if (!HasMenu)
         {
             if (workspaceRows.Count != 1) throw new InvalidOperationException(ShellText("请选择一个游戏。", "Select one game."));
@@ -285,7 +291,7 @@ internal sealed partial class Form1
             byte[] image = File.ReadAllBytes(result.OutputPath);
             if (IsGb) return image;
             bool writeCovers = menuSelection != GbaMenuSelection.Legacy &&
-                workspaceRows.Any(row => row.PendingItem?.CoverPath is not null || row.CartEntry?.MenuItem?.CoverFlags == 1);
+                workspaceRows.Any(row => row.PendingItem?.CoverPath is not null || row.HasCoverEdit || row.CartEntry?.MenuItem?.CoverFlags == 1);
             if (writeCovers || workspaceRows.Any(row => row.PendingItem?.ReplacementCapacityBytes > 0))
             {
                 var config = WaterCartScanner.ScanOfflineRomImage(image).MenuConfig;

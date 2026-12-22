@@ -1,0 +1,123 @@
+{
+    "schemaVersion":  3,
+    "catalogVersion":  "2026-12-20",
+    "vendor":  "macronix",
+    "entries":  [
+                    {
+                        "id":  "mx29lv640eb",
+                        "family":  "MX29LV640EB",
+                        "wordId":  "C200CB22",
+                        "byteId":  "C2CB",
+                        "capacityMiB":  8
+                    },
+                    {
+                        "id":  "mx29lv640et",
+                        "family":  "MX29LV640ET",
+                        "wordId":  "C200C922",
+                        "byteId":  "C2C9",
+                        "capacityMiB":  8
+                    },
+                    {
+                        "id":  "mx29gl640eb",
+                        "family":  "MX29GL640EB",
+                        "wordId":  "C2007E2210220022",
+                        "byteId":  "C27E1000",
+                        "capacityMiB":  8,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "mx29gl640et",
+                        "family":  "MX29GL640ET",
+                        "wordId":  "C2007E2210220122",
+                        "byteId":  "C27E1001",
+                        "capacityMiB":  8,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "mx29gl640e_hl",
+                        "family":  "MX29GL640E H/L",
+                        "wordId":  "C2007E220C220122",
+                        "byteId":  "C27E0C01",
+                        "capacityMiB":  8,
+                        "writeDefault":  32,
+                        "variantRules":  [
+                                             {
+                                                 "protection":  4,
+                                                 "name":  "MX29GL640EL"
+                                             },
+                                             {
+                                                 "protection":  5,
+                                                 "name":  "MX29GL640EH"
+                                             }
+                                         ]
+                    },
+                    {
+                        "id":  "mx29gl128ef",
+                        "family":  "MX29GL128E/F",
+                        "aliases":  [
+                                        "MX29GL128E",
+                                        "MX29GL128F"
+                                    ],
+                        "wordId":  "C2007E2221220122",
+                        "byteId":  "C27E2101",
+                        "capacityMiB":  16,
+                        "writeDefault":  64
+                    },
+                    {
+                        "id":  "mx29gl256ef",
+                        "family":  "MX29GL256E/F",
+                        "aliases":  [
+                                        "MX29GL256E",
+                                        "MX29GL256F"
+                                    ],
+                        "wordId":  "C2007E2222220122",
+                        "byteId":  "C27E2201",
+                        "capacityMiB":  32,
+                        "writeDefault":  64
+                    },
+                    {
+                        "id":  "mx29gl512efg",
+                        "family":  "MX29GL512E/F/G",
+                        "wordId":  "C2007E2223220122",
+                        "byteId":  "C27E2301",
+                        "capacityMiB":  64,
+                        "writeDefault":  64,
+                        "variantRules":  [
+                                             {
+                                                 "bufferBytes":  [
+                                                                     64
+                                                                 ],
+                                                 "name":  "MX29GL512E/F"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     512
+                                                                 ],
+                                                 "name":  "MX29GL512G"
+                                             }
+                                         ]
+                    },
+                    {
+                        "id":  "mx68gl1g0fg",
+                        "family":  "MX68GL1G0F/G",
+                        "wordId":  "C2007E2228220122",
+                        "byteId":  "C27E2801",
+                        "capacityMiB":  128,
+                        "writeDefault":  64,
+                        "variantRules":  [
+                                             {
+                                                 "bufferBytes":  [
+                                                                     64
+                                                                 ],
+                                                 "name":  "MX68GL1G0F"
+                                             },
+                                             {
+                                                 "bufferBytes":  [
+                                                                     512
+                                                                 ],
+                                                 "name":  "MX68GL1G0G"
+                                             }
+                                         ]
+                    }
+                ]
+}

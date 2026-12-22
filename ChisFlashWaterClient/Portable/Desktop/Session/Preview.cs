@@ -75,7 +75,9 @@ internal sealed partial class Form1
 
     private Bitmap? ReadCover(WorkspaceListRow row)
     {
-        if (row.PendingItem?.CoverPath is string path && File.Exists(path))
+        if (row.CoverClearedOverride || row.PendingItem?.CoverCleared == true)
+            return null;
+        if ((row.CoverPathOverride ?? row.PendingItem?.CoverPath ?? (row.CartEntry is { } e ? mtpCoverPaths.GetValueOrDefault(e) : null)) is string path && File.Exists(path))
         {
             using var source = new Bitmap(path);
             return GbaMenuCoverPackBuilder.FitCover(source);

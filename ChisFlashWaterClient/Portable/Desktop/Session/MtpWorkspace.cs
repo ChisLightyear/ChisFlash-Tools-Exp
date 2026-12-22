@@ -1,0 +1,85 @@
+using GbaMultiMenuBuilder.Services;
+
+namespace ChisFlashWaterClient;
+
+internal sealed partial class Form1
+{
+    private WaterCartScanResult RequireMtpScan() =>
+        Scan is { IsMtpMode: true } scan && PortName == "MTP::" + scan.MtpDeviceId
+            ? scan : throw new InvalidOperationException(MtpCartridgeSession.Text("desk_analyze_first"));
+
+    private (WaterCartScanResult Scan, WaterCartEntry Entry) MtpGame(int index)
+    {
+        var scan = RequireMtpScan();
+        return workspaceRows[index] is { PendingItem: null, CartEntry: { } entry } ? (scan, entry)
+            : throw new InvalidOperationException(MtpCartridgeSession.Text("mtp_installed"));
+    }
+
+    private Action<int> MtpProgress(long bytes)
+    {
+        long done = 0;
+        BeginMeasuredProgress("USB MTP", bytes, 10000);
+        return count =>
+        {
+            done += count;
+            units = (int)Math.Min(10000, done * 10000 / Math.Max(1, bytes));
+            ReportTransferredBytes(count);
+        };
+    }
+
+    private static string? Sidecar(PendingRomImportItem item)
+    {
+        if (item.ImportedFromMulticart || item.FilePath != item.SourceImportKey) return null;
+        string path = Path.ChangeExtension(item.FilePath, ".sav");
+        return File.Exists(path) ? path : null;
+    }
+
+    private static MtpCover PrepareCover(string path)
+    {
+        using var source = new Bitmap(path);
+        using var fitted = GbaMenuCoverPackBuilder.FitCover(source);
+        return new(".png", Encode(fitted.Pixels));
+    }
+
+    private void BurnMtp(CancellationToken token)
+    {
+        var scan = RequireMtpScan();
+        var plan = new MtpWorkspacePlan(scan) { Menu = gbaDraftMenu };
+        plan.Removed.UnionWith(scan.MtpObjectMap.Keys);
+        foreach (var row in workspaceRows)
+        {
+            token.ThrowIfCancellationRequested();
+            string title = GetWorkspaceRowDisplayTitle(row);
+            if (row.PendingItem is { } item)
+            {
+                byte[] source = File.ReadAllBytes(item.FilePath);
+                bool waitcnt = item.ApplyWaitcntPatch && !title.Contains("[nopatch]", StringComparison.OrdinalIgnoreCase);
+                var preparation = BuildPendingRomPreparation(item, source, scan, Profile, waitcnt, token);
+                byte[] rom = preparation.PatchedRomTask?.GetAwaiter().GetResult() ?? source;
+                plan.Added.Add(new(title, rom, waitcnt,
+                    item.CoverPath is { } path ? PrepareCover(path) : null,
+                    Sidecar(item) is { } save ? File.ReadAllBytes(save) : null));
+            }
+            else if (row.CartEntry is { } entry)
+            {
+                plan.Removed.Remove(entry.EntrySlot);
+                if (title != entry.Title) plan.Renamed.Add(entry.EntrySlot, title);
+                if (mtpCoverPaths.TryGetValue(entry, out var path)) plan.Covers.Add(entry.EntrySlot, PrepareCover(path));
+            }
+        }
+        token.ThrowIfCancellationRequested();
+        using var client = MtpDeviceDiscovery.Open(scan.MtpDeviceId!);
+        try
+        {
+            currentScanResult = MtpCartridgeSession.CommitWorkspaceChanges(client, plan, AppendLog, MtpProgress(plan.Bytes), token);
+        }
+        catch when (plan.WriteStarted)
+        {
+            InvalidateAfterFailedWrite();
+            throw;
+        }
+        ResetWorkspace();
+        LoadInstalled(currentScanResult);
+        CompleteMeasuredProgress();
+    }
+}

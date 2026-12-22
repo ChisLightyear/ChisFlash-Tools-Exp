@@ -1,0 +1,57 @@
+{
+    "schemaVersion":  3,
+    "catalogVersion":  "2026-12-20",
+    "vendor":  "st",
+    "entries":  [
+                    {
+                        "id":  "m29w640gl",
+                        "family":  "M29W640GL",
+                        "wordId":  "20007E220C220022",
+                        "byteId":  "207E0C00",
+                        "capacityMiB":  8,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "m29w640gh",
+                        "family":  "M29W640GH",
+                        "wordId":  "20007E220C220122",
+                        "byteId":  "207E0C01",
+                        "capacityMiB":  8,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "m29w128gl",
+                        "family":  "M29W128GL",
+                        "wordId":  "20007E2221220022",
+                        "byteId":  "207E2100",
+                        "capacityMiB":  16,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "m29w128gh",
+                        "family":  "M29W128GH",
+                        "wordId":  "20007E2221220122",
+                        "byteId":  "207E2101",
+                        "capacityMiB":  16,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "m29w256g",
+                        "family":  "M29W256G",
+                        "wordId":  "20007E2222220122",
+                        "byteId":  "207E2201",
+                        "capacityMiB":  32,
+                        "writeDefault":  32,
+                        "variantRules":  [
+                                             {
+                                                 "protection":  4,
+                                                 "name":  "M29W256GL"
+                                             },
+                                             {
+                                                 "protection":  5,
+                                                 "name":  "M29W256GH"
+                                             }
+                                         ]
+                    }
+                ]
+}

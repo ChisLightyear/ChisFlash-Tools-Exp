@@ -31,6 +31,7 @@ ResolveWorkspaceRowUsesDedicatedSave
 UsesWlMode
 UsesWlManagementMode
 UsesWlTargetPlanningMode
+FindCartridge
 UsesChm1Mode
 UsesEffectiveWlWorkspaceMode
 UsesWaterLinkTargetMode
@@ -45,6 +46,7 @@ GetBatterylessInspection
 IsGbcWorkspaceMode
 GetDefaultBurnProfileMode
 legacyCoverWindow
+runtimeInfo
 OpenProgrammerProtocol
 ConfigureLegacySramRestore
 TryGetSelectedProgrammerKind
@@ -66,6 +68,10 @@ SelectedSaveStorageKind
 SelectedSaveTargetInfo
 TryResolveSelectedRomExportTarget
 GetBeggarMaxFallbackRomStartAddress
+ResolveGbaSingleSaveTarget
+TargetUsesGbaRtc
+TargetUsesMbc3Rtc
+SplitRtcSaveForImport
 ExportSelectedSaveFromDevice
 ExportSelectedRomFromDevice
 ClearSelectedSaveOnDevice
@@ -484,6 +490,9 @@ ExpandRgb555Component
 BuildStagedGbaCoverPack
 AssignPackedCoverIndexes
 
+[Form1.Vfhram.cs]
+IsVfhramWorkspace
+BurnVfhramGames
 
 [Form1.Waitcnt.cs]
 PrepareGbaConversionWaitcnt

@@ -6,6 +6,8 @@ namespace ChisFlashWaterClient;
 public sealed record ProgrammerPort(string PortName, string DeviceId, string ProductName, string SystemName)
 {
     internal ProgrammerModule? Module { get; init; }
+    internal string? FirmwareBadge { get; init; }
+    internal ProgrammerRuntimeInfo? RuntimeInfo { get; init; }
     public string? ProgrammerName => Module?.DisplayName(DeviceId);
     public DateTime? UsbLastArrival { get; init; }
 }
@@ -13,12 +15,10 @@ public sealed record ProgrammerPort(string PortName, string DeviceId, string Pro
 public static partial class ProgrammerPorts
 {
     // 只枚举系统信息。需要主动握手的设备由上位机在用户刷新时识别。
-    public static IEnumerable<ProgrammerPort> EnumerateMetadata() => EnumerateMetadata(null);
-
-    internal static IEnumerable<ProgrammerPort> EnumerateMetadata(Func<string, ProgrammerModule?>? identifyCh340)
+    public static IEnumerable<ProgrammerPort> EnumerateMetadata()
     {
         if (OperatingSystem.IsWindows())
-            return EnumerateWindows(identifyCh340);
+            return EnumerateWindows();
 
         var ports = SerialPort.GetPortNames();
         if (OperatingSystem.IsMacOS()) return EnumerateMac(ports);

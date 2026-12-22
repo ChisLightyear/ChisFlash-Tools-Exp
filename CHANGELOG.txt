@@ -1,3 +1,18 @@
+﻿2.046 r45 - 2026-12-22
+
+- Modular building-block architecture overhaul: split the cartridge layer (CartridgeCatalog, CartridgeStrategies and unified CartridgeIdentity across 46 flash and official cartridges) and programmer layer (ICartridgeBusTransport, ChisCartTransport, LkCartTransport with 5 LkBoardProfile strategies, GbLinkBusTransport, unified ProgrammerDiscoveryPipeline and runtime ProgrammerCapabilities). Removed the redundant Quick Identify entry, moved all desktop UI text into external Languages/*.ini files (1,870 synchronized keys), and archived the legacy WinForms shell.
+- Official GBA and GB/GBC cartridge support aligned with FlashGBX 5.2.1: automatic detection, read-only protection, ROM dumping (13 GB/GBC mappers) and full-medium save transfer. Added software protocols so Beggar (chisburner) and Carbonate (newflasher) can read/write GBA 4K/64K EEPROM, GBC MBC7 EEPROM, GBA Atmel AT29LV512, GBA 8M DACS and GBC MBC6 Flash without firmware updates.
+- Game Boy Pocket Camera album browser & Live View (LK L16+ and ChisFlash Carbonate dual-path C15 0xA9 / native 0xA1 1 MHz PHI clock), WaterLink Chimera native Windows WPD MTP management & CHDR v2 directory support, top-right RTC sync (with save offset tuning, mGBA/BGB/FlashGBX RTC footers and 1.1V virtual clock speed calibration), live 6-axis gyro monitor, 1.2L CFD8_MAILBOX haptic bank writes, Carbonate FlashGBX registration, GBxCart PCB 101/2/90/100 detection and Game Bub programmer support.
+- Bug fixes: restored cover art editing and clearing after GBA multicart games are flashed (with incremental cover-pack and directory writes), fixed burn speed reporting during erase and write, fixed gyro polling stalling after the first read, fixed ComboBox vertical text alignment, and fixed GB/GBC mapper, RTC and MBC7 32-byte block edge cases.
+
+The desktop client passed 990 offline checks.
+
+- 积木式模块化架构大改：重构卡带层（CartridgeCatalog、CartridgeStrategies 与统一识别画像 CartridgeIdentity，覆盖 46 款烧录卡与全系正版卡）与烧录器层（ICartridgeBusTransport、ChisCartTransport、配 5 类 LkBoardProfile 的 LkCartTransport、GbLinkBusTransport、统一发现管道 ProgrammerDiscoveryPipeline 与 Step 0 动态能力画像 ProgrammerCapabilities）；移除冗余「快速识别」按钮，桌面 UI 文案全部外置至 Languages/*.ini（1,870 键 0 差异），旧 WinForms 入口归档。
+- 全系正版 GBA 与 GB/GBC 卡带支持（对齐 FlashGBX 5.2.1）：支持自动识别、只读保护、ROM 导出（13 种 GB/GBC Mapper）与全介质存档传输；为丐中盖（chisburner）与碳酸钙（newflasher）纯软件补齐 GBA 4K/64K EEPROM、GBC MBC7 EEPROM、GBA Atmel AT29LV512、GBA 8M DACS 与 GBC MBC6 写能力（无需改固件）。
+- 新增 Game Boy 口袋相机相册管理与实时取景（支持 LK L16+ 与 ChisFlash 碳酸钙双通道 C15 0xA9 / 原生 0xA1 1 MHz 硬件方波）、水线 Chimera 原生 Windows WPD MTP 直管与 CHDR v2 目录支持、右上角 RTC 校时（支持存档偏置调钟、mGBA/BGB/FlashGBX RTC 尾部互通与 1.1V 虚拟时钟自动测速）、六轴陀螺仪实时监控与 1.2L 震感库直写；补全碳酸钙 FlashGBX 兼容版注册、GBxCart 全板号识别，并新增 Game Bub 烧录器支持。
+- Bug 修复：修复 GBA 合卡烧录游戏后无法补设/替换/清除封面的回归问题（支持右键、资源菜单与「编辑游戏」弹窗烧录后改封面，仅增量重写封面区与目录扇区，不重烧游戏 ROM）；修复实时烧录速度擦除期恒为 0 与写入期假自增；修复陀螺仪仅首次读取有效的问题；修复下拉框文字偏上未垂直居中；修复多项正版 GB/GBC Mapper/RTC 识别与 MBC7 块长边界问题。
+
+桌面版通过 990 项离线检查。
 2.046 r43 - 2026-12-18
 
 - Fixed an issue where full-cartridge multicart builds and exported images on battery-backed GBA profiles (ChisFlash 1.0G Ordinary Card and ChisFlash 1.0G Fragment Management With Battery) omitted menu save slot and save type assignments, causing installed games to appear as NONE and lose dedicated battery save slots.

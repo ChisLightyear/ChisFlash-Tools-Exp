@@ -1,0 +1,240 @@
+{
+    "schemaVersion":  1,
+    "catalogVersion":  "2026-12-20",
+    "notes":  "上层卡带兼容与展示提示表，按 norId 引用 nor-catalog.json。仅供候选提示与历史流程兼容，不代表 NOR 芯片本身属性。",
+    "hints":  [
+                  {
+                      "norId":  "mx29lv640eb",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "BootAtStart"
+                  },
+                  {
+                      "norId":  "mx29lv640et",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "BootAtEnd"
+                  },
+                  {
+                      "norId":  "mx29gl640eb",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "BootAtStart"
+                  },
+                  {
+                      "norId":  "mx29gl640et",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "BootAtEnd"
+                  },
+                  {
+                      "norId":  "mx29gl640e_hl",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "Uniform"
+                  },
+                  {
+                      "norId":  "s29gl064_model04",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "BootAtStart"
+                  },
+                  {
+                      "norId":  "s29gl064_model03",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "BootAtEnd"
+                  },
+                  {
+                      "norId":  "s29gl064_01_02_v1_v2",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "Uniform"
+                  },
+                  {
+                      "norId":  "s29gl064_06_07_v6_v7",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "Uniform"
+                  },
+                  {
+                      "norId":  "s29gl064m_r0",
+                      "gbcSectorLayout":  "Uniform"
+                  },
+                  {
+                      "norId":  "s29gl032_bottom",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "s29gl032_top",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "s29gl032_uniform",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "w29gl032c_hl",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "s29gl128m",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "s29gl256m",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "s29gl128nps_w29gl128c",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "s29gl256nps",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "mx29gl128ef",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "mx29gl256ef",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "mx29gl512efg",
+                      "gbaCategory":  "Multicart"
+                  },
+                  {
+                      "norId":  "mx68gl1g0fg",
+                      "gbaCategory":  "Multicart",
+                      "is01G":  true
+                  },
+                  {
+                      "norId":  "w29gl256p",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "is29gl032_bottom",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "is29gl032_top",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "is29gl032_uniform_low",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "is29gl032_uniform_high",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "is29gl064_bottom",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "BootAtStart"
+                  },
+                  {
+                      "norId":  "is29gl064_top",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "BootAtEnd"
+                  },
+                  {
+                      "norId":  "is29gl064_uniform_low",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "Uniform"
+                  },
+                  {
+                      "norId":  "is29gl064_uniform_high",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "Uniform"
+                  },
+                  {
+                      "norId":  "is29gl128",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "is29gl256",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "m29w640gl",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "Uniform"
+                  },
+                  {
+                      "norId":  "m29w640gh",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "Uniform"
+                  },
+                  {
+                      "norId":  "m29w128gl",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "m29w128gh",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "m29w256g",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "28f064m29ewb",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "BootAtStart"
+                  },
+                  {
+                      "norId":  "28f064m29ewt",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "BootAtEnd"
+                  },
+                  {
+                      "norId":  "28f064m29ewh_ewl",
+                      "gbaCategory":  "SingleGame",
+                      "gbcSectorLayout":  "Uniform"
+                  },
+                  {
+                      "norId":  "28f032m29ewb",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "28f032m29ewt",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "28f032m29ewh_ewl",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "js28f128m29ew_mt28ew128aba",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "js28f256m29ew_mt28ew256aba",
+                      "gbaCategory":  "SingleGame"
+                  },
+                  {
+                      "norId":  "28f512m29ew_mt28ew512aba",
+                      "gbaCategory":  "Multicart"
+                  },
+                  {
+                      "norId":  "mt28ew512a",
+                      "gbaCategory":  "Multicart"
+                  },
+                  {
+                      "norId":  "28f00am29ew_mt28ew01gaba",
+                      "gbaCategory":  "Multicart",
+                      "is01G":  true
+                  },
+                  {
+                      "norId":  "28f00bm29ew_mt28fw02gbba",
+                      "gbaCategory":  "Multicart"
+                  },
+                  {
+                      "norId":  "s29gl512",
+                      "gbaCategory":  "Multicart"
+                  },
+                  {
+                      "norId":  "s29gl01g",
+                      "gbaCategory":  "Multicart",
+                      "is01G":  true
+                  },
+                  {
+                      "norId":  "s70gl02g",
+                      "gbaCategory":  "Multicart"
+                  }
+              ]
+}

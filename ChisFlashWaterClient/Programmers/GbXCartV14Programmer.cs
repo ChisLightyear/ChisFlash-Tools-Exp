@@ -5,8 +5,14 @@ namespace ChisFlashWaterClient.Programmers;
 
 internal sealed class GbXCartV14Programmer : GbXCartProgrammer
 {
-    internal override bool MatchesBoard(byte board) => board is 5 or 6;
+    internal override LkBoardProfile Profile(GbXCartFirmware firmware, int baudRate) =>
+        new GbXCartV14Profile(firmware, baudRate);
+
+    internal override bool MatchesBoard(byte board) => board is 5 or 6 or 101;
     internal override bool SupportsFastBaud => true;
+
+    internal override ProgrammerCapabilities DescribeCapabilities(ProgrammerRuntimeInfo? runtime = null) =>
+        LkCapabilities(runtime, cameraClock: runtime?.PcbBoard is null or 5 or 6 or 101);
 
     internal override string DisplayName(string? pnpDeviceId) => "GBxCart RW v1.4";
 
@@ -57,7 +63,7 @@ internal sealed class GbXCartV14Programmer : GbXCartProgrammer
         GbXCartHandshake.Send(port, [0xF4]);
         if (port.ReadByte() != 0) return;
         command([gb ? (byte)0xA3 : (byte)0xA2]);
-        if (firmware.Name == "GBxCart RW")
+        if (GbXCartHandshake.MatchesLkName(firmware.Board, firmware.Name))
         {
             // FlashGBX 等待 v1.4 上电时串入的字节结束，再取最后一个 ACK。
             GbXCartHandshake.Send(port, [0xF2]);
@@ -68,7 +74,7 @@ internal sealed class GbXCartV14Programmer : GbXCartProgrammer
         GbXCartHandshake.Send(port, [0xF4]);
         port.ReadByte();
         command([gb ? (byte)0xB4 : (byte)0xC9]);
-        if (firmware.Name == "GBxCart RW")
+        if (GbXCartHandshake.MatchesLkName(firmware.Board, firmware.Name))
             command(gb ? [0xB2, 0, 0, 0, 0, 0xFF] : [0xC2, 0, 0, 0, 0, 0, 0xFF]);
     }
 

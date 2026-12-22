@@ -992,6 +992,8 @@ public partial class Form1
                 IsLoadingPlaceholder = row.IsLoadingPlaceholder,
                 DisplayTitleOverride = row.DisplayTitleOverride,
                 GbcDedicatedSaveAllocationOverride = row.GbcDedicatedSaveAllocationOverride,
+                CoverPathOverride = row.CoverPathOverride,
+                CoverClearedOverride = row.CoverClearedOverride,
             })
             .ToList();
     }
@@ -1005,6 +1007,8 @@ public partial class Form1
                 CartEntry = row.CartEntry,
                 DisplayTitleOverride = row.DisplayTitleOverride,
                 GbcDedicatedSaveAllocationOverride = row.GbcDedicatedSaveAllocationOverride,
+                CoverPathOverride = row.CoverPathOverride,
+                CoverClearedOverride = row.CoverClearedOverride,
             })
             .ToList();
     }
@@ -1033,7 +1037,7 @@ public partial class Form1
             return true;
         }
 
-        if (workspaceSnapshot.Any(row => row.IsPending))
+        if (workspaceSnapshot.Any(row => row.IsPending || row.HasCoverEdit))
         {
             return true;
         }
@@ -1120,6 +1124,9 @@ public partial class Form1
         {
             return true;
         }
+
+        // VFHRAM 在实际写入前按两个分区及现行 A/B 目录分配存储单元。
+        if (currentScanResult.IsVfhram) return true;
 
         BurnProfileMode burnProfileMode = GetSelectedBurnProfileMode();
         ProgrammerKind programmerKind = GetRequiredSelectedProgrammerKind();
@@ -1215,7 +1222,7 @@ public partial class Form1
 
     private void RemoveSelectedQueuedRom()
     {
-        if (IsGbcFreeWorkspace())
+        if (IsGbcFreeWorkspace() || IsVfhramWorkspace())
         {
             RemoveGbcFreeSelection();
             return;
@@ -1256,7 +1263,7 @@ public partial class Form1
 
     private void ClearQueuedRoms()
     {
-        if (IsGbcFreeWorkspace())
+        if (IsGbcFreeWorkspace() || IsVfhramWorkspace())
         {
             if (!isBusy && !isAnalyzingQueueImports) ClearGbcFreeWorkspace();
             return;
@@ -1408,7 +1415,7 @@ public partial class Form1
             return;
         }
 
-        string modeText = currentScanResult.IsBeggarMaxGbcMode
+        string modeText = currentScanResult.IsVfhram ? "VFHRAM (CHVF)" : currentScanResult.IsBeggarMaxGbcMode
             ? T("value", "mode_gbc_max", "GBC MAX/MBCX")
             : UsesWlManagementMode(currentScanResult, GetSelectedBurnProfileMode())
                 ? T("value", "mode_magic", "Magic")
@@ -1418,7 +1425,15 @@ public partial class Form1
         string statusBusyText;
         string statusDoneText;
         string statusFailedText;
-        if (metadataOnly)
+        if (currentScanResult.IsVfhram)
+        {
+            message = ShellText("将当前游戏列表写入 VFHRAM？本次只写映射分区中的新游戏和 A/B 目录，保留现有菜单、救援和存档。",
+                "Write this VFHRAM game list? Only the mapped space for new games and the A/B directory are written. The menu, rescue image and saves are preserved.");
+            statusBusyText = ShellText("正在写入 VFHRAM…", "Writing VFHRAM…");
+            statusDoneText = ShellText("VFHRAM 写入完成", "VFHRAM programming complete");
+            statusFailedText = ShellText("VFHRAM 写入失败", "VFHRAM programming failed");
+        }
+        else if (metadataOnly)
         {
             string mappingText = UsesWlManagementMode(currentScanResult, GetSelectedBurnProfileMode())
                 ? T("value", "apply_workspace_mapping_suffix", " and WL mapping")
@@ -1660,7 +1675,7 @@ public partial class Form1
         PendingRomImportItem? singleGbcRom = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        bool menuEdit = initialScan.MenuConfig.IsDetected && !initialScan.IsBeggarMaxGbcMode &&
+        bool menuEdit = initialScan.MenuConfig.IsDetected && !initialScan.IsBeggarMaxGbcMode && !initialScan.IsVfhram &&
             !UsesWaterLinkTargetMode(burnProfileMode) && gbaDraftMenu is null &&
             !HasPendingGbaWorkspaceClear() && workspaceSnapshot.All(row => row.PendingItem is null && row.CartEntry?.MenuItem is not null);
         var protocol = new WaterDeviceProtocol(portName, ReportTransferredBytes) { TransferCancellation = cancellationToken };
@@ -1671,6 +1686,9 @@ public partial class Form1
         int selectedBucket = OpenProgrammerProtocol(protocol, programmerKind, coverScan: menuEdit ? initialScan : null,
             coverCancellation: edit?.Cancellation);
         cancellationToken.ThrowIfCancellationRequested();
+
+        if (initialScan.IsVfhram)
+            return BurnVfhramGames(protocol, initialScan, workspaceSnapshot, cancellationToken);
 
         if (initialScan.IsBeggarMaxGbcMode)
         {
@@ -1762,7 +1780,7 @@ public partial class Form1
         if (menuEdit && initialScan.MenuConfig.IsDetected && headAreaRewritePlan is null)
             PrepareRetainedMenuDirectory(protocol, programmerKind, initialScan, workspaceSnapshot, metadataPlan,
                 ref selectedBucket, cancellationToken);
-        PrepareWorkspaceGbaCovers(protocol, programmerKind, initialScan, workspaceSnapshot, metadataPlan, headAreaRewritePlan);
+        PrepareWorkspaceGbaCovers(protocol, programmerKind, initialScan, workspaceSnapshot, metadataPlan, headAreaRewritePlan, ref selectedBucket);
         if (headAreaRewritePlan is null && GetInstalledGbaMenuTitleDraft(initialScan) is { } titleDraft)
         {
             int coverSector = metadataPlan.CoverSectors.FindIndex(sector => sector.Address == 0);

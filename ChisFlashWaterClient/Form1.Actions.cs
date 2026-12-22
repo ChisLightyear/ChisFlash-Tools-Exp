@@ -77,7 +77,10 @@ public partial class Form1
         }
 
         string bucketText = WaterCartEntry.FormatBucketList(entry.PhysicalBuckets);
-        string message = Tf(
+        string message = IsVfhramWorkspace()
+            ? ShellText("将所选游戏从 VFHRAM 工作区移除？开始烧录时更新映射目录，保留游戏数据和存档。",
+                "Remove this game from the VFHRAM workspace? Start Burn updates the mapping directory and preserves the game data and saves.")
+            : Tf(
             "dialog",
             "delete_mapping_confirm_message",
             "This will remove the selected game from the current workspace mapping and release these 4MiB blocks: {0}\n\nThis does not erase NOR ROM data immediately and does not write to the cart right now. The menu metadata will be updated only after you click Start Burn.\n\nDo you want to continue?",
@@ -97,6 +100,12 @@ public partial class Form1
 
         workspaceRows.RemoveAt(rowIndex);
         RefreshWorkspaceGrid(GetSafeSelectionIndex(rowIndex, workspaceRows.Count));
+        if (IsVfhramWorkspace())
+        {
+            AppendLog(ShellText("已从工作区移除 VFHRAM 游戏，点击开始烧录提交目录。",
+                "Removed the VFHRAM game from the workspace. Start Burn commits the directory."));
+            return;
+        }
         AppendLog(Tf(
             "log",
             "delete_mapping_queued",
@@ -214,7 +223,7 @@ public partial class Form1
             SupportsGbaCardMode() && !entry.FoundInMenuConfig && !entry.FoundInWlMapping
                 ? GetSingleGbaReplacementCapacity(false) : GetCartEntryAllocatedSizeBytes(entry) :
             previous?.ReplacementCapacityBytes > 0 ? previous.ReplacementCapacityBytes : GetWorkspaceRowAllocatedSizeBytes(selectedRow);
-        if (currentScanResult?.IsBeggarMaxGbcMode != true &&
+        if (!IsVfhramWorkspace() && currentScanResult?.IsBeggarMaxGbcMode != true &&
             requiredAllocatedSizeBytes > targetAllocatedSizeBytes)
         {
             AppendLog(Tf(
@@ -574,11 +583,15 @@ public partial class Form1
         BeggarChipRam,
         BeggarFram,
         BeggarFlash,
+        OfficialGba,
+        OfficialGbc,
         GbcPhysicalRam,
     }
 
     private sealed class SelectedSaveTargetInfo
     {
+        public OfficialGbaSavePlan? OfficialGba { get; init; }
+        public OfficialGbcSavePlan? OfficialGbc { get; init; }
         public bool IsStandaloneGbc { get; init; }
         public WaterCartScanResult? MenuAtSelection { get; init; }
         public bool ResolveActiveChip { get; init; }
@@ -666,10 +679,12 @@ public partial class Form1
                 ? Math.Max(WaterCartScanner.BucketSizeBytes, entry.LogicalBucketCount * WaterCartScanner.BucketSizeBytes)
                 : readLength;
             startAddress = entry.StartAddress;
-            sourceDescription = entry.WlRecord is not null
+            sourceDescription = scanSnapshot.IsChdrDetected
+                ? LocalizedText.Tf("client", "chdr_export", "CHDR v2 buckets {0}", entry.BucketRangeText)
+                : entry.WlRecord is not null
                 ? Tf("value", "wl_rom_export_source", "WL mapping buckets {0}", entry.BucketRangeText)
                 : Tf("value", "legacy_rom_export_source", "NOR range 0x{0:X6}-0x{1:X6}", entry.StartAddress, entry.StartAddress + (uint)readLength - 1);
-            isTrimmedAfterRead = entry.WlRecord is not null || programmerKind == ProgrammerKind.BeggarLegacy;
+            isTrimmedAfterRead = !scanSnapshot.IsChdrDetected && (entry.WlRecord is not null || programmerKind == ProgrammerKind.BeggarLegacy);
         }
 
         target = new SelectedRomExportTargetInfo
@@ -822,20 +837,51 @@ public partial class Form1
 
         ProgrammerKind programmerKind = GetRequiredSelectedProgrammerKind();
         WaterCartScanResult scanSnapshot = currentScanResult ?? throw new InvalidOperationException("No active scan result.");
+        bool hasRtcFooter = SplitRtcSaveForImport(target, sourceData, out byte[] rawSourceData, out var gbaRtc, out var mbc3Rtc);
         bool nativeGbLink = UsesGbLinkNativeSave(target);
-        int bytesToWrite = nativeGbLink ? sourceData.Length : Math.Min(sourceData.Length, GetSelectedSaveImportCapacityBytes(target, scanSnapshot));
-        if (target.Kind == SelectedSaveStorageKind.BeggarFlash && !nativeGbLink &&
-            bytesToWrite is not (0x10000 or 0x20000))
+        int bytesToWrite = nativeGbLink ? rawSourceData.Length : Math.Min(rawSourceData.Length, GetSelectedSaveImportCapacityBytes(target, scanSnapshot));
+        var activeSaveIo = GetActiveSaveIo();
+        if (target.Kind == SelectedSaveStorageKind.BeggarFlash && !nativeGbLink)
         {
-            ShowSaveFailure(ShellText("FLASH 存档需要 64 KiB 或 128 KiB 的原始 .sav 文件。", "FLASH saves require a 64 KiB or 128 KiB raw .sav file."));
-            return;
+            var check = activeSaveIo is { UsesFlashSaveProtocol: true }
+                ? activeSaveIo.ValidateImportLength(bytesToWrite, nativeGbLink)
+                : (bytesToWrite is 0x10000 or 0x20000, "FLASH 存档需要 64 KiB 或 128 KiB 的原始 .sav 文件。");
+            if (!check.Item1)
+            {
+                ShowSaveFailure(ShellText(check.Item2!, "FLASH saves require a 64 KiB or 128 KiB raw .sav file."));
+                return;
+            }
         }
 
-        byte[] importData = bytesToWrite == sourceData.Length ? sourceData : sourceData[..bytesToWrite];
+        byte[] importData = bytesToWrite == rawSourceData.Length ? rawSourceData : rawSourceData[..bytesToWrite];
         string title = string.IsNullOrWhiteSpace(target.Entry.Title)
             ? Tf("value", "untitled_entry_slot", "Untitled Entry #{0:000}", target.Entry.EntrySlot + 1)
             : target.Entry.Title;
-        if (!ConfirmSaveImport(title, target, sourceData.Length, bytesToWrite)) return;
+        if (!ConfirmSaveImport(title, target, rawSourceData.Length, bytesToWrite)) return;
+
+        bool syncRtc = false;
+        if (hasRtcFooter)
+        {
+            string label = gbaRtc.HasValue
+                ? T("client", "rtc_footer_gba_label", "GBA 16 B")
+                : T("client", "rtc_footer_mbc3_label", "MBC3 48/44 B");
+            var choice = MessageBox.Show(
+                this,
+                Tf("client", "rtc_import_prompt_body",
+                    "This save includes an RTC clock footer ({0}).\n\nSync the cartridge clock using elapsed time?", label)
+                    .Replace("\\n", Environment.NewLine),
+                T("client", "rtc_import_prompt_title", "RTC Footer Detected"),
+                MessageBoxButtons.YesNoCancel,
+                MessageBoxIcon.Question);
+            if (choice == DialogResult.Cancel) return;
+            syncRtc = choice == DialogResult.Yes;
+            if (!syncRtc)
+            {
+                gbaRtc = null;
+                mbc3Rtc = null;
+                AppendLog(T("client", "rtc_import_skip_log", "Skipped RTC clock sync as requested; wrote raw save only."));
+            }
+        }
 
         SetBusy(true, T("status", "import_save_busy", "Importing save..."));
         AppendLog(Tf(
@@ -846,10 +892,18 @@ public partial class Form1
             target.SourceDescription,
             dialog.FileName,
             FormatKiBSize(importData.Length)));
+        if (syncRtc)
+        {
+            string label = gbaRtc.HasValue
+                ? T("client", "rtc_footer_gba_label", "GBA 16 B")
+                : T("client", "rtc_footer_mbc3_label", "MBC3 48/44 B");
+            AppendLog(Tf("client", "rtc_footer_detected",
+                "Detected RTC footer ({0}). Writing raw save and syncing RTC with elapsed time.", label));
+        }
 
         try
         {
-            await Task.Run(() => ImportSelectedSaveToDevice(portName, programmerKind, scanSnapshot, target, importData));
+            await Task.Run(() => ImportSelectedSaveToDevice(portName, programmerKind, scanSnapshot, target, importData, gbaRtc, mbc3Rtc));
             UpdateLocalSaveStateAfterImport(target, importData);
             RefreshWorkspaceGrid();
             AppendLog(Tf("log", "import_save_done", "Imported save successfully: {0}", dialog.FileName));
@@ -959,6 +1013,65 @@ public partial class Form1
         }
     }
 
+    private SelectedSaveTargetInfo ResolveGbaSingleSaveTarget(WaterCartEntry entry, BurnProfileMode mode, bool appendChipSuffix)
+    {
+        var saveIo = CartridgeModuleResolver.ResolveByLegacyMode(mode.ToString())?.SaveIo;
+        SelectedSaveStorageKind kind = saveIo switch
+        {
+            { UsesFlashSaveProtocol: true } => SelectedSaveStorageKind.BeggarFlash,
+            { UsesFramSaveProtocol: true } => SelectedSaveStorageKind.BeggarFram,
+            _ => SelectedSaveStorageKind.BeggarChipRam,
+        };
+        string label = saveIo?.ChipStorageLabel ?? kind switch
+        {
+            SelectedSaveStorageKind.BeggarFlash => "FLASH",
+            SelectedSaveStorageKind.BeggarFram => "FRAM",
+            _ => "SRAM",
+        };
+        int defaultLength = saveIo?.DefaultSaveLengthBytes ?? (kind == SelectedSaveStorageKind.BeggarFlash ? 0x10000 : 0x8000);
+        int maxLength = saveIo?.MaximumSaveLengthBytes ?? 0x20000;
+        return new SelectedSaveTargetInfo
+        {
+            Entry = entry,
+            Kind = kind,
+            SaveLength = defaultLength,
+            MaximumTransferLength = maxLength,
+            SourceDescription = appendChipSuffix ? label + T("client", "save_chip_suffix", " save chip") : label,
+        };
+    }
+
+    private bool TargetUsesGbaRtc(SelectedSaveTargetInfo target) =>
+        target.OfficialGba?.Io.SupportsRtcFooter ?? (target.MenuAtSelection is null &&
+        target.Kind is SelectedSaveStorageKind.BeggarChipRam or SelectedSaveStorageKind.BeggarFram or SelectedSaveStorageKind.BeggarFlash &&
+        GetActiveSaveIo()?.SupportsRtcFooter == true);
+
+    private bool TargetUsesMbc3Rtc(SelectedSaveTargetInfo target) =>
+        target.OfficialGbc is { RtcKind: OfficialGbcRtcKind.Mbc3 } ||
+        (target.IsStandaloneGbc &&
+         target.Kind == SelectedSaveStorageKind.GbcPhysicalRam &&
+         GetActiveSaveIo()?.SupportsRtcFooter == true);
+
+    private bool SplitRtcSaveForImport(SelectedSaveTargetInfo target, byte[] source,
+        out byte[] rawSave, out GbaRtcFooter? gbaRtc, out Mbc3RtcFooter? mbc3Rtc)
+    {
+        gbaRtc = null;
+        mbc3Rtc = null;
+        if (TargetUsesGbaRtc(target) && RtcSaveFooterCodec.TryParseGba(source, out int gbaRawLen, out var parsedGba))
+        {
+            rawSave = source[..gbaRawLen];
+            gbaRtc = parsedGba;
+            return true;
+        }
+        if (TargetUsesMbc3Rtc(target) && RtcSaveFooterCodec.TryParseMbc3(source, out int mbcRawLen, out var parsedMbc))
+        {
+            rawSave = source[..mbcRawLen];
+            mbc3Rtc = parsedMbc;
+            return true;
+        }
+        rawSave = source;
+        return false;
+    }
+
     private byte[] ExportSelectedSaveFromDevice(
         string portName,
         ProgrammerKind programmerKind,
@@ -971,16 +1084,28 @@ public partial class Form1
         OpenProgrammerProtocol(protocol, programmerKind);
 
         if (target.IsStandaloneGbc && protocol.GbLinkGbc is { } gbc) return gbc.TransferSave(null);
-        byte[] saveData = target.Kind switch
+        byte[]? officialGbcExtraRtc = null;
+        byte[] saveData;
+        if (target.Kind == SelectedSaveStorageKind.OfficialGbc)
         {
-            SelectedSaveStorageKind.WaterLinkLogicalSlot => ReadWaterLinkSelectedSave(protocol, target.EntrySlot),
-            SelectedSaveStorageKind.BeggarMaxRamSlot => ReadBeggarMaxSave(protocol, target.Entry, exportLengthBytes),
-            SelectedSaveStorageKind.BatterylessRomTail => ReadRomRangeFromDevice(protocol, programmerKind, target.SaveAddress, exportLengthBytes),
-            SelectedSaveStorageKind.BeggarChipRam or SelectedSaveStorageKind.BeggarFram or SelectedSaveStorageKind.BeggarFlash =>
-                TransferGbaNativeSave(protocol, target.Kind, exportLengthBytes),
-            SelectedSaveStorageKind.GbcPhysicalRam => TransferGbcPhysicalSave(protocol, target.SaveAddress, exportLengthBytes),
-            _ => throw new InvalidOperationException("Unsupported save export target."),
-        };
+            var gbcExport = OfficialGbcSaveTransfer.Export(protocol, target.OfficialGbc!, exportLengthBytes > 0 ? exportLengthBytes : null);
+            saveData = gbcExport.RawSave;
+            officialGbcExtraRtc = gbcExport.ExtraRtcFooter;
+        }
+        else
+        {
+            saveData = target.Kind switch
+            {
+                SelectedSaveStorageKind.OfficialGba => OfficialGbaSaveTransfer.Export(protocol, target.OfficialGba!, exportLengthBytes),
+                SelectedSaveStorageKind.WaterLinkLogicalSlot => ReadWaterLinkSelectedSave(protocol, target.EntrySlot),
+                SelectedSaveStorageKind.BeggarMaxRamSlot => ReadBeggarMaxSave(protocol, target.Entry, exportLengthBytes),
+                SelectedSaveStorageKind.BatterylessRomTail => ReadRomRangeFromDevice(protocol, programmerKind, target.SaveAddress, exportLengthBytes),
+                SelectedSaveStorageKind.BeggarChipRam or SelectedSaveStorageKind.BeggarFram or SelectedSaveStorageKind.BeggarFlash =>
+                    TransferGbaNativeSave(protocol, target.Kind, exportLengthBytes),
+                SelectedSaveStorageKind.GbcPhysicalRam => TransferGbcPhysicalSave(protocol, target.SaveAddress, exportLengthBytes),
+                _ => throw new InvalidOperationException("Unsupported save export target."),
+            };
+        }
 
         if ((target.Kind == SelectedSaveStorageKind.WaterLinkLogicalSlot ||
              target.Kind == SelectedSaveStorageKind.BeggarMaxRamSlot) &&
@@ -988,6 +1113,60 @@ public partial class Form1
             exportLengthBytes < saveData.Length)
         {
             return saveData.AsSpan(0, exportLengthBytes).ToArray();
+        }
+
+        if (officialGbcExtraRtc is { Length: > 0 })
+        {
+            byte[] combined = new byte[saveData.Length + officialGbcExtraRtc.Length];
+            saveData.CopyTo(combined, 0);
+            officialGbcExtraRtc.CopyTo(combined, saveData.Length);
+            saveData = combined;
+            if (target.OfficialGbc?.RtcKind == OfficialGbcRtcKind.Huc3)
+                AppendLog(T("client", "rtc_export_huc3_ok", "Appended HuC-3 RTC footer (12 B)."));
+            else if (target.OfficialGbc?.RtcKind == OfficialGbcRtcKind.Tama5)
+                AppendLog(T("client", "rtc_export_tama5_ok", "Appended TAMA5 RTC footer (40 B)."));
+            return saveData;
+        }
+
+        // 时钟卡导出时自动读取硬件 RTC 并追加通用尾标（GBA 16B / GBC MBC3 48B），兼容 mGBA/BGB/FlashGBX。
+        if (TargetUsesMbc3Rtc(target))
+        {
+            try
+            {
+                var rtc = CartridgeRtcProtocol.ReadMbc3Rtc(protocol);
+                saveData = RtcSaveFooterCodec.AppendMbc3(saveData, rtc);
+                AppendLog(Tf("client", "rtc_export_mbc3_ok",
+                    "Appended MBC3 RTC footer (48 B): day {0} {1:00}:{2:00}:{3:00}",
+                    rtc.Days, rtc.Hours, rtc.Minutes, rtc.Seconds));
+            }
+            catch (Exception ex) when (ex is IOException or TimeoutException)
+            {
+                AppendLog(Tf("client", "rtc_export_mbc3_fail",
+                    "Could not read MBC3 RTC; exported raw save only: {0}", ex.Message));
+            }
+        }
+        else if (TargetUsesGbaRtc(target))
+        {
+            try
+            {
+                if (CartridgeRtcProtocol.ReadGbaRtc(protocol) is { } rtc)
+                {
+                    saveData = RtcSaveFooterCodec.AppendGba(saveData, rtc);
+                    string timeLabel = rtc.TryGetDateTime(out var dt) ? dt.ToString("yyyy-MM-dd HH:mm:ss") : "BCD";
+                    AppendLog(Tf("client", "rtc_export_gba_ok",
+                        "Appended GBA RTC footer (16 B): {0} (status 0x{1:X2})", timeLabel, rtc.Control));
+                }
+                else
+                {
+                    AppendLog(T("client", "rtc_export_gba_absent",
+                        "No GBA GPIO/RTC detected; exported raw save only."));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or TimeoutException)
+            {
+                AppendLog(Tf("client", "rtc_export_gba_fail",
+                    "Could not read GBA RTC; exported raw save only: {0}", ex.Message));
+            }
         }
 
         return saveData;
@@ -1006,11 +1185,71 @@ public partial class Form1
             return gbc.DumpRom();
         if (target.IsGbc)
         {
-            romData = ReadBeggarMaxRomFromDevice(protocol, target.Entry, target.StartAddress, target.ReadLength);
-            int trimmedLength = GetTrimmedExportRomLength(romData, isGbc: true);
-            if (trimmedLength < romData.Length)
+            if (currentScanResult is { IsBeggarMaxGbcMode: true, IsOfficialMaskRomDetected: true } officialGbcScan)
             {
-                Array.Resize(ref romData, trimmedLength);
+                var identity = officialGbcScan.Identity ?? CartridgeIdentityBuilder.Build(officialGbcScan, GetSelectedBurnProfileMode().ToString());
+                var mapper = identity.GbcMapper != GbcMapperSubtype.Unknown
+                    ? identity.GbcMapper
+                    : OfficialGbcSavePlan.ParseMapper(GetSelectedBurnProfileMode().ToString()) switch
+                    {
+                        OfficialGbcMapperKind.Mbc1 => GbcMapperSubtype.Mbc1,
+                        OfficialGbcMapperKind.Mbc2 => GbcMapperSubtype.Mbc2,
+                        OfficialGbcMapperKind.Mbc3 => GbcMapperSubtype.Mbc3,
+                        OfficialGbcMapperKind.Mbc6 => GbcMapperSubtype.Mbc6,
+                        OfficialGbcMapperKind.Mbc7 => GbcMapperSubtype.Mbc7,
+                        OfficialGbcMapperKind.Mmm01 => GbcMapperSubtype.Mmm01,
+                        OfficialGbcMapperKind.Huc1 => GbcMapperSubtype.Huc1,
+                        OfficialGbcMapperKind.Huc3 => GbcMapperSubtype.Huc3,
+                        OfficialGbcMapperKind.Tama5 => GbcMapperSubtype.Tama5,
+                        OfficialGbcMapperKind.Camera => GbcMapperSubtype.PocketCamera,
+                        _ => GbcMapperSubtype.Mbc5,
+                    };
+                int readBytes = target.ReadLength > 0 ? target.ReadLength : identity.RomSizeBytes ?? 0;
+                BeginMeasuredProgress(T("ui", "export_rom", "Export ROM"), readBytes, Math.Max(1, (readBytes + 4095) / 4096));
+                try
+                {
+                    romData = OfficialGbcRomReader.Read(protocol, mapper, readBytes, (bank, chunkBytes) =>
+                        AdvanceMeasuredProgress(chunkBytes, 1, BuildProgressDetailText($"ROM B{bank:X}", "progress_phase_read", "Read")));
+                    CompleteMeasuredProgress(T("ui", "export_rom", "Export ROM"));
+                }
+                catch
+                {
+                    AbortMeasuredProgress();
+                    throw;
+                }
+            }
+            else
+            {
+                romData = ReadBeggarMaxRomFromDevice(protocol, target.Entry, target.StartAddress, target.ReadLength);
+                int trimmedLength = GetTrimmedExportRomLength(romData, isGbc: true);
+                if (trimmedLength < romData.Length)
+                {
+                    Array.Resize(ref romData, trimmedLength);
+                }
+            }
+        }
+        else if (currentScanResult is { IsChdrDetected: true, ChdrDirectory: { } chdr })
+        {
+            int slot = target.Entry.EntrySlot;
+            if ((uint)slot >= chdr.Entries.Length || chdr.Entries[slot] is not { InUse: true } entry)
+                throw new InvalidDataException(LocalizedText.T("client", "chdr_invalid", "Invalid CHDR directory or menu filename."));
+            using var bus = new WaterChdrNorBus(protocol) { LegacyWindow = programmerKind == ProgrammerKind.BeggarLegacy };
+            string label = T("ui", "export_rom", "Export ROM");
+            BeginMeasuredProgress(label, entry.RomSize, entry.BucketCount);
+            try
+            {
+                int previous = 0;
+                romData = ChdrCartridgeService.ReadGameRom(bus, entry, (done, _) =>
+                {
+                    AdvanceMeasuredProgress(done - previous, 1, BuildProgressDetailText("ROM", "progress_phase_read", "Read"));
+                    previous = done;
+                });
+                CompleteMeasuredProgress(label);
+            }
+            catch
+            {
+                AbortMeasuredProgress();
+                throw;
             }
         }
         else if (target.Entry.WlRecord is not null && target.Entry.PhysicalBuckets.Count > 0)
@@ -1319,11 +1558,14 @@ public partial class Form1
             byte[] data = new byte[byteCount];
             int bytesRead = 0;
             string detail = BuildProgressDetailText(label, "progress_phase_read", "Read");
-            if (!TryReadRomRangeForProgrammer(protocol, programmerKind, startAddress, data, onRead: length =>
+            void ReportRead(int length)
             {
                 bytesRead += length;
                 AdvanceMeasuredProgress(length, 0, detail);
-            }))
+            }
+            if (!RomRangeReader.TryReadGbaExport(currentScanResult, startAddress, data, protocol.TryReadRom,
+                () => TryReadRomRangeForProgrammer(protocol, programmerKind, startAddress, data, onRead: ReportRead),
+                ReportRead))
             {
                 throw new InvalidOperationException(Tf("error", "read_save_range_failed",
                     "Failed to read save data at 0x{0:X6}.", startAddress + (uint)bytesRead));
@@ -1655,7 +1897,10 @@ public partial class Form1
         ProgrammerKind programmerKind,
         WaterCartScanResult scanSnapshot,
         SelectedSaveTargetInfo target,
-        byte[] saveData)
+        byte[] saveData,
+        GbaRtcFooter? gbaRtc = null,
+        Mbc3RtcFooter? mbc3Rtc = null,
+        byte[]? extraGbcRtcFooter = null)
     {
         if (target.MenuAtSelection is not null)
         {
@@ -1672,6 +1917,12 @@ public partial class Form1
         }
         switch (target.Kind)
         {
+            case SelectedSaveStorageKind.OfficialGba:
+                OfficialGbaSaveTransfer.Import(protocol, target.OfficialGba!, saveData);
+                break;
+            case SelectedSaveStorageKind.OfficialGbc:
+                OfficialGbcSaveTransfer.Import(protocol, target.OfficialGbc!, saveData, extraGbcRtcFooter, advanceRtc: true);
+                break;
             case SelectedSaveStorageKind.BeggarChipRam:
             case SelectedSaveStorageKind.BeggarFram:
             case SelectedSaveStorageKind.BeggarFlash:
@@ -1700,6 +1951,32 @@ public partial class Form1
                     "error",
                     "import_save_unsupported",
                     "Import Save is not available for the current save storage type yet."));
+        }
+
+        // 若导入文件携带了 RTC 尾标，在同一会话内按时间差同步卡带硬件 RTC（不会影响已写入的游戏存档）。
+        if (gbaRtc is { } gba)
+        {
+            try
+            {
+                CartridgeRtcProtocol.WriteGbaRtc(protocol, gba, advance: true);
+                AppendLog(T("client", "rtc_sync_gba_ok", "Synced GBA cartridge RTC from save footer."));
+            }
+            catch (Exception ex) when (ex is IOException or TimeoutException)
+            {
+                AppendLog(Tf("client", "rtc_sync_gba_fail", "Save written, but syncing GBA RTC failed: {0}", ex.Message));
+            }
+        }
+        else if (mbc3Rtc is { } mbc)
+        {
+            try
+            {
+                CartridgeRtcProtocol.WriteMbc3Rtc(protocol, mbc, advance: true);
+                AppendLog(T("client", "rtc_sync_mbc3_ok", "Synced MBC3 cartridge RTC from save footer."));
+            }
+            catch (Exception ex) when (ex is IOException or TimeoutException)
+            {
+                AppendLog(Tf("client", "rtc_sync_mbc3_fail", "Save written, but syncing MBC3 RTC failed: {0}", ex.Message));
+            }
         }
     }
 
@@ -2538,6 +2815,7 @@ public partial class Form1
                     cancellationToken.ThrowIfCancellationRequested();
                     int writeLength = Math.Min(ChunkSizeBytes, currentBankSize - offset);
                     byte[] chunk = saveData.AsSpan(bankOffset + offset, writeLength).ToArray();
+                    protocol.MarkWriteActivity();
                     if (!protocol.TryWriteRam((uint)offset, chunk, Timeout.Infinite))
                     {
                         throw new InvalidOperationException(Tf(
@@ -2938,6 +3216,7 @@ public partial class Form1
 
     private async Task EraseHeadAreaAsync()
     {
+        if (IsVfhramWorkspace()) return;
         if (!EnsureSelectedPortHasActiveScan(out string reason))
         {
             AppendLog(reason);
@@ -3270,6 +3549,7 @@ public partial class Form1
 
     private async Task UpdateMenuAsync()
     {
+        if (IsVfhramWorkspace()) return;
         EnsureGbaMulticartSupported();
         if(HasActiveMixWorkspace){
             if(fcWorkspace!.Snapshot is null)await fcWorkspace.ScanAsync();

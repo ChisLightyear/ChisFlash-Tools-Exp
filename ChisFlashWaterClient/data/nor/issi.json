@@ -1,0 +1,89 @@
+{
+    "schemaVersion":  3,
+    "catalogVersion":  "2026-12-20",
+    "vendor":  "issi",
+    "entries":  [
+                    {
+                        "id":  "is29gl032_bottom",
+                        "family":  "IS29GL032 (Bottom)",
+                        "wordId":  "9D007E221A220022",
+                        "byteId":  "9D7E1A00",
+                        "capacityMiB":  4,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "is29gl032_top",
+                        "family":  "IS29GL032 (Top)",
+                        "wordId":  "9D007E221A220122",
+                        "byteId":  "9D7E1A01",
+                        "capacityMiB":  4,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "is29gl032_uniform_low",
+                        "family":  "IS29GL032 (Uniform Low)",
+                        "wordId":  "9D007E221D220022",
+                        "byteId":  "9D7E1D00",
+                        "capacityMiB":  4,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "is29gl032_uniform_high",
+                        "family":  "IS29GL032 (Uniform High)",
+                        "wordId":  "9D007E221D220122",
+                        "byteId":  "9D7E1D01",
+                        "capacityMiB":  4,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "is29gl064_bottom",
+                        "family":  "IS29GL064 (Bottom)",
+                        "wordId":  "9D007E2210220022",
+                        "byteId":  "9D7E1000",
+                        "capacityMiB":  8,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "is29gl064_top",
+                        "family":  "IS29GL064 (Top)",
+                        "wordId":  "9D007E2210220122",
+                        "byteId":  "9D7E1001",
+                        "capacityMiB":  8,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "is29gl064_uniform_low",
+                        "family":  "IS29GL064 (Uniform Low)",
+                        "wordId":  "9D007E220C220022",
+                        "byteId":  "9D7E0C00",
+                        "capacityMiB":  8,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "is29gl064_uniform_high",
+                        "family":  "IS29GL064 (Uniform High)",
+                        "wordId":  "9D007E220C220122",
+                        "byteId":  "9D7E0C01",
+                        "capacityMiB":  8,
+                        "writeDefault":  32
+                    },
+                    {
+                        "id":  "is29gl128",
+                        "family":  "IS29GL128",
+                        "wordId":  "9D007E2221220122",
+                        "byteId":  "9D7E2101",
+                        "capacityMiB":  16,
+                        "writeDefault":  64,
+                        "byteProgramLimit":  32
+                    },
+                    {
+                        "id":  "is29gl256",
+                        "family":  "IS29GL256",
+                        "wordId":  "9D007E2222220122",
+                        "byteId":  "9D7E2201",
+                        "capacityMiB":  32,
+                        "writeDefault":  64,
+                        "byteProgramLimit":  32
+                    }
+                ]
+}

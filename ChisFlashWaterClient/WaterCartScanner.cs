@@ -184,6 +184,13 @@ public static class WaterCartScanner
         if (!isChwq && standardWaterLinkId is null && (scanContent || scanGameHeaders) && IsSingleGameGbaNor(norId))
             return ReadSingleGameGbaResult(device, norId, geometry, chipName, chipRecognized, log);
 
+        if (!chipRecognized && !isChwq && standardWaterLinkId is null &&
+            TryReadOfficialGbaCartResult(device, norId, geometry, chipName, scanContent, log) is { } officialWaterGba)
+        {
+            officialWaterGba.RuntimeStatus = runtimeStatus;
+            return officialWaterGba;
+        }
+
         if (!scanContent)
         {
             var probe = CreateNorProbeResult(norId, geometry, chipName, chipRecognized);
@@ -199,6 +206,13 @@ public static class WaterCartScanner
         }
 
         List<DetectedNorGameInfo> games = ScanNorGameHeaders(device, geometry.DeviceSizeBytes, log);
+        hardware.ChipName = chipName;
+        hardware.IsChipRecognized = chipRecognized;
+        hardware.RuntimeStatus = runtimeStatus;
+        hardware.IsChwq = isChwq;
+        hardware.StandardWaterLinkId = standardWaterLinkId;
+        if (TryLoadChdrDirectory(new WaterChdrNorBus(device), hardware, log)) return hardware;
+
         HashSet<int> knownGameStartBuckets = games
             .Where(game => !game.IsMenu && game.StartBucket > 0)
             .Select(game => game.StartBucket)
@@ -288,6 +302,13 @@ public static class WaterCartScanner
         if (!isChm1 && !isChwq && standardWaterLinkId is null && (scanContent || scanGameHeaders) && IsSingleGameGbaNor(norId))
             return ReadSingleGameGbaResult(device, norId, geometry, chipName, chipRecognized, log);
 
+        if (!chipRecognized && !isChm1 && !isChwq && standardWaterLinkId is null &&
+            TryReadOfficialGbaCartResult(device, norId, geometry, chipName, scanContent, log) is { } officialLegacyGba)
+        {
+            officialLegacyGba.Has01GSaveBackup = hardware.Has01GSaveBackup;
+            return officialLegacyGba;
+        }
+
         if (scanContent || scanGameHeaders && geometry.DeviceSizeBytes > 32 * 1024 * 1024)
             beforeBucketScan?.Invoke(hardware);
 
@@ -322,6 +343,8 @@ public static class WaterCartScanner
                 0));
         }
 
+        if (TryLoadChdrDirectory(new WaterChdrNorBus(device), hardware, log)) return hardware;
+
         WaterMenuConfigInfo menuConfig = ReadUniversalImageMenuConfig(
                 device,
                 knownGameStartBuckets,
@@ -355,6 +378,55 @@ public static class WaterCartScanner
         };
     }
 
+    internal static bool TryLoadChdrDirectory(IChdrNorBus bus, WaterCartScanResult result, Action<string>? log)
+    {
+        if (!result.HasNorId || result.IsOfficialMaskRomDetected || result.IsBeggarMaxGbcMode) return false;
+        var category = ClassifyGbaNor(result.NorId);
+        if (category == GbaNorCategory.SingleGame) return false;
+        if (result.Geometry.DeviceSizeBytes <= BucketSizeBytes && category != GbaNorCategory.Multicart &&
+            !result.IsChwq && result.StandardWaterLinkId is null) return false;
+
+        var (directory, active, legacy) = ChdrCartridgeService.ReadDirectory(bus);
+        if (directory is null) return false;
+        ApplyChdrDirectory(result, directory, active, legacy);
+        log?.Invoke(LocalizedText.Tf("client", legacy ? "chdr_scan_legacy" : "chdr_scan",
+            legacy ? "CHDR v2 (legacy location) {0}, Seq {1}, games: {2}." : "CHDR v2 {0}, Seq {1}, games: {2}.",
+            active == 0 ? "A" : "B", directory.Seq, result.Entries.Count));
+        return true;
+    }
+
+    internal static void ApplyChdrDirectory(WaterCartScanResult result, ChdrDirectory directory, int active, bool legacy)
+    {
+        result.ChdrDirectory = directory;
+        result.ChdrActiveCopyIndex = active;
+        result.IsChdrLegacyLocation = legacy;
+        result.IsNorProbeOnly = false;
+        result.HasGbaHeaderScan = true;
+        result.CapacitySummary = FormatMiBSize(result.Geometry.DeviceSizeBytes);
+        result.SectorSummary = BuildSectorSummary(result.Geometry);
+        result.WlMapping = new();
+        result.MenuConfig = new();
+        result.Games = [];
+        result.Entries = [];
+        // 显示顺序与存档槽独立，物理桶按窗口顺序保留，不伪造 WLMI 记录。
+        foreach (var entry in directory.Entries.Where(e => e.InUse).OrderBy(e => e.Order))
+        {
+            int[] buckets = Enumerable.Range(0, entry.BucketCount).Select(entry.GetPhysicalBucket).ToArray();
+            var game = new DetectedNorGameInfo
+            {
+                StartBucket = buckets[0], EndBucket = buckets[^1],
+                Title = entry.Name, GameCode = entry.GameCode,
+            };
+            result.Games.Add(game);
+            result.Entries.Add(new WaterCartEntry
+            {
+                HeaderGame = game, EntrySlotOverride = entry.SlotIndex, PhysicalBucketsOverride = buckets,
+                AllocatedSizeBytesOverride = (int)entry.RomSize, DirectoryTitleOverride = entry.Name,
+                SourceTextOverride = LocalizedText.T("client", "chdr_label", "CHDR v2"),
+            });
+        }
+    }
+
     /// <summary>
     /// 按已确认的完整 NOR ID 分类，不以 CFI 容量或缓冲大小推断单卡。
     /// </summary>
@@ -381,6 +453,134 @@ public static class WaterCartScanner
         }
         return result;
     }
+
+    /// <summary>
+    /// 当未识别到已知可擦写 NOR Flash 时，直接读 0x00000000 的 GBA ROM 头并探测存档 FLASH ID 与 S3511 GPIO RTC。
+    /// 若命中合法 GBA Nintendo Logo，则按正版单卡直接返回，不执行 128 MiB 合卡 4 MiB 分桶扫描。
+    /// </summary>
+    private static WaterCartScanResult? TryReadOfficialGbaCartResult(
+        WaterDeviceProtocol device,
+        byte[] norId,
+        NorGeometryInfo geometry,
+        string chipName,
+        bool scanContent,
+        Action<string>? log)
+    {
+        byte[] header = new byte[200];
+        if (!device.TryReadRom(0, header, 2000) || !HasValidGbaHeader(header))
+            return null;
+
+        var result = CreateNorProbeResult(norId, geometry, chipName, recognized: false);
+        result.OfficialGbaHeader = header[..0xC0];
+        result.IsNorProbeOnly = false;
+        result.HasGbaHeaderScan = true;
+        var game = new DetectedNorGameInfo
+        {
+            StartBucket = 0,
+            EndBucket = 0,
+            Title = DecodeGbaHeaderTitle(header),
+            GameCode = DecodeGbaHeaderGameCode(header),
+            IsMenu = false,
+        };
+        result.Games.Add(game);
+        result.Entries = BuildEntries(result.Games, new(), new(), log);
+        log?.Invoke(Tf("log", "found_game_header", "Found game header: [{0,3} M] {1}", 0, $"{game.Title} ({game.GameCode})"));
+
+        // 快速识别只用游戏头判断存档类型，已知特殊卡也无需向存档区发 FLASH 命令。
+        if (OfficialCartridgeDetector.ShouldProbeGbaSaveFlash(scanContent, game.GameCode, result.OfficialGbaHeader))
+        {
+            var bus = new OfficialGbaBus(device);
+            if (new GbaSaveFlashProbe(bus).Detect(out bool? ram) is { } flashProbe)
+            {
+                result.DetectedGbaSaveFlashId = flashProbe.FlashId;
+                result.DetectedGbaSaveFlashBytes = flashProbe.SizeBytes;
+                log?.Invoke($"GBA Save FLASH ID: 0x{flashProbe.FlashId:X4} · {flashProbe.ChipLabel}");
+            }
+            else if (ram == false && device.Bus.SupportsGbaEeprom &&
+                OfficialCartridgeDetector.MapGbaGameCode(game.GameCode) == "OfficialGbaSram")
+            {
+                result.DetectedGbaEepromBytes = OfficialGbaSaveTransfer.DetectEeprom(bus)?.Length;
+                if (result.DetectedGbaEepromBytes is int bytes) log?.Invoke($"GBA EEPROM: {bytes} B");
+            }
+        }
+
+        try
+        {
+            if (CartridgeRtcProtocol.ReadGbaRtc(device) is not null)
+            {
+                result.DetectedGbaHardwareRtc = true;
+                log?.Invoke("GBA GPIO S3511 RTC: detected");
+            }
+        }
+        catch
+        {
+            // 非 RTC 卡或不支持 GPIO 时安全忽略
+        }
+
+        // 先标记正版单卡，避免后续扫描阶段再按合卡读取菜单和存档槽。
+        if (OfficialCartridgeDetector.TryDetectOfficialLegacyMode(result, out string mode))
+            result.DetectedOfficialLegacyMode = mode;
+        return result;
+    }
+
+    /// <summary>
+    /// 当 GB/GBC 未识别到已知 Flash ID 时，直读 0x0000..0x014F 校验 Nintendo Logo 并解析 0x0147 Cartridge Type。
+    /// </summary>
+    private static bool TryPopulateOfficialGbcHeader(
+        WaterDeviceProtocol device,
+        WaterCartScanResult result,
+        Action<string>? log)
+    {
+        byte[] header = new byte[0x150];
+        if (!device.TryReadGbc(0, header, 2000) || !GameBoyRomHeaderService.HasNintendoLogo(header))
+            return false;
+
+        byte cartType = header[0x147];
+        string title = GameBoyRomHeaderService.ReadFixedSlotRomTitle(header);
+        if (string.IsNullOrWhiteSpace(title))
+            title = "GB/GBC";
+        int? decodedRomBytes = CartridgeIdentityBuilder.TryDecodeGbcRomSizeBytes(header[0x148]);
+        int romSizeBytes = decodedRomBytes ?? 0;
+        int ramBanks = GameBoyRomHeaderService.GetEffectiveRamBankCount(cartType, header[0x149]);
+        bool hasBattery = IsBatteryBackedBeggarMaxCartridgeType(cartType);
+        int saveBytes = OfficialGbcSavePlan.ResolveHeaderSramBytes(cartType, header[0x149]) ?? 0;
+
+        result.IsNorProbeOnly = false;
+        result.DetectedGbcCartridgeType = cartType;
+        result.OfficialGbcHeader = header.ToArray();
+        var game = new DetectedNorGameInfo
+        {
+            StartBucket = 0,
+            EndBucket = 0,
+            Title = title,
+            GameCode = $"0x{cartType:X2}",
+            IsMenu = false,
+        };
+        result.Games.Add(game);
+        result.Entries.Add(new WaterCartEntry
+        {
+            HeaderGame = game,
+            EntrySlotOverride = 0,
+            AllocatedSizeBytesOverride = romSizeBytes,
+            SaveLengthBytesOverride = saveBytes,
+            SourceTextOverride = "GB/GBC Mask ROM",
+            SaveTypeTextOverride = saveBytes > 0 ? FormatSaveBytesSummary(saveBytes) : "—",
+            RomOffsetBankOverride = 0,
+            RomBankCountOverride = romSizeBytes > 0 ? Math.Max(2, romSizeBytes / GameBoyRomHeaderService.RomBankSize) : 0,
+            MbcTypeOverride = cartType,
+            RamBankCountOverride = ramBanks,
+            HasBatteryOverride = hasBattery,
+            DirectoryTitleOverride = title,
+        });
+        if (OfficialCartridgeDetector.TryDetectOfficialLegacyMode(result, out string officialMode))
+            result.DetectedOfficialLegacyMode = officialMode;
+        result.Identity = CartridgeIdentityBuilder.Build(result, result.DetectedOfficialLegacyMode);
+        string romSummary = decodedRomBytes is > 0 ? $"{decodedRomBytes.Value / 1024} KiB" : "Unknown";
+        log?.Invoke($"GB/GBC Mask ROM: {title} · Type=0x{cartType:X2} · ROM={romSummary}");
+        return true;
+    }
+
+    private static string FormatSaveBytesSummary(int bytes) => bytes >= 1024 ? $"{bytes / 1024} KiB" : $"{bytes} B";
 
     private static WaterCartScanResult CreateNorProbeResult(byte[] norId, NorGeometryInfo geometry, string chipName, bool recognized)
     {
@@ -494,6 +694,8 @@ public static class WaterCartScanner
 
         try
         {
+            bool vfhram = VfhramDevice.Identify(device);
+            using var physical = vfhram ? new VfhramDevice(device) : null;
             bool flashIdRead = TryGbcReadFlashId(device, log, out byte[] flashId);
             string rawFlashIdHex = flashIdRead
                 ? BitConverter.ToString(flashId).Replace("-", " ")
@@ -515,8 +717,8 @@ public static class WaterCartScanner
             result.RawNorIdHex = rawFlashIdHex;
             NorGeometryInfo resolvedGeometry = ReadGbcNorGeometry(device, log);
             if (device.GbLinkGbc is { } link)
-                link.UseMbcx = resolvedGeometry.DeviceSizeBytes == 0x2000000 ||
-                    resolvedGeometry.IsCfiWindowBlank && link.UseMbcx;
+                link.UseMbcx = !vfhram && (resolvedGeometry.DeviceSizeBytes == 0x2000000 ||
+                    resolvedGeometry.IsCfiWindowBlank && link.UseMbcx);
             var nor = flashIdRead ? NorChipCatalog.FromByteId(flashId) : null;
             resolvedGeometry.DefaultBufferWriteBytes = nor?.WriteDefault ?? NorGeometryInfo.StandardBufferWriteDefault;
             resolvedGeometry.ByteProgramLimit = nor?.ByteProgramLimit ?? ushort.MaxValue;
@@ -527,8 +729,9 @@ public static class WaterCartScanner
             bool isFcContent=false,isMdContent=false;
             result = new WaterCartScanResult
             {
-                IsBeggarMaxGbcMode = true,
-                IsNorProbeOnly = !scanContent,
+                IsBeggarMaxGbcMode = !vfhram,
+                IsVfhram = vfhram,
+                IsNorProbeOnly = !scanContent && !vfhram,
                 IsFcMbcxContent = isFcContent,
                 IsMdMbcxContent = isMdContent,
                 IsChipRecognized = flashIdRead && NorChipCatalog.IsGbcFamilyResponse(flashId),
@@ -545,7 +748,22 @@ public static class WaterCartScanner
                 Entries = entries,
             };
 
-            if (scanContent)
+            if (physical is not null)
+            {
+                var a = new byte[VfhramDirectory.ImageLength];
+                var b = new byte[VfhramDirectory.ImageLength];
+                // 读失败明确保留为失败。一份提交完成的副本仍可正常解析。
+                if (!physical.Read(VfhramDirectory.CopyA, a)) a = [];
+                if (!physical.Read(VfhramDirectory.CopyB, b)) b = [];
+                result.VfhramDirectory = VfhramDirectory.Decode(a, b);
+                PopulateVfhramEntries(result);
+                log?.Invoke(result.VfhramDirectory is null ? "CHVF · VFHRAM 游戏目录无法解析。" : "CHVF · VFHRAM 游戏目录已读取。");
+            }
+            else if (!result.IsChipRecognized && TryPopulateOfficialGbcHeader(device, result, log))
+            {
+                // 未知 Flash 芯片但读出合法 GB/GBC Nintendo Logo 与 0x0147：按正版单卡处理，不再扫描 MAX 合卡目录
+            }
+            else if (scanContent)
             {
                 result.HasBeggarMaxDirectoryHeaders = ScanBeggarMaxContent(device, resolvedGeometry.DeviceSizeBytes, log,
                     out games, out entries, out isFcContent, out isMdContent);
@@ -577,6 +795,25 @@ public static class WaterCartScanner
             result.IsNorProbeOnly = true;
             return result.HasNorId;
         }
+    }
+
+    internal static void PopulateVfhramEntries(WaterCartScanResult result)
+    {
+        result.Entries = [];
+        if (result.VfhramDirectory is not { } directory) return;
+        foreach (int slot in directory.Slots)
+            result.Entries.Add(new WaterCartEntry
+            {
+                EntrySlotOverride = slot,
+                DirectoryTitleOverride = directory.Title(slot),
+                SourceTextOverride = "VFHRAM NOR",
+                RomOffsetBankOverride = directory.RomStart(slot) / 0x4000,
+                RomBankCountOverride = (directory.FileLength(slot) + 0x3fff) / 0x4000,
+                AllocatedSizeBytesOverride = directory.AllocatedBytes(slot),
+                MbcTypeOverride = directory.Mapper(slot),
+                HasBatteryOverride = directory.Saves(slot),
+                SaveTypeTextOverride = directory.Saves(slot) ? "VFHRAM Save" : "—",
+            });
     }
 
     public static WaterCartScanResult ScanOfflineRomImage(byte[] imageBytes, Action<string>? log = null)
@@ -730,13 +967,17 @@ public static class WaterCartScanner
             : CloneWlMapping(source.WlMapping);
 
         WaterMagicMetadataSyncInfo magicMetadataSync = WaterMagicUpgradeBuilder.AnalyzeMagicMetadataSync(menuConfig, wlMapping);
-        List<WaterCartEntry> entries = source.IsBeggarMaxGbcMode
+        bool keepChdr = source.IsChdrDetected && wlMappingOverride is null && menuConfigOverride is null && gamesOverride is null;
+        List<WaterCartEntry> entries = source.IsBeggarMaxGbcMode || keepChdr
             ? CloneEntries(source.Entries, games)
             : BuildEntries(games, menuConfig, wlMapping, log);
 
         return new WaterCartScanResult
         {
             IsBeggarMaxGbcMode = source.IsBeggarMaxGbcMode,
+            ChdrDirectory = keepChdr ? source.ChdrDirectory : null,
+            ChdrActiveCopyIndex = keepChdr ? source.ChdrActiveCopyIndex : -1,
+            IsChdrLegacyLocation = keepChdr && source.IsChdrLegacyLocation,
             IsNorProbeOnly = source.IsNorProbeOnly,
             HasGbaHeaderScan = source.HasGbaHeaderScan,
             Has01GSaveBackup = source.Has01GSaveBackup,
@@ -1907,6 +2148,7 @@ public static class WaterCartScanner
                         },
                     AllocatedSizeBytesOverride = entry.AllocatedSizeBytesOverride,
                     EntrySlotOverride = entry.EntrySlotOverride,
+                    PhysicalBucketsOverride = entry.PhysicalBucketsOverride?.ToArray(),
                     SaveLengthBytesOverride = entry.SaveLengthBytesOverride,
                     SourceTextOverride = entry.SourceTextOverride,
                     SaveTypeTextOverride = entry.SaveTypeTextOverride,
@@ -1960,9 +2202,9 @@ public static class WaterCartScanner
         NorChipCatalog.FromWordId(id)?.Name(geometry.DeviceSizeBytes, geometry.IdentityFields with { BufferBytes = geometry.BufferWriteBytes });
 
     public static GbaNorCategory ClassifyGbaNor(byte[] id) =>
-        NorChipCatalog.FromWordId(id)?.Category ?? GbaNorCategory.Unknown;
+        NorCartridgeHints.GetGbaCategory(id);
 
-    internal static bool IsGba01GNor(byte[] id) => NorChipCatalog.FromWordId(id)?.Is01G == true;
+    internal static bool IsGba01GNor(byte[] id) => NorCartridgeHints.IsGba01G(id);
 
     public static string? GetBeggarMaxChipName(byte[] id, int deviceSize) =>
         GetBeggarMaxChipName(id, deviceSize, 0);

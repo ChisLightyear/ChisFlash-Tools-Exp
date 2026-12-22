@@ -12,6 +12,7 @@
                       LogicalName="ChisFlashWaterClient.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="ChisFlashWaterClient" />
     <InternalsVisibleTo Include="ChisFlash.Desktop" />
+    <InternalsVisibleTo Include="ChisFlash.DesktopChecks" />
     <InternalsVisibleTo Include="ChisFlash.PortableChecks" />
   </ItemGroup>
 </Project>

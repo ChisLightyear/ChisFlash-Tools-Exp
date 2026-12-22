@@ -6,7 +6,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $project = Join-Path $PSScriptRoot 'Desktop/ChisFlash.Desktop.csproj'
-$output = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../.build/desktop/publish/ChisFlash.Desktop'))
+$output = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../../.build/desktop/publish/ChisFlash.Desktop'))
 
 function Write-MacIcon([string]$contents) {
     # 原 ICO 的各尺寸均为 PNG，直接封装为 ICNS，保留原像素与透明度。

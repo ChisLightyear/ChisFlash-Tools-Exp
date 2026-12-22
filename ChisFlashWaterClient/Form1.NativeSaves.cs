@@ -66,24 +66,7 @@ public partial class Form1
                 ShowSaveFailure(T("error", "save_action_requires_entry", "Please select a valid game entry first."));
                 return null;
             }
-            BurnProfileMode profile = GetSelectedBurnProfileMode();
-            var kind = GbaCartridgeProfiles.Find(profile)?.SaveMedium switch
-            {
-                GbaSaveMedium.Flash => SelectedSaveStorageKind.BeggarFlash,
-                GbaSaveMedium.Fram => SelectedSaveStorageKind.BeggarFram,
-                _ => SelectedSaveStorageKind.BeggarChipRam,
-            };
-            string medium = kind switch
-            {
-                SelectedSaveStorageKind.BeggarFlash => "FLASH",
-                SelectedSaveStorageKind.BeggarFram => "FRAM",
-                _ => "SRAM",
-            };
-            return new SelectedSaveTargetInfo
-            {
-                Entry = entry, Kind = kind, SaveLength = kind == SelectedSaveStorageKind.BeggarFlash ? 0x10000 : 0x8000,
-                MaximumTransferLength = 0x20000, SourceDescription = medium + ShellText(" 存档芯片", " save chip"),
-            };
+            return ResolveGbaSingleSaveTarget(entry, GetSelectedBurnProfileMode(), appendChipSuffix: true);
         }
 
         if (TryResolveSelectedSaveTarget(out var target, out string failure, forImport: importing))
@@ -282,6 +265,10 @@ public partial class Form1
 
     private byte[] TransferGbaNativeSave(WaterDeviceProtocol protocol, SelectedSaveStorageKind kind, int length, byte[]? importData = null)
     {
+        // 正版卡只能由独立存档计划分派，禁止从通用入口落入整片擦除或 SRAM 换页。
+        if (currentScanResult is { IsOfficialMaskRomDetected: true, IsBeggarMaxGbcMode: false })
+            throw new InvalidOperationException(T("client", "official_select_gba",
+                "Analyze the cartridge and select its official GBA save type."));
         byte[] data = importData ?? new byte[length];
         bool flash = kind == SelectedSaveStorageKind.BeggarFlash;
         bool fram = kind == SelectedSaveStorageKind.BeggarFram;
@@ -323,6 +310,7 @@ public partial class Form1
             }
             else
             {
+                protocol.MarkWriteActivity();
                 byte[] chunk = data.AsSpan(offset, count).ToArray();
                 bool written = flash ? protocol.TryProgramFlashSave(address, chunk)
                     : fram ? protocol.TryWriteFramSave(address, chunk) : protocol.TryWriteRam(address, chunk);

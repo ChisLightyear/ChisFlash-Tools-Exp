@@ -1,0 +1,15 @@
+{
+    "schemaVersion":  3,
+    "catalogVersion":  "2026-12-20",
+    "vendor":  "winbond",
+    "entries":  [
+                    {
+                        "id":  "w29gl256p",
+                        "family":  "W29GL256P",
+                        "wordId":  "EF007E2222220122",
+                        "byteId":  "EF7E2201",
+                        "capacityMiB":  32,
+                        "writeDefault":  64
+                    }
+                ]
+}

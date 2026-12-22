@@ -11,11 +11,14 @@ internal sealed class WaterLinkProgrammer() : ProgrammerModule(
         Regex.IsMatch(productName, @"(?<![\p{L}\p{N}])Water[\s_-]*Link(?![\p{L}\p{N}])",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    internal override ProgrammerCapabilities DescribeCapabilities(ProgrammerRuntimeInfo? runtime = null) =>
+        ChisCapabilities(runtime);
+
     internal override string DisplayName(string? pnpDeviceId) =>
         ClientText.T("value", "programmer_waterlink", "ChisFlash WaterLink");
 
     internal override string LogName(string? pnpDeviceId) =>
         ClientText.T("value", "programmer_waterlink", "WaterLink");
 
-    internal override void Open(WaterDeviceProtocol protocol, bool initializeCartPower) => protocol.Open();
+    internal override void Open(WaterDeviceProtocol protocol, bool initializeCartPower) => protocol.OpenChis(this);
 }

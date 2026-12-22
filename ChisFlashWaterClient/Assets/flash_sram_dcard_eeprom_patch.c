@@ -34,3 +34,4 @@ static const struct
     u32 (*read)(u16, u8 *);
     u32 (*write)(u16, const u8 *);
 } flash_sram_dcard_eeprom_header = { 0x31454643u, read_dcard_eeprom, write_dcard_eeprom };
+

@@ -87,11 +87,12 @@ public partial class Form1
 
         try
         {
-            foreach (var port in ProgrammerPorts.EnumerateMetadata(allowFallbackSelection ? IdentifyCh340Programmer : null))
+            foreach (var port in ProgrammerPorts.EnumerateMetadata())
             {
                 string portName = port.PortName;
                 string pnpDeviceId = port.DeviceId;
-                var identifiedModule = port.Module;
+                var identifiedModule = allowFallbackSelection && Ch340Programmer.MatchesUsbId(pnpDeviceId)
+                    ? IdentifyCh340Programmer(portName) : port.Module;
                 DateTime? arrival = port.UsbLastArrival;
                 if (!allowFallbackSelection && previousDevice is not null && Ch340Programmer.MatchesUsbId(pnpDeviceId) &&
                     string.Equals(previousDevice.PortName, portName, StringComparison.OrdinalIgnoreCase) &&
@@ -591,25 +592,24 @@ public partial class Form1
                 if (result.StandardWaterLinkId is string boardId) AppendLog(StandardWaterLinkName(boardId));
                 if (isChwq) AppendLog(T("log", "chwq_detected", "CHWQ: Chimera cartridge identified."));
 
-                if (analyzeConfiguration && burnProfileMode is (BurnProfileMode.Mbc5EightMiB or BurnProfileMode.GbcSixteenInOne))
+                // CHDR 的 SPI 槽和菜单不使用旧水线的存档选择表或背景布局。
+                if (result.IsChdrDetected) return new ScanReadAttempt(result, string.Empty);
+
+                if (!result.IsVfhram && !result.IsOfficialMaskRomDetected && analyzeConfiguration && burnProfileMode is (BurnProfileMode.Mbc5EightMiB or BurnProfileMode.GbcSixteenInOne))
                 {
                     int fixedCapacity = burnProfileMode == BurnProfileMode.GbcSixteenInOne ? 0x2000000 : 0x800000;
                     if (result.IsBeggarMaxGbcMode && result.Geometry.DeviceSizeBytes == fixedCapacity)
                         result.Mbc5FixedSlotRomImage = ReadMbc5ImageFromDevice(protocol, fixedCapacity);
                 }
-                else if (analyzeConfiguration && !IsSingleGameOnlyGbaScan(result) && (!result.IsBeggarMaxGbcMode || IsBeggarMaxMode(burnProfileMode)) && !result.IsFcMbcxContent && !result.IsMdMbcxContent)
+                else if (!result.IsVfhram && !result.IsOfficialMaskRomDetected && analyzeConfiguration && !IsSingleGameOnlyGbaScan(result) && (!result.IsBeggarMaxGbcMode || IsBeggarMaxMode(burnProfileMode)) && !result.IsFcMbcxContent && !result.IsMdMbcxContent)
                 {
                     PopulateSavePresenceForScan(protocol, result, programmerKind);
                     PopulateMenuBackgroundPreviewForScan(protocol, result, programmerKind);
                 }
                 return new ScanReadAttempt(result, string.Empty);
             }
-            catch (ScanSaveBackupException ex)
-            {
-                legacyCoverWindow.Invalidate(cancelActiveCover: false);
-                return new ScanReadAttempt(null, ex.Message);
-            }
-            catch (LegacySramRestoreException ex)
+            // 存档备份或恢复失败时，不能退回只含 NOR 信息的成功结果。
+            catch (Exception ex) when (ex is GbaSaveRestoreException or ScanSaveBackupException or LegacySramRestoreException)
             {
                 legacyCoverWindow.Invalidate(cancelActiveCover: false);
                 return new ScanReadAttempt(null, ex.Message);
@@ -644,9 +644,8 @@ public partial class Form1
             return probe.Geometry.DeviceSizeBytes == 0x08000000;
         if (probe.Geometry.IsS70Gl02GsDualDie || WaterCartScanner.ClassifyGbaNor(probe.NorId) != GbaNorCategory.Unknown)
             return false;
-        // 容量未读到时，按已识别的碎片卡或用户选择的 1.0G 卡型保留存档。
-        return probe.IsChm1 || profile is BurnProfileMode.BeggarNoBattery or BurnProfileMode.BeggarFram
-            or BurnProfileMode.BeggarWithBattery or BurnProfileMode.Chm1 or BurnProfileMode.Chm1NoBattery;
+        // 容量未读到时，按已识别的碎片卡或用户选择的需扫描前备份 SRAM 卡型保留存档。
+        return probe.IsChm1 || FindCartridge(profile)?.BackupSramBeforeScan == true;
     }
 
     private void Backup01GSaveBeforeScan(WaterDeviceProtocol protocol)
@@ -1513,12 +1512,14 @@ public partial class Form1
         BurnProfileMode defaultMode = GetDefaultBurnProfileMode(programmerKind);
         BeggarCartMode beggarCartMode = GetSelectedBeggarCartMode();
 
-        burnProfileModeOptions = programmerKind != ProgrammerKind.WaterLink && beggarCartMode == BeggarCartMode.Gb
+        burnProfileModeOptions = beggarCartMode == BeggarCartMode.Gb && HasActiveScanResult() && currentScanResult?.IsVfhram == true
+            ? [new(GetBurnProfileModeDisplayName(BurnProfileMode.Vfhram), BurnProfileMode.Vfhram)]
+            : programmerKind != ProgrammerKind.WaterLink && beggarCartMode == BeggarCartMode.Gb
             ? GetGbcProfileModes().Select(mode => new BurnProfileModeOption(GetBurnProfileModeDisplayName(mode), mode)).ToList()
             :
             [
                 new BurnProfileModeOption(GetBurnProfileModeDisplayName(BurnProfileMode.WaterLinkSram), BurnProfileMode.WaterLinkSram),
-                new BurnProfileModeOption(T("value", "burn_profile_waterlink_multi_nor", "Chimera WaterLink"), BurnProfileMode.WaterLinkMultiNor),
+                new BurnProfileModeOption(GetBurnProfileModeDisplayName(BurnProfileMode.WaterLinkMultiNor), BurnProfileMode.WaterLinkMultiNor),
                 new BurnProfileModeOption(GetBurnProfileModeDisplayName(BurnProfileMode.Chm1), BurnProfileMode.Chm1),
                 new BurnProfileModeOption(GetBurnProfileModeDisplayName(BurnProfileMode.Chm1NoBattery), BurnProfileMode.Chm1NoBattery),
                 new BurnProfileModeOption(GetBurnProfileModeDisplayName(BurnProfileMode.BeggarNoBattery), BurnProfileMode.BeggarNoBattery),
@@ -1591,7 +1592,7 @@ public partial class Form1
     private BurnProfileMode? GetUnknownBeggarGbaDefaultProfile(WaterCartScanResult result, ProgrammerKind? programmerKind)
     {
         if (programmerKind != ProgrammerKind.BeggarLegacy || GetSelectedBeggarCartMode() != BeggarCartMode.Gba ||
-            result.IsChipRecognized || result.NoCartridgeDetected || result.IsBeggarMaxGbcMode || result.IsChm1 || result.IsChwq || result.StandardWaterLinkId is not null ||
+            result.IsChipRecognized || result.NoCartridgeDetected || result.IsBeggarMaxGbcMode || result.IsVfhram || result.IsChm1 || result.IsChwq || result.StandardWaterLinkId is not null ||
             result.Geometry.IsCfiWindowBlank || result.Geometry.DeviceSizeBytes <= 0)
             return null;
 
@@ -1710,6 +1711,14 @@ public partial class Form1
             ? result.MenuConfig.ItemCount.ToString(CultureInfo.CurrentCulture)
             : "0";
         labelMenuTitleValue.Text = BuildMenuTitleValue(result);
+        if (result.IsVfhram)
+        {
+            labelScanMethodValue.Text = "CHVF · VFHRAM";
+            labelMenuConfigValue.Text = result.VfhramDirectory is null
+                ? ShellText("目录无法解析", "Directory cannot be parsed")
+                : ShellText("VFHRAM 双副本映射目录", "VFHRAM dual-copy mapping directory");
+            labelMenuItemCountValue.Text = visibleEntryCount.ToString(CultureInfo.CurrentCulture);
+        }
         RebuildWorkspaceRows();
         UpdateMenuBackgroundPreview(result);
 
@@ -1747,7 +1756,7 @@ public partial class Form1
             return;
         }
 
-        if (IsMbc5FixedSlotMode()) return;
+        if (IsMbc5FixedSlotMode() || result.IsVfhram) return;
 
         if (IsBeggarCompatibleSelectedProgrammer())
         {
@@ -1932,7 +1941,7 @@ public partial class Form1
             entry is not null &&
             entry.CanDelete;
 
-        if (selectedEntry is not null &&
+        if (!IsVfhramWorkspace() && selectedEntry is not null &&
             currentScanResult is not null &&
             hasActiveScan &&
             !scanCapacityInvalid &&

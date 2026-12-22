@@ -1,0 +1,149 @@
+{
+    "schemaVersion":  3,
+    "catalogVersion":  "2026-12-20",
+    "vendor":  "micron-intel",
+    "entries":  [
+                    {
+                        "id":  "28f064m29ewb",
+                        "family":  "28F064M29EWB",
+                        "wordId":  "89007E2210220022",
+                        "byteId":  "897E1000",
+                        "capacityMiB":  8
+                    },
+                    {
+                        "id":  "28f064m29ewt",
+                        "family":  "28F064M29EWT",
+                        "wordId":  "89007E2210220122",
+                        "byteId":  "897E1001",
+                        "capacityMiB":  8
+                    },
+                    {
+                        "id":  "28f064m29ewh_ewl",
+                        "family":  "28F064M29EWH/EWL",
+                        "wordId":  "89007E220C220122",
+                        "byteId":  "897E0C01",
+                        "capacityMiB":  8
+                    },
+                    {
+                        "id":  "28f032m29ewb",
+                        "family":  "28F032M29EWB",
+                        "wordId":  "89007E221A220022",
+                        "byteId":  "897E1A00",
+                        "capacityMiB":  4
+                    },
+                    {
+                        "id":  "28f032m29ewt",
+                        "family":  "28F032M29EWT",
+                        "wordId":  "89007E221A220122",
+                        "byteId":  "897E1A01",
+                        "capacityMiB":  4
+                    },
+                    {
+                        "id":  "28f032m29ewh_ewl",
+                        "family":  "28F032M29EWH/EWL",
+                        "wordId":  "89007E221D220022",
+                        "byteId":  "897E1D00",
+                        "capacityMiB":  4
+                    },
+                    {
+                        "id":  "js28f128m29ew_mt28ew128aba",
+                        "family":  "JS28F128M29EWL/EWH / MT28EW128ABA",
+                        "wordId":  "89007E2221220122",
+                        "byteId":  "897E2101",
+                        "capacityMiB":  16,
+                        "byteProgramLimit":  256,
+                        "variantRules":  [
+                                             {
+                                                 "silicon":  24,
+                                                 "name":  "JS28F128M29EWL/EWH"
+                                             },
+                                             {
+                                                 "silicon":  28,
+                                                 "name":  "MT28EW128ABA"
+                                             }
+                                         ]
+                    },
+                    {
+                        "id":  "js28f256m29ew_mt28ew256aba",
+                        "family":  "JS28F256M29EWL/EWH / MT28EW256ABA",
+                        "wordId":  "89007E2222220122",
+                        "byteId":  "897E2201",
+                        "capacityMiB":  32,
+                        "byteProgramLimit":  256,
+                        "variantRules":  [
+                                             {
+                                                 "silicon":  24,
+                                                 "name":  "JS28F256M29EWL/EWH"
+                                             },
+                                             {
+                                                 "silicon":  28,
+                                                 "name":  "MT28EW256ABA"
+                                             }
+                                         ]
+                    },
+                    {
+                        "id":  "28f512m29ew_mt28ew512aba",
+                        "family":  "28F512M29EW / MT28EW512ABA",
+                        "wordId":  "89007E2223220122",
+                        "byteId":  "897E2301",
+                        "capacityMiB":  64,
+                        "byteProgramLimit":  256,
+                        "variantRules":  [
+                                             {
+                                                 "silicon":  24,
+                                                 "name":  "28F512M29EW"
+                                             },
+                                             {
+                                                 "silicon":  28,
+                                                 "name":  "MT28EW512ABA"
+                                             }
+                                         ]
+                    },
+                    {
+                        "id":  "mt28ew512a",
+                        "family":  "MT28EW512A",
+                        "wordId":  "89007E2239220122",
+                        "byteId":  "897E3901",
+                        "capacityMiB":  64,
+                        "byteProgramLimit":  256
+                    },
+                    {
+                        "id":  "28f00am29ew_mt28ew01gaba",
+                        "family":  "28F00AM29EW / MT28EW01GABA",
+                        "wordId":  "89007E2228220122",
+                        "byteId":  "897E2801",
+                        "capacityMiB":  128,
+                        "byteProgramLimit":  256,
+                        "variantRules":  [
+                                             {
+                                                 "silicon":  24,
+                                                 "name":  "28F00AM29EW"
+                                             },
+                                             {
+                                                 "silicon":  28,
+                                                 "name":  "MT28EW01GABA"
+                                             }
+                                         ]
+                    },
+                    {
+                        "id":  "28f00bm29ew_mt28fw02gbba",
+                        "family":  "28F00BM29EW / MT28FW02GBBA",
+                        "wordId":  "89007E2248220122",
+                        "byteId":  "897E4801",
+                        "capacityMiB":  256,
+                        "isDualDie":  true,
+                        "byteFamily":  "28F00BM29EW",
+                        "byteProgramLimit":  256,
+                        "variantRules":  [
+                                             {
+                                                 "silicon":  24,
+                                                 "name":  "28F00BM29EW"
+                                             },
+                                             {
+                                                 "silicon":  28,
+                                                 "name":  "MT28FW02GBBA"
+                                             }
+                                         ]
+                    }
+                ]
+}
