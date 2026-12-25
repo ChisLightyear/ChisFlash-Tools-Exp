@@ -124,7 +124,10 @@ public sealed partial class MainWindow
             var coverText = Paragraph(session.GetCoverSummary(row.Index));
             coverText.VerticalAlignment = VerticalAlignment.Center;
             var pickCover = new Button { Content = TClient("desk_menu_choose_cover", "Choose cover…") };
+            var onlineCover = new Button { Content = TClient("desk_online_cover_btn", "Online…") };
             var clearCover = new Button { Content = TClient("desk_clear_cover", "Clear") };
+            string rowCode = session.GetGbaGameCode(row.Index);
+            onlineCover.IsEnabled = rowCode.Length == 4;
             pickCover.Click += async (_, _) =>
             {
                 try
@@ -136,6 +139,33 @@ public sealed partial class MainWindow
                 }
                 catch (OperationCanceledException) { }
             };
+            onlineCover.Click += async (_, _) =>
+            {
+                var mode = Services.AppConfigService.LoadOnlineCoverSource();
+                if (mode == Services.OnlineCoverSourceMode.Off)
+                {
+                    coverText.Text = TClient("desk_online_cover_disabled", "Online covers are off. Switch to CDN or official source first.");
+                    return;
+                }
+                onlineCover.IsEnabled = false;
+                coverText.Text = TClient("desk_online_cover_fetching", "Fetching cover…");
+                try
+                {
+                    var res = await Services.OnlineCoverCatalogService.FetchGbaCoverAsync(
+                        rowCode, Services.OnlineCoverArtKind.Boxart, mode);
+                    if (res.Found && !string.IsNullOrWhiteSpace(res.LocalPath))
+                    {
+                        pendingCoverPath = res.LocalPath;
+                        coverChanged = true;
+                        coverText.Text = Path.GetFileName(res.LocalPath);
+                    }
+                    else
+                    {
+                        coverText.Text = TfClient("desk_online_cover_not_found", "No cover found ({0})", rowCode);
+                    }
+                }
+                finally { onlineCover.IsEnabled = rowCode.Length == 4; }
+            };
             clearCover.Click += (_, _) =>
             {
                 pendingCoverPath = null;
@@ -143,11 +173,13 @@ public sealed partial class MainWindow
                 coverText.Text = TClient("desk_cover_cleared", "Will clear cover");
             };
             panel.Children.Add(Paragraph(TClient("desk_cover_label", "Menu cover")));
-            var coverRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 8 };
+            var coverRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"), ColumnSpacing = 8 };
             coverRow.Children.Add(coverText);
             Grid.SetColumn(pickCover, 1);
             coverRow.Children.Add(pickCover);
-            Grid.SetColumn(clearCover, 2);
+            Grid.SetColumn(onlineCover, 2);
+            coverRow.Children.Add(onlineCover);
+            Grid.SetColumn(clearCover, 3);
             coverRow.Children.Add(clearCover);
             panel.Children.Add(coverRow);
         }
@@ -164,6 +196,563 @@ public sealed partial class MainWindow
         });
         if (coverChanged)
             await Task.Run(() => session.SetCover(row.Index, pendingCoverPath));
+    }
+
+    private sealed class CoverDraftItem
+    {
+        public required int RowIndex { get; init; }
+        public required string Title { get; init; }
+        public required string GameCode { get; init; }
+        public required string SizeText { get; init; }
+        public required bool Installed { get; init; }
+        public required bool HadInstalledCover { get; init; }
+        public required string? OriginalPath { get; init; }
+        public required bool OriginalCleared { get; init; }
+
+        public string? DraftPath { get; set; }
+        public bool DraftCleared { get; set; }
+        public bool IsManual { get; set; }
+        public bool IsMatched { get; set; }
+        public bool Changed { get; set; }
+        public string? TransientNote { get; set; }
+
+        public bool HasCover => !DraftCleared && (!string.IsNullOrWhiteSpace(DraftPath) || HadInstalledCover);
+        public bool IsMatchable =>
+            GameCode.Length == 4 &&
+            !(!DraftCleared && !string.IsNullOrWhiteSpace(DraftPath)) &&
+            (DraftCleared || !HadInstalledCover);
+    }
+
+    private async Task OpenCoverManagerDialog()
+    {
+        if (!session.CanBatchMatchCovers)
+            throw new InvalidOperationException(TClient("desk_cover_gba_multicart_only", "Covers are available for GBA multicart games."));
+        var dialog = BuildCoverManagerDialog(Selected?.Index);
+        await dialog.ShowDialog<bool>(this);
+    }
+
+    internal Window BuildCoverManagerDialog(int? focusIndex = null)
+    {
+        var gameRows = session.Rows().Where(r => r.Index >= 0 && !r.Empty).ToArray();
+        var drafts = gameRows.Select(r =>
+        {
+            string? curPath = session.GetCurrentCoverFilePath(r.Index);
+            bool cleared = session.IsCoverCleared(r.Index);
+            bool hadInstalled = session.HasInstalledCartCover(r.Index);
+            return new CoverDraftItem
+            {
+                RowIndex = r.Index,
+                Title = r.Title,
+                GameCode = session.GetGbaGameCode(r.Index),
+                SizeText = r.SizeText,
+                Installed = r.Installed,
+                HadInstalledCover = hadInstalled,
+                OriginalPath = curPath,
+                OriginalCleared = cleared,
+                DraftPath = curPath,
+                DraftCleared = cleared,
+                IsManual = !cleared && !string.IsNullOrWhiteSpace(curPath),
+            };
+        }).ToList();
+
+        var thumbCache = new Dictionary<string, Avalonia.Media.Imaging.Bitmap>(StringComparer.OrdinalIgnoreCase);
+        var activeCts = new CancellationTokenSource();
+
+        var dialog = new Window
+        {
+            Title = TClient("desk_cover_mgr_title", "Cover Manager"),
+            Icon = this.Icon,
+            Width = 880,
+            Height = 580,
+            MinWidth = 740,
+            MinHeight = 460,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            ShowInTaskbar = false,
+        };
+
+        Avalonia.Media.Imaging.Bitmap? LoadThumb(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+            if (thumbCache.TryGetValue(path, out var existing)) return existing;
+            try
+            {
+                using var stream = File.OpenRead(path);
+                var bmp = Avalonia.Media.Imaging.Bitmap.DecodeToWidth(stream, 88);
+                thumbCache[path] = bmp;
+                return bmp;
+            }
+            catch { return null; }
+        }
+
+        // 顶栏：搜索 + 封面源 + 图片类型 + 一键匹配缺失封面
+        var searchBox = new TextBox
+        {
+            Watermark = TClient("desk_cover_mgr_search", "Filter by title or 4-letter code…"),
+            VerticalContentAlignment = VerticalAlignment.Center,
+            Height = 32,
+        };
+        var sourceCombo = new ComboBox
+        {
+            ItemsSource = new[]
+            {
+                TClient("desk_online_cover_src_cdn", "CDN mirror (Recommended)"),
+                TClient("desk_online_cover_src_libretro", "libretro official"),
+                TClient("desk_online_cover_src_off", "Local covers/ only"),
+            },
+            SelectedIndex = AppConfigService.LoadOnlineCoverSource() switch
+            {
+                OnlineCoverSourceMode.Libretro => 1,
+                OnlineCoverSourceMode.Off => 2,
+                _ => 0,
+            },
+            Width = 178,
+            Height = 32,
+        };
+        var artCombo = new ComboBox
+        {
+            ItemsSource = new[]
+            {
+                TClient("desk_online_cover_art_boxart", "Boxart"),
+                TClient("desk_online_cover_art_title", "Title"),
+                TClient("desk_online_cover_art_snap", "Snap"),
+            },
+            SelectedIndex = 0,
+            Width = 92,
+            Height = 32,
+        };
+        var matchAllBtn = new Button
+        {
+            Content = TClient("desk_cover_mgr_match_all", "Match missing"),
+            Classes = { "primary" },
+            Height = 32,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        OnlineCoverSourceMode CurrentSource() => sourceCombo.SelectedIndex switch
+        {
+            1 => OnlineCoverSourceMode.Libretro,
+            2 => OnlineCoverSourceMode.Off,
+            _ => OnlineCoverSourceMode.Cdn,
+        };
+        OnlineCoverArtKind CurrentArt() => artCombo.SelectedIndex switch
+        {
+            1 => OnlineCoverArtKind.Title,
+            2 => OnlineCoverArtKind.Snap,
+            _ => OnlineCoverArtKind.Boxart,
+        };
+
+        sourceCombo.SelectionChanged += (_, _) =>
+        {
+            AppConfigService.SaveOnlineCoverSource(CurrentSource());
+        };
+
+        var topBar = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"),
+            ColumnSpacing = 8,
+            Margin = new Thickness(16, 14, 16, 10),
+        };
+        topBar.Children.Add(searchBox);
+        Grid.SetColumn(sourceCombo, 1); topBar.Children.Add(sourceCombo);
+        Grid.SetColumn(artCombo, 2); topBar.Children.Add(artCombo);
+        Grid.SetColumn(matchAllBtn, 3); topBar.Children.Add(matchAllBtn);
+
+        // 表头栏
+        var headerGrid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("38,56,*,215,196"),
+            ColumnSpacing = 10,
+        };
+        TextBlock HeadCell(string text, int col, HorizontalAlignment align = HorizontalAlignment.Left)
+        {
+            var tb = new TextBlock { Text = text, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = align };
+            tb.Classes.Add("field");
+            Grid.SetColumn(tb, col);
+            return tb;
+        }
+        headerGrid.Children.Add(HeadCell("#", 0));
+        headerGrid.Children.Add(HeadCell(TClient("desk_cover_mgr_col_cover", "Cover"), 1));
+        headerGrid.Children.Add(HeadCell(TClient("desk_cover_mgr_col_game", "Game / Code"), 2));
+        headerGrid.Children.Add(HeadCell(TClient("desk_cover_mgr_col_status", "Status"), 3));
+        headerGrid.Children.Add(HeadCell(TClient("desk_cover_mgr_col_actions", "Actions"), 4, HorizontalAlignment.Right));
+        var headerBar = new Border
+        {
+            Padding = new Thickness(16, 8),
+            BorderThickness = new Thickness(0, 1),
+            Child = headerGrid,
+        };
+        headerBar.Bind(Border.BackgroundProperty, this.GetResourceObservable("TableHeader"));
+        headerBar.Bind(Border.BorderBrushProperty, this.GetResourceObservable("Rule"));
+
+        var listHost = new StackPanel { Spacing = 0 };
+        var scroller = new ScrollViewer
+        {
+            Content = listHost,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+        };
+
+        var summaryText = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12 };
+        summaryText.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("Muted"));
+        var cancelBtn = new Button { Content = TClient("desk_cancel", "Cancel"), IsCancel = true };
+        var applyBtn = new Button { Content = TClient("desk_save_changes", "Apply"), Classes = { "primary" }, IsDefault = true };
+
+        var bottomBar = new Border
+        {
+            Padding = new Thickness(16, 10),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Child = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
+                ColumnSpacing = 8,
+            },
+        };
+        bottomBar.Bind(Border.BorderBrushProperty, this.GetResourceObservable("Rule"));
+        var bottomGrid = (Grid)bottomBar.Child!;
+        bottomGrid.Children.Add(summaryText);
+        Grid.SetColumn(cancelBtn, 1); bottomGrid.Children.Add(cancelBtn);
+        Grid.SetColumn(applyBtn, 2); bottomGrid.Children.Add(applyBtn);
+
+        void RenderSummary()
+        {
+            int total = drafts.Count;
+            int covered = drafts.Count(d => d.HasCover);
+            int matchable = drafts.Count(d => d.IsMatchable);
+            int dirty = drafts.Count(d => d.Changed);
+            summaryText.Text = TfClient("desk_cover_mgr_summary",
+                "{0} games · {1} covered · {2} matchable · {3} pending",
+                total, covered, matchable, dirty);
+        }
+
+        string DescribeStatus(CoverDraftItem d)
+        {
+            if (!string.IsNullOrWhiteSpace(d.TransientNote)) return d.TransientNote;
+            if (d.DraftCleared) return TClient("desk_cover_mgr_status_cleared", "Cleared (matchable)");
+            if (!string.IsNullOrWhiteSpace(d.DraftPath))
+            {
+                string fn = Path.GetFileName(d.DraftPath);
+                return d.IsMatched
+                    ? TfClient("desk_cover_mgr_status_matched", "Matched · {0}", fn)
+                    : TfClient("desk_cover_mgr_status_manual", "Manual · {0}", fn);
+            }
+            if (d.HadInstalledCover) return TClient("desk_cover_installed", "Installed cover on cart");
+            return TClient("desk_cover_none", "No cover");
+        }
+
+        void RenderList()
+        {
+            listHost.Children.Clear();
+            string filter = (searchBox.Text ?? "").Trim();
+            foreach (var d in drafts)
+            {
+                if (filter.Length > 0 &&
+                    !d.Title.Contains(filter, StringComparison.OrdinalIgnoreCase) &&
+                    !d.GameCode.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var rowGrid = new Grid
+                {
+                    ColumnDefinitions = new ColumnDefinitions("38,56,*,215,196"),
+                    ColumnSpacing = 10,
+                    Height = 58,
+                };
+
+                var num = new TextBlock
+                {
+                    Text = (d.RowIndex + 1).ToString("00"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    FontFamily = new FontFamily("Consolas, Cascadia Mono, monospace"),
+                };
+                num.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("Muted"));
+                rowGrid.Children.Add(num);
+
+                // 44×44 缩略图
+                var thumbBorder = new Border
+                {
+                    Width = 44,
+                    Height = 44,
+                    CornerRadius = new CornerRadius(6),
+                    BorderThickness = new Thickness(1),
+                    ClipToBounds = true,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                };
+                thumbBorder.Bind(Border.BackgroundProperty, this.GetResourceObservable("PreviewPanel"));
+                thumbBorder.Bind(Border.BorderBrushProperty, this.GetResourceObservable("Rule"));
+                var bmp = d.DraftCleared ? null : LoadThumb(d.DraftPath);
+                if (bmp is not null)
+                {
+                    thumbBorder.Child = new Avalonia.Controls.Image { Source = bmp, Stretch = Stretch.UniformToFill };
+                }
+                else if (!d.DraftCleared && d.HadInstalledCover)
+                {
+                    var badge = new TextBlock
+                    {
+                        Text = "CART",
+                        FontSize = 11,
+                        FontWeight = FontWeight.SemiBold,
+                        FontFamily = new FontFamily("Consolas, Cascadia Mono, monospace"),
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    badge.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("AccentInk"));
+                    thumbBorder.Child = badge;
+                }
+                else
+                {
+                    var empty = new TextBlock
+                    {
+                        Text = d.DraftCleared ? "CLR" : "—",
+                        FontSize = 11,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    };
+                    empty.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("Muted"));
+                    thumbBorder.Child = empty;
+                }
+                Grid.SetColumn(thumbBorder, 1);
+                rowGrid.Children.Add(thumbBorder);
+
+                // 标题 + 4 位码 / 容量 / 状态
+                string stateTag = d.Installed
+                    ? TClient("desk_cover_mgr_tag_installed", "On cart")
+                    : TClient("desk_cover_mgr_tag_pending", "Pending");
+                string codeDisplay = d.GameCode.Length == 4 ? d.GameCode : "----";
+                var infoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2 };
+                var titleText = new TextBlock
+                {
+                    Text = d.Title,
+                    FontWeight = FontWeight.SemiBold,
+                    FontSize = 13,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                };
+                ToolTip.SetTip(titleText, d.Title);
+                var metaText = new TextBlock
+                {
+                    Text = $"{codeDisplay}  ·  {d.SizeText}  ·  {stateTag}",
+                    FontSize = 12,
+                    FontFamily = new FontFamily("Consolas, Cascadia Mono, monospace"),
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                };
+                metaText.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("Muted"));
+                infoStack.Children.Add(titleText);
+                infoStack.Children.Add(metaText);
+                Grid.SetColumn(infoStack, 2);
+                rowGrid.Children.Add(infoStack);
+
+                // 封面状态文字
+                var statusTb = new TextBlock
+                {
+                    Text = DescribeStatus(d),
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                };
+                ToolTip.SetTip(statusTb, statusTb.Text);
+                if (d.DraftCleared)
+                    statusTb.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("WarnPillFill"));
+                else if (d.IsMatched || d.IsManual || d.HadInstalledCover)
+                    statusTb.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("AccentInk"));
+                else
+                    statusTb.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("Muted"));
+                Grid.SetColumn(statusTb, 3);
+                rowGrid.Children.Add(statusTb);
+
+                // 行内 3 按钮：在线 / 选图… / 清除
+                var onlineBtn = new Button
+                {
+                    Content = TClient("desk_cover_mgr_btn_online", "Online"),
+                    Padding = new Thickness(9, 4),
+                    FontSize = 12,
+                    IsEnabled = d.GameCode.Length == 4,
+                };
+                var pickBtn = new Button
+                {
+                    Content = TClient("desk_cover_mgr_btn_pick", "Browse…"),
+                    Padding = new Thickness(9, 4),
+                    FontSize = 12,
+                };
+                var clearBtn = new Button
+                {
+                    Content = TClient("desk_clear_cover", "Clear"),
+                    Padding = new Thickness(9, 4),
+                    FontSize = 12,
+                    IsEnabled = d.HasCover,
+                };
+                onlineBtn.Click += async (_, _) =>
+                {
+                    var mode = CurrentSource();
+                    if (mode == OnlineCoverSourceMode.Off)
+                    {
+                        d.TransientNote = TClient("desk_online_cover_disabled", "Online covers are off. Switch to CDN or official source first.");
+                        RenderList();
+                        return;
+                    }
+                    d.TransientNote = TClient("desk_online_cover_fetching", "Fetching cover…");
+                    RenderList();
+                    try
+                    {
+                        var res = await OnlineCoverCatalogService.FetchGbaCoverAsync(
+                            d.GameCode, CurrentArt(), mode, forceRefresh: false, ct: activeCts.Token);
+                        if (res.Found && !string.IsNullOrWhiteSpace(res.LocalPath))
+                        {
+                            d.DraftPath = res.LocalPath;
+                            d.DraftCleared = false;
+                            d.IsManual = false;
+                            d.IsMatched = true;
+                            d.Changed = true;
+                            d.TransientNote = null;
+                        }
+                        else
+                        {
+                            d.TransientNote = TfClient("desk_online_cover_not_found", "No cover found ({0})", d.GameCode);
+                        }
+                    }
+                    catch (OperationCanceledException) { return; }
+                    RenderList();
+                    RenderSummary();
+                };
+                pickBtn.Click += async (_, _) =>
+                {
+                    try
+                    {
+                        string picked = (await Pick(TClient("desk_choose_cover_title", "Choose cover"),
+                            false, "png", "jpg", "jpeg", "bmp", "webp"))[0];
+                        d.DraftPath = picked;
+                        d.DraftCleared = false;
+                        d.IsManual = true;
+                        d.IsMatched = false;
+                        d.Changed = true;
+                        d.TransientNote = null;
+                        RenderList();
+                        RenderSummary();
+                    }
+                    catch (OperationCanceledException) { }
+                };
+                clearBtn.Click += (_, _) =>
+                {
+                    d.DraftPath = null;
+                    d.DraftCleared = true;
+                    d.IsManual = false;
+                    d.IsMatched = false;
+                    d.Changed = true;
+                    d.TransientNote = null;
+                    RenderList();
+                    RenderSummary();
+                };
+
+                var actionPanel = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 6,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Children = { onlineBtn, pickBtn, clearBtn },
+                };
+                Grid.SetColumn(actionPanel, 4);
+                rowGrid.Children.Add(actionPanel);
+
+                var rowBorder = new Border
+                {
+                    Padding = new Thickness(16, 0),
+                    BorderThickness = new Thickness(0, 0, 0, 1),
+                    Child = rowGrid,
+                };
+                rowBorder.Bind(Border.BorderBrushProperty, this.GetResourceObservable("RowLine"));
+                if (focusIndex == d.RowIndex)
+                    rowBorder.Bind(Border.BackgroundProperty, this.GetResourceObservable("TableHeader"));
+                listHost.Children.Add(rowBorder);
+            }
+        }
+
+        matchAllBtn.Click += async (_, _) =>
+        {
+            var targets = drafts.Where(d => d.IsMatchable).ToList();
+            if (targets.Count == 0)
+            {
+                summaryText.Text = TClient("desk_online_cover_batch_none",
+                    "No GBA games need cover matching (existing and manual covers preserved).");
+                return;
+            }
+            matchAllBtn.IsEnabled = false;
+            var mode = CurrentSource();
+            var art = CurrentArt();
+            int hit = 0;
+            try
+            {
+                foreach (var d in targets)
+                {
+                    d.TransientNote = TClient("desk_online_cover_fetching", "Fetching cover…");
+                    RenderList();
+                    string? path = art == OnlineCoverArtKind.Boxart ? session.TryFindLocalCatalogCover(d.GameCode) : null;
+                    if (path is null)
+                    {
+                        var cached = OnlineCoverCatalogService.TryGetCachedCoverPath(d.GameCode, art);
+                        if (cached is not null) path = cached;
+                        else if (mode != OnlineCoverSourceMode.Off)
+                        {
+                            var res = await OnlineCoverCatalogService.FetchGbaCoverAsync(
+                                d.GameCode, art, mode, ct: activeCts.Token);
+                            if (res.Found) path = res.LocalPath;
+                        }
+                    }
+                    if (!string.IsNullOrWhiteSpace(path))
+                    {
+                        d.DraftPath = path;
+                        d.DraftCleared = false;
+                        d.IsManual = false;
+                        d.IsMatched = true;
+                        d.Changed = true;
+                        d.TransientNote = null;
+                        hit++;
+                    }
+                    else
+                    {
+                        d.TransientNote = TfClient("desk_online_cover_not_found", "No cover found ({0})", d.GameCode);
+                    }
+                    RenderList();
+                    RenderSummary();
+                }
+                summaryText.Text = TfClient("desk_online_cover_batch_done",
+                    "Cover matching finished: matched {0}/{1} (existing and manual covers preserved)",
+                    hit, targets.Count);
+            }
+            catch (OperationCanceledException) { }
+            finally { matchAllBtn.IsEnabled = true; }
+        };
+
+        searchBox.TextChanged += (_, _) => RenderList();
+        cancelBtn.Click += (_, _) => dialog.Close(false);
+        applyBtn.Click += (_, _) =>
+        {
+            try
+            {
+                foreach (var d in drafts.Where(x => x.Changed))
+                {
+                    session.SetCover(d.RowIndex, d.DraftCleared ? null : d.DraftPath);
+                }
+                Render();
+                dialog.Close(true);
+            }
+            catch (Exception ex) { ShowError(ex); }
+        };
+        dialog.Closed += (_, _) =>
+        {
+            try { activeCts.Cancel(); } catch { }
+            activeCts.Dispose();
+            foreach (var bmp in thumbCache.Values) bmp.Dispose();
+            thumbCache.Clear();
+        };
+
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto") };
+        root.Children.Add(topBar);
+        Grid.SetRow(headerBar, 1); root.Children.Add(headerBar);
+        Grid.SetRow(scroller, 2); root.Children.Add(scroller);
+        Grid.SetRow(bottomBar, 3); root.Children.Add(bottomBar);
+        dialog.Content = root;
+
+        RenderList();
+        RenderSummary();
+        return dialog;
     }
 
     private async Task ConfigureNes()

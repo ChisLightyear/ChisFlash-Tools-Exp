@@ -35,8 +35,13 @@ namespace ChisFlash.Rendering
             float scale = Math.Min((float)width / Width, (float)height / Height);
             int w = Math.Max(1, (int)Math.Round(Width * scale));
             int h = Math.Max(1, (int)Math.Round(Height * scale));
+#if CHIS_ANDROID
+            using var image = SKImage.FromBitmap(Pixels);
+            canvas.DrawImage(image, SKRect.Create((width - w) / 2, (height - h) / 2, w, h), new SKSamplingOptions(SKCubicResampler.Mitchell));
+#else
             using var paint = new SKPaint { FilterQuality = SKFilterQuality.High };
             canvas.DrawBitmap(Pixels, SKRect.Create((width - w) / 2, (height - h) / 2, w, h), paint);
+#endif
             return output;
         }
 

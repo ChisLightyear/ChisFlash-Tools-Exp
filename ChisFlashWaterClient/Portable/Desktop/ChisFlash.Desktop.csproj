@@ -5,7 +5,7 @@
     <Builder>../../../GbaMultiMenuBuilder</Builder>
     <AvaloniaVersion>11.3.23</AvaloniaVersion>
     <VersionPrefix>2.0.46</VersionPrefix>
-    <ClientRevision>46</ClientRevision>
+    <ClientRevision>47</ClientRevision>
     <VersionSuffix>beta.$(ClientRevision)</VersionSuffix>
     <FileVersion>$(VersionPrefix).$(ClientRevision)</FileVersion>
     <InformationalVersion>2.046 r$(ClientRevision) Beta</InformationalVersion>
@@ -14,32 +14,13 @@
     <DefineConstants>$(DefineConstants);CHIS_PORTABLE</DefineConstants>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
   </PropertyGroup>
+  <Import Project="../SharedSession.props" />
   <ItemGroup>
-    <ProjectReference Include="../Core/ChisFlash.Core.csproj" />
-    <ProjectReference Include="../Devices/ChisFlash.Devices.csproj" />
-    <ProjectReference Include="../SourceBridge/ChisFlash.SourceBridge.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     <PackageReference Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="$(AvaloniaVersion)" />
     <InternalsVisibleTo Include="ChisFlash.DesktopChecks" />
     <AvaloniaResource Include="../../Assets/ChisFlash-Cartridge.ico" Link="Assets/ChisFlash-Cartridge.ico" />
-  </ItemGroup>
-  <ItemGroup>
-    <Compile Include="../../Water*.cs" Exclude="../../WaterDeviceProtocol.cs;../../WaterWlMappingCodec.cs" />
-    <Compile Include="../../GbaCoverCatalog.cs" />
-    <Compile Include="../../GbaCardWritePlan.cs;../../GbaHeadRelocation.cs;../../GbaWorkspaceClearPlan.cs;../../GbaCartridgeProfiles.cs" />
-    <Compile Include="../../GbaMenuFirstScreenPreviewCodec.cs;../../GbaMenuRomService.cs;../../GbaRomHeaderTitle.cs;../../Chm1MenuBuilder.cs;../../Services/GbaMenuSync.cs" />
-    <Compile Include="../../Imported/*.cs" Exclude="../../Imported/SramPatchService.cs" />
-    <Compile Include="$(Builder)/Models/Build*.cs;$(Builder)/Models/ConfigPreviewReport.cs;$(Builder)/Models/DetectedSaveType*.cs" />
-    <Compile Include="$(Builder)/Models/FlashCartMode.cs;$(Builder)/Models/GbaMenuType.cs;$(Builder)/Models/MenuPreviewModel.cs" />
-    <Compile Include="$(Builder)/Services/CompilationBuilder.cs;$(Builder)/Services/GbaCoverCatalog.cs;$(Builder)/Services/RomArchiveImportService.cs" />
-    <Compile Include="$(Builder)/Services/GbcMenuLayerBuilder.cs;$(Builder)/Services/GbcBackgroundImageEncoder.cs" />
-    <AdditionalFiles Include="$(Builder)/Services/GbaMenuCoverPackBuilder.cs;../../GbaMenuCoverPackBuilder.cs" />
-    <Compile Include="$(Builder)/Md/*.cs;$(Builder)/Snes/*.cs" />
-    <Compile Include="$(Builder)/Fc/*.cs" Exclude="$(Builder)/Fc/FcConfigurationDialog.cs;$(Builder)/Fc/ModeAlignedComboBox.cs;$(Builder)/Fc/FcWorkspaceControl.cs;$(Builder)/Fc/FcTitleRenderer.cs" />
-    <EmbeddedResource Include="$(Builder)/Fc/MesenNesDB.csv" LogicalName="ChisFlash.Fc.MesenNesDB" />
-    <AdditionalFiles Include="$(Builder)/Services/GbcFontService.cs;$(Builder)/Fc/FcTitleRenderer.cs;WorkflowMembers.txt" />
-    <AdditionalFiles Include="../../Form1*.cs" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="../../Assets/menu*.gb;../../Assets/menu*.gba;../../Assets/batteryless_payload*.bin" Link="Assets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

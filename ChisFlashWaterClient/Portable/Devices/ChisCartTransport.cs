@@ -14,7 +14,7 @@ internal enum ChisCommand : byte
     EraseSpi = 0xA9, WriteSpi = 0xAA, EraseSequence = 0xAD
 }
 
-internal sealed class ChisCartTransport(SerialPort port, Action<int>? transferObserver,
+internal sealed class ChisCartTransport(ISerialLink port, Action<int>? transferObserver,
     CancellationToken cancellation, Action<uint> beforeRomWrite, ProgrammerModule? programmer) : ICartridgeBusTransport
 {
     public ProgrammerModule? Programmer => programmer;

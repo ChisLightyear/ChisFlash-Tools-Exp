@@ -20,6 +20,7 @@ public sealed partial class MainWindow
         var files = await Pick(replace ? TClient("desk_replace_rom_title", "Replace ROM") : TClient("desk_add_rom_title", "Add ROM"), !replace, extensions);
         await Task.Run(() => session.Import(files, index));
         AddLog(TClient("desk_added_ws", "Added to workspace") + " · " + string.Join(", ", files.Select(Path.GetFileName)));
+        StartAutoOnlineCoverFetchIfNeeded();
     }
 
     private async Task<int> ReadSize()
@@ -137,6 +138,184 @@ public sealed partial class MainWindow
         var token = operation!.Token;
         await Task.Run(() => session.ImportSave(index, file, token));
         AddLog(TClient("desk_imported_save", "Imported save") + " · " + Path.GetFileName(file));
+    }
+
+    private CancellationTokenSource? autoCoverCts;
+
+    private void CancelAutoOnlineCoverFetch()
+    {
+        if (autoCoverCts is null) return;
+        try { autoCoverCts.Cancel(); } catch { }
+        autoCoverCts.Dispose();
+        autoCoverCts = null;
+    }
+
+    private void StartAutoOnlineCoverFetchIfNeeded()
+    {
+        if (SuppressSystemNotifications || session.IsGb || session.IsMix || session.IsSingle) return;
+        if (!session.CanBatchMatchCovers) return;
+        var mode = Services.AppConfigService.LoadOnlineCoverSource();
+        if (mode == Services.OnlineCoverSourceMode.Off) return;
+
+        var targets = new List<(int Index, string Code)>();
+        for (int i = 0; i < session.GameCount; i++)
+        {
+            if (session.NeedsCoverMatch(i, includeCleared: false))
+                targets.Add((i, session.GetGbaGameCode(i)));
+        }
+        if (targets.Count == 0) return;
+
+        CancelAutoOnlineCoverFetch();
+        var cts = new CancellationTokenSource();
+        autoCoverCts = cts;
+        var ct = cts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            int matched = 0;
+            using var gate = new SemaphoreSlim(3, 3);
+            var tasks = targets.Select(async target =>
+            {
+                await gate.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    ct.ThrowIfCancellationRequested();
+                    string? path = session.TryFindLocalCatalogCover(target.Code);
+                    if (path is null)
+                    {
+                        var res = await Services.OnlineCoverCatalogService.FetchGbaCoverAsync(
+                            target.Code, Services.OnlineCoverArtKind.Boxart, mode, ct: ct).ConfigureAwait(false);
+                        if (res.Found) path = res.LocalPath;
+                    }
+                    if (string.IsNullOrWhiteSpace(path)) return;
+
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        if (ct.IsCancellationRequested || busy) return;
+                        if (session.GetGbaGameCode(target.Index) != target.Code) return;
+                        if (session.ApplyMatchedCoverIfEligible(target.Index, path, includeCleared: false))
+                        {
+                            Interlocked.Increment(ref matched);
+                            Render();
+                        }
+                    });
+                }
+                catch (OperationCanceledException) { }
+                catch { }
+                finally { gate.Release(); }
+            });
+            try { await Task.WhenAll(tasks).ConfigureAwait(false); }
+            catch (OperationCanceledException) { }
+
+            if (matched > 0 && !ct.IsCancellationRequested)
+            {
+                Dispatcher.UIThread.Post(() =>
+                    AddLog(TfClient("desk_online_cover_batch_done",
+                        "Cover matching finished: matched {0}/{1} (existing and manual covers preserved)",
+                        matched, targets.Count)));
+            }
+        }, ct);
+    }
+
+    private async Task BatchFetchOnlineCovers()
+    {
+        if (!session.CanBatchMatchCovers)
+            throw new InvalidOperationException(TClient("desk_cover_gba_multicart_only", "Covers are available for GBA multicart games."));
+
+        var targets = new List<(int Index, string Code)>();
+        for (int i = 0; i < session.GameCount; i++)
+        {
+            if (session.NeedsCoverMatch(i, includeCleared: true))
+                targets.Add((i, session.GetGbaGameCode(i)));
+        }
+        if (targets.Count == 0)
+        {
+            AddLog(TClient("desk_online_cover_batch_none",
+                "No GBA games need cover matching (existing and manual covers preserved)."));
+            return;
+        }
+
+        var mode = Services.AppConfigService.LoadOnlineCoverSource();
+        var token = operation?.Token ?? CancellationToken.None;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        int matched = 0;
+        int done = 0;
+        using var gate = new SemaphoreSlim(3, 3);
+        var found = new List<(int Index, string Code, string Path)>();
+        object sync = new();
+
+        await Task.Run(async () =>
+        {
+            var tasks = targets.Select(async target =>
+            {
+                await gate.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    token.ThrowIfCancellationRequested();
+                    string? path = session.TryFindLocalCatalogCover(target.Code);
+                    if (path is null)
+                    {
+                        var cached = Services.OnlineCoverCatalogService.TryGetCachedCoverPath(target.Code);
+                        if (cached is not null) path = cached;
+                        else if (mode != Services.OnlineCoverSourceMode.Off)
+                        {
+                            var res = await Services.OnlineCoverCatalogService.FetchGbaCoverAsync(
+                                target.Code, Services.OnlineCoverArtKind.Boxart, mode, ct: token).ConfigureAwait(false);
+                            if (res.Found) path = res.LocalPath;
+                        }
+                    }
+                    if (!string.IsNullOrWhiteSpace(path))
+                    {
+                        lock (sync) found.Add((target.Index, target.Code, path));
+                    }
+                }
+                finally
+                {
+                    int current = Interlocked.Increment(ref done);
+                    Dispatcher.UIThread.Post(() =>
+                        ShowProgress(new TransferProgress(
+                            TClient("desk_online_cover_fetching", "Fetching cover…"),
+                            current * 100d / targets.Count, current, sw.Elapsed)));
+                    gate.Release();
+                }
+            });
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }, token);
+
+        foreach (var item in found)
+        {
+            if (session.GetGbaGameCode(item.Index) != item.Code) continue;
+            if (session.ApplyMatchedCoverIfEligible(item.Index, item.Path, includeCleared: true))
+                matched++;
+        }
+        AddLog(TfClient("desk_online_cover_batch_done",
+            "Cover matching finished: matched {0}/{1} (existing and manual covers preserved)",
+            matched, targets.Count));
+    }
+
+    private async Task ChooseOnlineCoverSource()
+    {
+        var current = Services.AppConfigService.LoadOnlineCoverSource();
+        int initial = current switch
+        {
+            Services.OnlineCoverSourceMode.Libretro => 1,
+            Services.OnlineCoverSourceMode.Off => 2,
+            _ => 0,
+        };
+        int choice = await Choose(TClient("desk_online_cover_source_title", "Choose Online Cover Source"),
+            [
+                TClient("desk_online_cover_src_cdn", "CDN mirror (Recommended)"),
+                TClient("desk_online_cover_src_libretro", "libretro official"),
+                TClient("desk_online_cover_src_off", "Local covers/ only"),
+            ], initial);
+        var next = choice switch
+        {
+            1 => Services.OnlineCoverSourceMode.Libretro,
+            2 => Services.OnlineCoverSourceMode.Off,
+            _ => Services.OnlineCoverSourceMode.Cdn,
+        };
+        Services.AppConfigService.SaveOnlineCoverSource(next);
+        AddLog(TClient("desk_menu_online_cover_source", "Online cover source…") + " · " + next);
     }
 
     private async Task ChooseCover()

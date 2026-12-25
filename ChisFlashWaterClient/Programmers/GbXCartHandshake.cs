@@ -13,7 +13,7 @@ internal static class GbXCartHandshake
     internal const int FastBaudRate = 1_500_000;
 
     // v1.3 使用 FlashGBX 5.1 的 L1 识别，v1.4 沿用 5.2.1 的 PCB、原厂固件和 LK 查询。
-    internal static GbXCartConnection? TryOpen(SerialPort port, int baudRate)
+    internal static GbXCartConnection? TryOpen(ISerialLink port, int baudRate)
     {
         port.BaudRate = baudRate;
         port.ReadTimeout = 75;
@@ -28,7 +28,7 @@ internal static class GbXCartHandshake
         return connection;
     }
 
-    private static GbXCartConnection? ReadIdentity(SerialPort port, int baudRate)
+    private static GbXCartConnection? ReadIdentity(ISerialLink port, int baudRate)
     {
         Send(port, [0x68]);
         byte board = (byte)port.ReadByte();
@@ -61,7 +61,7 @@ internal static class GbXCartHandshake
         name.Equals("GBxCart RW", StringComparison.OrdinalIgnoreCase) ||
         board == 101 && name.Equals("GBxCart RW Pro", StringComparison.OrdinalIgnoreCase);
 
-    internal static byte[] ReadExact(SerialPort port, int size)
+    internal static byte[] ReadExact(ISerialLink port, int size)
     {
         byte[] buffer = new byte[size];
         for (int offset = 0; offset < size;)
@@ -69,5 +69,5 @@ internal static class GbXCartHandshake
         return buffer;
     }
 
-    internal static void Send(SerialPort port, byte[] data) => port.Write(data, 0, data.Length);
+    internal static void Send(ISerialLink port, byte[] data) => port.Write(data, 0, data.Length);
 }

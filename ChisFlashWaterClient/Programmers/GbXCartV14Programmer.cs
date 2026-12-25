@@ -22,7 +22,7 @@ internal sealed class GbXCartV14Programmer : GbXCartProgrammer
             throw new NotSupportedException(ClientText.T("client", "gbxcart_v14_lk_required", "GBxCart RW v1.4 requires FlashGBX LK firmware."));
     }
 
-    internal override void ConfigurePort(SerialPort port, GbXCartFirmware firmware)
+    internal override void ConfigurePort(ISerialLink port, GbXCartFirmware firmware)
     {
         if (port.BaudRate != GbXCartHandshake.FastBaudRate)
         {
@@ -40,7 +40,7 @@ internal sealed class GbXCartV14Programmer : GbXCartProgrammer
         }
     }
 
-    internal override void PrepareCart(SerialPort port, bool gb, GbXCartFirmware firmware, Action<byte[]> command)
+    internal override void PrepareCart(ISerialLink port, bool gb, GbXCartFirmware firmware, Action<byte[]> command)
     {
         if (!firmware.CanControlPower)
         {
@@ -78,7 +78,7 @@ internal sealed class GbXCartV14Programmer : GbXCartProgrammer
             command(gb ? [0xB2, 0, 0, 0, 0, 0xFF] : [0xC2, 0, 0, 0, 0, 0, 0xFF]);
     }
 
-    private static void WaitForPowerAck(SerialPort port)
+    private static void WaitForPowerAck(ISerialLink port)
     {
         for (int remaining = 10; remaining > 0; remaining--)
         {

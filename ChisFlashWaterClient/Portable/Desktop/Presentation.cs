@@ -53,12 +53,16 @@ public sealed partial class MainWindow
         EditButton.Content = TClient("desk_edit", "Edit");
         ExportGameButton.Content = TClient("desk_export_rom", "Export ROM");
         SaveButton.Content = TClient("desk_export_save", "Export save");
+        MatchCoversButton.Content = TClient("desk_btn_match_covers", "Match covers");
+        ManageCoversButton.Content = TClient("desk_btn_manage_covers", "Covers…");
         ExportButton.Content = TClient("desk_export_image", "Export image");
         BurnButton.Content = TClient("desk_start_burn", "Start burn");
         LogButton.Content = TClient("desk_log", "Log");
         ToolTip.SetTip(Up, TClient("desk_move_up", "Move up"));
         ToolTip.SetTip(Down, TClient("desk_move_down", "Move down"));
         ToolTip.SetTip(Sizes, TClient("desk_offline_cap", "Offline image capacity"));
+        ToolTip.SetTip(MatchCoversButton, TClient("desk_btn_match_covers_tip", "Match covers for GBA games with missing or cleared covers (keeps existing and manual covers)"));
+        ToolTip.SetTip(ManageCoversButton, TClient("desk_btn_manage_covers_tip", "Manage, pick, clear, or fetch covers in a compact list"));
         BuildMenus();
     }
 
@@ -81,6 +85,7 @@ public sealed partial class MainWindow
         });
         MenuItem Cover() => Command(TClient("desk_menu_choose_cover", "Choose cover…"), ChooseCover);
         MenuItem ClearCoverItem() => Command(TClient("desk_menu_clear_cover", "Clear cover"), ClearCover);
+        MenuItem ManageCovers() => Command(TClient("desk_menu_manage_covers", "Manage covers…"), OpenCoverManagerDialog);
         MenuItem RomOut() => Command(TClient("desk_menu_export_sel_rom", "Export selected ROM…"), ExportGame);
         MenuItem MaintenanceCommand(Maintenance task, string name) => Command(name, () => Maintain(task));
         Commands.ItemsSource = new[]
@@ -99,14 +104,16 @@ public sealed partial class MainWindow
                 MaintenanceCommand(Maintenance.EraseConfiguration, TClient("desk_menu_erase_cfg", "Erase configuration…")),
                 MaintenanceCommand(Maintenance.EraseNor, TClient("desk_menu_erase_nor", "Erase entire NOR…"))),
             Group(TClient("desk_menu_saves", "Saves"), SaveOut(), SaveIn(), new Separator(), ClearSave()),
-            Group(TClient("desk_menu_resources", "Resources"), Command(TClient("desk_menu_choose_menu", "Choose menu…"), AddMenu), Cover(), ClearCoverItem(),
+            Group(TClient("desk_menu_resources", "Resources"), Command(TClient("desk_menu_choose_menu", "Choose menu…"), AddMenu), Cover(), ClearCoverItem(), ManageCovers(),
+                Command(TClient("desk_menu_batch_online_cover", "Match missing covers"), BatchFetchOnlineCovers, true),
+                Command(TClient("desk_menu_online_cover_source", "Online cover source…"), ChooseOnlineCoverSource),
                 Command(TClient("desk_menu_sync_gba", "Sync GBA menus…"), SyncMenu, true),
                 Command(TClient("desk_menu_change_bg", "Change LK background…"), ChooseBackground),
                 Command(TClient("desk_menu_choose_font", "Choose GB / MIX font…"), ChooseFont)),
         };
         Games.ContextMenu = new ContextMenu
         {
-            ItemsSource = new object[] { Command(TClient("desk_menu_edit_game", "Edit game…"), EditRow), Replace(), RomOut(), Cover(), ClearCoverItem(),
+            ItemsSource = new object[] { Command(TClient("desk_menu_edit_game", "Edit game…"), EditRow), Replace(), RomOut(), Cover(), ClearCoverItem(), ManageCovers(),
                 new Separator(), SaveOut(), SaveIn(), ClearSave(), new Separator(), Command(TClient("desk_menu_remove_sel", "Remove selected"), RemoveSelected) },
         };
     }
@@ -158,10 +165,47 @@ public sealed partial class MainWindow
             EmptyHint.IsVisible = session.GameCount == 0 && !session.IsFixed;
             DropTitle.Text = TClient("desk_drop_title", "Drop games here or click Add ROM");
             DropDetails.Text = session.IsMix ? "NES  ·  MD  ·  SNES  ·  ZIP" : session.IsGb ? "GB  ·  GBC  ·  ZIP" : "GBA  ·  AGB  ·  ZIP";
-            long total = rows.Where(r => r.Index >= 0).Sum(r => r.Size);
+            var cap = session.GetCapacitySummary();
             string count = TfClient("desk_game_count", "{0} games", session.GameCount);
-            Summary.Text = total > 0 ? $"{count}   ·   {total / 1048576d:0.##} MiB" : count;
-            ToolTip.SetTip(Summary, Summary.Text);
+            static string FormatMiBNum(long bytes) => $"{bytes / 1048576d:0.##}";
+            if (session.GameCount == 0 && cap.AllocatedTotalBytes == 0)
+            {
+                Summary.Text = count;
+                Summary.Classes.Set("over-capacity", false);
+                ToolTip.SetTip(Summary, count);
+            }
+            else if (cap.IsOverCapacity)
+            {
+                Summary.Text = TfClient("desk_summary_over_cap",
+                    "{0}  ·  {1} / {2} MiB (Over by {3} MiB)",
+                    count, FormatMiBNum(cap.AllocatedTotalBytes), FormatMiBNum(cap.CapacityBytes), FormatMiBNum(cap.OverflowBytes));
+                Summary.Classes.Set("over-capacity", true);
+                ToolTip.SetTip(Summary, TfClient("desk_summary_over_cap_tip",
+                    "Raw ROMs {0} MiB + menu ({1} MiB) with alignment need {2} MiB, exceeding {3} MiB capacity by {4} MiB. Remove games or choose a larger capacity.",
+                    FormatMiBNum(cap.RawGamesBytes), FormatMiBNum(cap.MenuReservedBytes),
+                    FormatMiBNum(cap.AllocatedTotalBytes), FormatMiBNum(cap.CapacityBytes), FormatMiBNum(cap.OverflowBytes)));
+            }
+            else
+            {
+                Summary.Classes.Set("over-capacity", false);
+                if (cap.CapacityBytes > 0)
+                {
+                    Summary.Text = TfClient("desk_summary_cap",
+                        "{0}  ·  {1} / {2} MiB",
+                        count, FormatMiBNum(cap.AllocatedTotalBytes), FormatMiBNum(cap.CapacityBytes));
+                    ToolTip.SetTip(Summary, cap.AllocatedTotalBytes != cap.RawGamesBytes
+                        ? TfClient("desk_summary_cap_tip",
+                            "Raw ROMs {0} MiB + menu ({1} MiB) with bucket alignment = {2} / {3} MiB",
+                            FormatMiBNum(cap.RawGamesBytes), FormatMiBNum(cap.MenuReservedBytes),
+                            FormatMiBNum(cap.AllocatedTotalBytes), FormatMiBNum(cap.CapacityBytes))
+                        : Summary.Text);
+                }
+                else
+                {
+                    Summary.Text = $"{count}   ·   {FormatMiBNum(cap.RawGamesBytes)} MiB";
+                    ToolTip.SetTip(Summary, Summary.Text);
+                }
+            }
         }
         finally { updating = false; }
         UpdateActions();
@@ -174,6 +218,9 @@ public sealed partial class MainWindow
         EditButton.IsEnabled = game && !session.IsRtc && session.Profile != Profile.Vfhram;
         ExportGameButton.IsEnabled = game;
         SaveButton.IsEnabled = game || session.IsMix;
+        bool canCovers = session.CanBatchMatchCovers;
+        MatchCoversButton.IsVisible = ManageCoversButton.IsVisible = canCovers;
+        MatchCoversButton.IsEnabled = ManageCoversButton.IsEnabled = canCovers && session.GameCount > 0;
         bool canMove = game && !session.ActiveCapabilities.UsesMtpObjectStorage && !session.IsFixed;
         Up.IsEnabled = canMove && Selected!.Index > 0;
         Down.IsEnabled = canMove && Selected!.Index < session.GameCount - 1;

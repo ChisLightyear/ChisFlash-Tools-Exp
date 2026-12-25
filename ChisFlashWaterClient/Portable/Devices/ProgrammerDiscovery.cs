@@ -64,7 +64,7 @@ internal sealed class SerialProgrammerDiscoveryProvider : IProgrammerDiscoveryPr
         Func<IEnumerable<string>>? fallback = null, IReadOnlyList<ISerialHandshakeProbe>? probes = null)
     {
         this.metadata = metadata ?? ProgrammerPorts.EnumerateMetadata;
-        this.fallback = fallback ?? (() => OperatingSystem.IsWindows() ? SerialPort.GetPortNames() : []);
+        this.fallback = fallback ?? (() => OperatingSystem.IsWindows() ? SerialLinkFactory.GetPortNames() : []);
         this.probes = probes ?? [new Ch340LkHandshakeProbe(), new CarbonateFirmwareProbe()];
     }
 

@@ -53,6 +53,23 @@ namespace GbaMultiMenuBuilder.Services
             if (code == 32) return bits;
             if (!face.ContainsGlyph(code)) return null;
             string text = char.ConvertFromUtf32(code);
+#if CHIS_ANDROID
+            using var paint = new SKPaint { Color = SKColors.White, IsAntialias = false };
+            using var pixels = new SKBitmap(size, size);
+            using var canvas = new SKCanvas(pixels);
+            foreach (float scale in GetCandidateRenderSizes(size))
+            {
+                using var font = new SKFont(face, scale);
+                font.MeasureText(text, out var bounds, paint);
+                if (bounds.Width > size || bounds.Height > size) continue;
+                canvas.Clear(SKColors.Black);
+                canvas.DrawText(text, -bounds.Left, size - bounds.Bottom, SKTextAlign.Left, font, paint);
+                for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                    if (pixels.GetPixel(x, y).Red > 128) SetGlyphPixel(bits, format, x, y);
+                if (bits.Any(b => b != 0)) return bits;
+            }
+#else
             using var paint = new SKPaint { Typeface = face, Color = SKColors.White, IsAntialias = false };
             using var pixels = new SKBitmap(size, size);
             using var canvas = new SKCanvas(pixels);
@@ -69,6 +86,7 @@ namespace GbaMultiMenuBuilder.Services
                     if (pixels.GetPixel(x, y).Red > 128) SetGlyphPixel(bits, format, x, y);
                 if (bits.Any(b => b != 0)) return bits;
             }
+#endif
             return null;
         }
     }

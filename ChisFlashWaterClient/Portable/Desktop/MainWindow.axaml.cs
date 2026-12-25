@@ -105,6 +105,7 @@ public sealed partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            CancelAutoOnlineCoverFetch();
             logTimer.Stop();
             rtcTimer.Stop();
             (Preview.Source as IDisposable)?.Dispose();
@@ -125,6 +126,8 @@ public sealed partial class MainWindow : Window
         ExportGameButton.Click += async (_, _) => await Run(ExportGame);
         ExportButton.Click += async (_, _) => await Run(ExportImage, true);
         SaveButton.Click += async (_, _) => await Run(ExportSave);
+        MatchCoversButton.Click += async (_, _) => await Run(BatchFetchOnlineCovers, true);
+        ManageCoversButton.Click += async (_, _) => await Run(OpenCoverManagerDialog);
         Up.Click += async (_, _) => await Shift(-1);
         Down.Click += async (_, _) => await Shift(1);
         BurnButton.Click += async (_, _) =>
@@ -195,7 +198,11 @@ public sealed partial class MainWindow : Window
         };
         Sizes.SelectionChanged += (_, _) =>
         {
-            if (!updating && !busy && Sizes.SelectedIndex >= 0) session.CapacityMiB = capacities[Sizes.SelectedIndex];
+            if (!updating && !busy && Sizes.SelectedIndex >= 0)
+            {
+                session.CapacityMiB = capacities[Sizes.SelectedIndex];
+                Render();
+            }
         };
         Games.SelectionChanged += (_, _) => { if (!updating && !busy) UpdateActions(); };
         Games.DoubleTapped += async (_, _) =>
@@ -224,7 +231,11 @@ public sealed partial class MainWindow : Window
             e.Handled = true;
             if (busy) return;
             string[] paths = e.DataTransfer.TryGetFiles()?.Select(f => f.TryGetLocalPath()).OfType<string>().ToArray() ?? [];
-            if (paths.Length > 0) await Run(() => Task.Run(() => session.Import(paths)));
+            if (paths.Length > 0)
+            {
+                await Run(() => Task.Run(() => session.Import(paths)));
+                StartAutoOnlineCoverFetchIfNeeded();
+            }
         });
     }
 

@@ -6,11 +6,42 @@ using GbaMultiMenuBuilder.Snes;
 
 namespace ChisFlashWaterClient;
 
+internal sealed record WorkspaceCapacitySummary(
+    long RawGamesBytes,
+    long AllocatedTotalBytes,
+    long MenuReservedBytes,
+    long CapacityBytes,
+    bool UsesAlignmentBuckets)
+{
+    public bool IsOverCapacity => CapacityBytes > 0 && AllocatedTotalBytes > CapacityBytes;
+    public long OverflowBytes => Math.Max(0L, AllocatedTotalBytes - CapacityBytes);
+}
+
 internal sealed record GameRow(int Index, string State, string Platform, string Title, string Header,
-    long Size, string Save, string Patches, string Location, bool Installed, bool Empty = false, bool Disabled = false)
+    long Size, string Save, string Patches, string Location, bool Installed, bool Empty = false, bool Disabled = false,
+    long AllocatedSize = 0, bool IsExpandedBucket = false, bool IsOverflowRow = false,
+    string SizeTooltip = "", string OverflowBadge = "")
 {
     public string Number => Index < 0 ? "M" : (Index + 1).ToString("00");
-    public string SizeText => Size <= 0 ? "—" : Size < 1048576 ? $"{Size / 1024d:0.#} KiB" : $"{Size / 1048576d:0.##} MiB";
+    public bool IsExpandedOnly => IsExpandedBucket && !IsOverflowRow;
+    public string SizeText
+    {
+        get
+        {
+            if (Size <= 0) return "—";
+            string core;
+            if (Index >= 0 && AllocatedSize > Size && (AllocatedSize - Size) >= 65536)
+            {
+                string raw = Size < 1048576 ? $"{Size / 1024d:0.#}K" : $"{Size / 1048576d:0.##}";
+                core = $"{raw} → {AllocatedSize / 1048576d:0.##}M";
+            }
+            else
+            {
+                core = Size < 1048576 ? $"{Size / 1024d:0.#} KiB" : $"{Size / 1048576d:0.##} MiB";
+            }
+            return IsOverflowRow && OverflowBadge.Length > 0 ? core + OverflowBadge : core;
+        }
+    }
 }
 
 internal sealed record GameOptions(bool Sram, bool Flash, bool Batteryless, bool Waitcnt, bool Dedicated,
@@ -156,6 +187,10 @@ internal sealed partial class Form1
             }
             yield break;
         }
+        var capSummary = GetCapacitySummary();
+        long runningBytes = capSummary.MenuReservedBytes;
+        string overBadge = T("client", "desk_row_over_cap", " · Over");
+        static string FmtMiB(long bytes) => $"{bytes / 1048576d:0.##}";
         for (int i = 0; i < workspaceRows.Count; i++)
         {
             var row = workspaceRows[i];
@@ -171,11 +206,48 @@ internal sealed partial class Form1
             if (!IsMtpSession && item is null && entry is not null && !IsGb && FormatInstalledGbaAllocation(entry) is { Length: > 0 } slotText)
                 patches.Add(slotText);
             long size = item?.FileSizeBytes ?? (entry is null ? 0 : IsGb ? GetCartEntryAllocatedSizeBytes(entry) : KnownGbaSourceLength(entry));
+            long rowAlloc = (!IsMtpSession && !IsSingle && HasMenu)
+                ? Math.Max(size, GetWorkspaceRowAllocatedSizeBytes(row))
+                : size;
+            long allocated = (!IsMtpSession && !IsSingle && !IsGb && HasMenu) ? rowAlloc : 0;
+            runningBytes += rowAlloc;
+            bool isOverflow = capSummary.CapacityBytes > 0 && runningBytes > capSummary.CapacityBytes;
+            bool isExpanded = !IsMtpSession && !IsSingle && !IsGb && HasMenu &&
+                allocated > size && (allocated - size) >= 65536;
+            bool patchCrossed = false;
+            if (isExpanded)
+            {
+                long bucket = WaterCartScanner.BucketSizeBytes;
+                long rawBuckets = size > 0 ? (size + bucket - 1) / bucket : 0;
+                long allocBuckets = allocated > 0 ? (allocated + bucket - 1) / bucket : 0;
+                patchCrossed = size > 0 && allocBuckets > rawBuckets;
+            }
+            var tipLines = new List<string>();
+            if (patchCrossed)
+            {
+                tipLines.Add(Tf("client", "desk_size_tip_patch_cross",
+                    "Raw {0} MiB crosses a 4 MiB boundary after patching, taking {1} MiB (+{2} MiB)",
+                    FmtMiB(size), FmtMiB(allocated), FmtMiB(allocated - size)));
+            }
+            else if (isExpanded)
+            {
+                tipLines.Add(Tf("client", "desk_size_tip_align",
+                    "Raw {0} MiB rounds to {1} MiB on 4 MiB buckets (+{2} MiB)",
+                    FmtMiB(size), FmtMiB(allocated), FmtMiB(allocated - size)));
+            }
+            if (isOverflow)
+            {
+                tipLines.Add(Tf("client", "desk_size_tip_overflow",
+                    "Cumulative usage reaches {0} / {1} MiB; overflows starting from this row",
+                    FmtMiB(runningBytes), FmtMiB(capSummary.CapacityBytes)));
+            }
+            string sizeTooltip = tipLines.Count > 0 ? string.Join("\n", tipLines) : "";
             yield return new(i, item is null && row.DisplayTitleOverride.Length == 0 && !row.HasCoverEdit && (entry == null || !mtpCoverPaths.ContainsKey(entry)) ? installed : pending, platform,
                 GetWorkspaceRowDisplayTitle(row), item?.HeaderTitle ?? (IsMtpSession ? "" : entry?.HeaderGame?.Title ?? ""),
                 size, FormatWorkspaceRowSave(item, entry), string.Join(" + ", patches),
                 entry is null ? "—" : IsMtpSession ? "USB MTP" : entry.RomOffsetBank >= 0 ? $"0x{entry.RomOffsetBank * 16384:X6}" : $"0x{entry.StartAddress:X6}",
-                item is null);
+                item is null, AllocatedSize: allocated, IsExpandedBucket: isExpanded, IsOverflowRow: isOverflow,
+                SizeTooltip: sizeTooltip, OverflowBadge: isOverflow ? overBadge : "");
         }
         if (!IsMtpSession && !IsGb && !IsSingle && !HasMenu && workspaceRows.Count == 1)
             yield return new(1, ShellText("不可用", "Unavailable"), "GBA", ShellText("添加菜单后可加入游戏 2", "Add a menu to enable game 2"),
@@ -349,6 +421,147 @@ internal sealed partial class Form1
             }
         }
         changed = true;
+    }
+
+    internal WorkspaceCapacitySummary GetCapacitySummary()
+    {
+        if (IsMtpSession)
+        {
+            long raw = workspaceRows.Sum(r => r.PendingItem?.FileSizeBytes ?? (r.CartEntry is { } e ? KnownGbaSourceLength(e) : 0L));
+            long cap = (long)(Scan?.MtpStorageTotalBytes ?? 0UL);
+            return new(raw, raw, 0L, cap, UsesAlignmentBuckets: false);
+        }
+        if (IsMix)
+        {
+            long raw = mixGames.Sum(g => (long)g.RomBytes);
+            long cap = currentScanResult is { Geometry: { IsCfiWindowBlank: false, DeviceSizeBytes: > 0 } g }
+                ? g.DeviceSizeBytes : FcMbcxCodec.CapacityBytes;
+            return new(raw, raw, 0L, cap, UsesAlignmentBuckets: false);
+        }
+        if (IsFixed)
+        {
+            long raw = Enumerable.Range(1, ActiveMbc5Layout.NumberOfSlots - 1)
+                .Sum(i => (long)(ActiveMbc5Layout.GetContent(i)?.Data.Length ?? 0));
+            long menu = HasMenu ? Mbc5EightMiBLayout.MiB : 0L;
+            return new(raw, menu + raw, menu, ActiveMbc5Layout.ImageCapacityBytes, UsesAlignmentBuckets: false);
+        }
+        if (IsRtc)
+        {
+            long raw = workspaceRows.Sum(r => r.PendingItem?.FileSizeBytes ?? (r.CartEntry is { } e ? GetCartEntryAllocatedSizeBytes(e) : 0L));
+            long cap = currentScanResult is { Geometry: { IsCfiWindowBlank: false, DeviceSizeBytes: > 0 } g }
+                ? g.DeviceSizeBytes : SelectedGbcImageCapacity();
+            return new(raw, raw, 0L, cap, UsesAlignmentBuckets: false);
+        }
+        if (IsGb)
+        {
+            long menu = HasMenu ? 0x100000L : 0L;
+            long raw = workspaceRows.Sum(r => r.PendingItem?.FileSizeBytes ?? (r.CartEntry is { } e ? GetCartEntryAllocatedSizeBytes(e) : 0L));
+            long alloc = menu + workspaceRows.Sum(r => (long)GetWorkspaceRowAllocatedSizeBytes(r));
+            long cap = currentScanResult is { Geometry: { IsCfiWindowBlank: false, DeviceSizeBytes: > 0 } g }
+                ? g.DeviceSizeBytes : (32L << 20);
+            return new(raw, alloc, menu, cap, UsesAlignmentBuckets: HasMenu);
+        }
+        if (IsSingle)
+        {
+            long raw = workspaceRows.Sum(r => r.PendingItem?.FileSizeBytes ?? (r.CartEntry is { } e ? KnownGbaSourceLength(e) : 0L));
+            long cap = currentScanResult is { Geometry: { IsCfiWindowBlank: false, DeviceSizeBytes: > 0 } g }
+                ? g.DeviceSizeBytes : (32L << 20);
+            return new(raw, raw, 0L, cap, UsesAlignmentBuckets: false);
+        }
+        else
+        {
+            long menu = HasMenu ? WaterCartScanner.BucketSizeBytes : 0L;
+            long raw = workspaceRows.Sum(r => r.PendingItem?.FileSizeBytes ?? (r.CartEntry is { } e ? KnownGbaSourceLength(e) : 0L));
+            long alloc = menu + workspaceRows.Sum(r => (long)GetWorkspaceRowAllocatedSizeBytes(r));
+            long cap = currentScanResult is { Geometry: { IsCfiWindowBlank: false, DeviceSizeBytes: > 0 } g }
+                ? g.DeviceSizeBytes : ((long)CapacityMiB << 20);
+            return new(raw, alloc, menu, cap, UsesAlignmentBuckets: HasMenu);
+        }
+    }
+
+    internal bool CanBatchMatchCovers =>
+        !IsGb && !IsMix && !IsSingle && Profile != BurnProfileMode.WaterLinkChdr &&
+        (IsMtpSession || menuSelection != GbaMenuSelection.Legacy);
+
+    internal string GetGbaGameCode(int index)
+    {
+        if (index < 0 || index >= workspaceRows.Count) return string.Empty;
+        var row = workspaceRows[index];
+        string? raw = row.PendingItem?.GbaGameCode;
+        if (string.IsNullOrWhiteSpace(raw)) raw = row.CartEntry?.HeaderGame?.GameCode;
+        if (string.IsNullOrWhiteSpace(raw) && row.CartEntry?.MenuItem is { } mi &&
+            currentScanResult?.GbaMenuFirstScreenPreview.GameCodesByIndex.TryGetValue(mi.Index, out var mapped) == true)
+            raw = mapped;
+        return OnlineCoverCatalogService.NormalizeGameCode(raw);
+    }
+
+    internal string? GetCurrentCoverFilePath(int index)
+    {
+        if (index < 0 || index >= workspaceRows.Count) return null;
+        var row = workspaceRows[index];
+        if (row.PendingItem is { } pending)
+            return pending.CoverCleared || string.IsNullOrWhiteSpace(pending.CoverPath) ? null : pending.CoverPath;
+        if (IsMtpSession && row.CartEntry is { } mtpEntry && mtpCoverPaths.TryGetValue(mtpEntry, out string? mtpPath))
+            return mtpPath;
+        if (row.CoverClearedOverride || string.IsNullOrWhiteSpace(row.CoverPathOverride)) return null;
+        return row.CoverPathOverride;
+    }
+
+    internal bool HasInstalledCartCover(int index)
+    {
+        if (index < 0 || index >= workspaceRows.Count) return false;
+        var row = workspaceRows[index];
+        return row.PendingItem is null && !row.CoverClearedOverride &&
+            row.CartEntry?.MenuItem is { } mi && (mi.CoverFlags & 1) != 0;
+    }
+
+    internal bool IsCoverCleared(int index)
+    {
+        if (index < 0 || index >= workspaceRows.Count) return false;
+        var row = workspaceRows[index];
+        return row.PendingItem?.CoverCleared == true || row.CoverClearedOverride;
+    }
+
+    internal bool NeedsCoverMatch(int index, bool includeCleared)
+    {
+        if (!CanEditCover(index)) return false;
+        if (string.IsNullOrWhiteSpace(GetGbaGameCode(index))) return false;
+        var row = workspaceRows[index];
+        if (row.PendingItem is { } pending)
+        {
+            // 已有封面（手动放上或已匹配）绝不覆写。
+            if (!string.IsNullOrWhiteSpace(pending.CoverPath)) return false;
+            return !pending.CoverCleared || includeCleared;
+        }
+        if (row.CartEntry is not { } entry) return false;
+        if (!string.IsNullOrWhiteSpace(row.CoverPathOverride)) return false;
+        if (IsMtpSession && mtpCoverPaths.ContainsKey(entry)) return false;
+        if (row.CoverClearedOverride) return includeCleared;
+        return entry.MenuItem is not { } mi || (mi.CoverFlags & 1) == 0;
+    }
+
+    internal bool ApplyMatchedCoverIfEligible(int index, string localPath, bool includeCleared)
+    {
+        if (!NeedsCoverMatch(index, includeCleared)) return false;
+        SetCover(index, localPath);
+        return true;
+    }
+
+    internal string? TryFindLocalCatalogCover(string gameCode)
+    {
+        string code = OnlineCoverCatalogService.NormalizeGameCode(gameCode);
+        if (code.Length != 4) return null;
+        try
+        {
+            string? directory = GbaCoverCatalog.FindCatalogDirectory();
+            if (directory is null) return null;
+            var catalog = GbaCoverCatalog.LoadPrimaryByGameCode(directory);
+            return GbaCoverCatalog.TryFindByGameCode(catalog, code, out var entry, out _) ? entry?.CoverPath : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     internal bool CanEditCover(int index)

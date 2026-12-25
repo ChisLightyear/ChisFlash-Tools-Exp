@@ -14,13 +14,17 @@ public sealed record ProgrammerPort(string PortName, string DeviceId, string Pro
 
 public static partial class ProgrammerPorts
 {
+    public static Func<IEnumerable<ProgrammerPort>>? CustomEnumerator { get; set; }
+
     // 只枚举系统信息。需要主动握手的设备由上位机在用户刷新时识别。
     public static IEnumerable<ProgrammerPort> EnumerateMetadata()
     {
+        if (CustomEnumerator is { } custom)
+            return custom();
         if (OperatingSystem.IsWindows())
             return EnumerateWindows();
 
-        var ports = SerialPort.GetPortNames();
+        var ports = SerialLinkFactory.GetPortNames();
         if (OperatingSystem.IsMacOS()) return EnumerateMac(ports);
         return ports.Select(name => OperatingSystem.IsLinux() ? ReadLinuxPort(name, "/sys/class/tty")
             : new ProgrammerPort(name, "", "", name));

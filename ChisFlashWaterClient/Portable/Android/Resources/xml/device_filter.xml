@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android USB filter requires DECIMAL vendor-id and product-id values -->
+<resources>
+  <!-- 0483:0721  chisburner / chisflash newflasher / DMG02 -->
+  <usb-device vendor-id="1155" product-id="1825" />
+  <!-- 0483:5740  ChisFlash Carbonate (FlashGBX) / Joey Jr -->
+  <usb-device vendor-id="1155" product-id="22336" />
+  <!-- CAFE:4001  WaterLink / DMG02 -->
+  <usb-device vendor-id="51966" product-id="16385" />
+  <!-- 1A86:7523  CH340 / GBxCart RW v1.3 / v1.4 / GBFlash -->
+  <usb-device vendor-id="6790" product-id="29987" />
+  <!-- 16C0:27DD  GBFlash CDC -->
+  <usb-device vendor-id="5824" product-id="10205" />
+  <!-- 1209:B010  Game Bub -->
+  <usb-device vendor-id="4617" product-id="45072" />
+  <!-- 1209:B011  GB-Link -->
+  <usb-device vendor-id="4617" product-id="45073" />
+  <!-- 2FE3:000A  GB-Link legacy Zephyr -->
+  <usb-device vendor-id="12259" product-id="10" />
+</resources>

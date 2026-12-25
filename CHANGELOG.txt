@@ -1,4 +1,20 @@
-﻿2.046 r46 - 2026-12-25
+﻿2.046 r47 - 2026-12-25
+
+- Added Android ARM64 client (`android-arm64`) built with Avalonia 11.3.23 and SkiaSharp 3.119.0, sharing the exact same `Form1` session engine, `SourceBridge`, and `GbaMultiMenuBuilder` core via `SharedSession.props`. Verified 16 KB ELF page alignment across all native libraries inside `lib/arm64-v8a/` (zero `XA0141` warnings) for Android 16 compatibility. Includes OTG USB serial (CDC-ACM/CH340), foreground keep-alive service with screen-on protection, vibration alert and automatic post-burn rescan, full multicart burning and image export, 4 MiB bucket expansion hints and red overflow borders, SAF recursive ROM library import, save export/import/clear (with 3-way RTC footer sync prompt), Game Boy Pocket Camera album browser & live view, RTC sync & 1.1V speed probe, 1.2L gyro/tilt/haptics writes, maintenance tools, and bilingual UI.
+- Added public online GBA cover catalog (embedded 3,555-entry `data/gba-game-index.csv`, `jsDelivr CDN` / `libretro-thumbnails` dual-source fallback and local cache), explicit **Match covers** button (preserves manual/existing covers, re-matches cleared covers on demand), and redesigned high-density list view for **Manage covers…**.
+- Added automatic 4 MiB bucket capacity calculation and overflow highlighting on both desktop and Android (orange expanded bucket labels such as `8.3 → 12M`, full-row red borders for overflowing games, and bold red bottom summary).
+- Decoupled serial transport via `ISerialLink` / `SerialLinkFactory` and replaced `Microsoft.VisualBasic.FileIO.TextFieldParser` with a pure .NET RFC-4180 CSV parser.
+
+The desktop client passed 1,068 offline checks. Real-hardware verification on Android 16 devices, Raspberry Pi OS (`linux-arm` / `linux-arm64`), and newly probed MBCX RTC cartridges is still pending.
+
+- 新增 Android ARM64 客户端（`android-arm64`），基于 Avalonia 11.3.23 与 SkiaSharp 3.119.0，通过 `SharedSession.props` 与桌面端共用同一份 `Form1` 会话引擎、`SourceBridge` 与 `GbaMultiMenuBuilder` 核心。`lib/arm64-v8a/` 下全部 `.so` 已实证满足 16 KB ELF 页对齐（零 `XA0141` 警告），兼容 Android 16。完整同步桌面端功能：OTG USB 串口（CDC-ACM/CH340）、前台保活通知栏防熄屏、完成震动与自动重新扫描、全系烧录与镜像导出、单行跨 4M 橙标与超容整行红框、SAF 递归扫库、真实存档导出/导入/清除（含 RTC 尾标三选一校时确认）、Game Boy 口袋相机相册与实时取景、RTC 校时与 1.1V 虚拟时钟测速、1.2L 陀螺仪/倾斜/震感库写入、维护工具及中英双语。
+- 新增公共在线 GBA 封面库（内嵌 3,555 条 `data/gba-game-index.csv`，`jsDelivr CDN` / `libretro` 双源回落与本地缓存）、显式「一键匹配封面」按钮（保留手动/已有封面，清除后可再次匹配）以及高信息密度列表式「封面管理…」。
+- 新增桌面与安卓双端 4 MiB 分桶容量自动计算与超容识别（跨 4M 行橙色标注如 `8.3 → 12M`、超容游戏整行红框与底部红字告警）。
+- 抽象 `ISerialLink` / `SerialLinkFactory` 解耦串口层，并移除 `Microsoft.VisualBasic` CSV 解析依赖改用纯 .NET RFC-4180 解析器。
+
+桌面版通过 1,068 项离线检查。Android 16 真机、树莓派（`linux-arm` / `linux-arm64`）与新增 MBCX RTC 实卡仍待实测验收。
+
+2.046 r46 - 2026-12-25
 
 - Added Linux ARM32 (`linux-arm`, ARMv7/armhf) self-contained release build for 32-bit Raspberry Pi OS (Pi 2/3/4/5/Zero 2 W; ARMv6 boards such as Pi 1 and Zero 1 are not supported by .NET 9). Both `linux-arm` and `linux-arm64` are cross-compiled and awaiting testing on real Raspberry Pi hardware.
 - Added prominent burn completion feedback (top workspace banner, system sound alert and background taskbar flash) and automatic cartridge rescan after programming completes.

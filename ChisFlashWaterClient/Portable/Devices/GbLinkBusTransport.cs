@@ -4,7 +4,7 @@ using ClientText = ChisFlashWaterClient.Services.LocalizedText;
 
 namespace ChisFlashWaterClient;
 
-internal sealed class GbLinkBusTransport(SerialPort port, Action<int>? observer) : ICartridgeBusTransport
+internal sealed class GbLinkBusTransport(ISerialLink port, Action<int>? observer) : ICartridgeBusTransport
 {
     public ProgrammerModule Programmer => ProgrammerModules.GbLink;
     internal GbLinkCartTransport? Gba { get; private set; }

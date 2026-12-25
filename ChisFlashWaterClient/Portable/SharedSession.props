@@ -1,0 +1,35 @@
+<Project>
+  <PropertyGroup>
+    <ClientRoot>$(MSBuildThisFileDirectory)..</ClientRoot>
+    <Builder>$(MSBuildThisFileDirectory)..\..\GbaMultiMenuBuilder</Builder>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)Core\ChisFlash.Core.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)Devices\ChisFlash.Devices.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)SourceBridge\ChisFlash.SourceBridge.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="$(ClientRoot)\Water*.cs" Exclude="$(ClientRoot)\WaterDeviceProtocol.cs;$(ClientRoot)\WaterWlMappingCodec.cs" />
+    <Compile Include="$(ClientRoot)\GbaCoverCatalog.cs" />
+    <Compile Include="$(ClientRoot)\GbaCardWritePlan.cs;$(ClientRoot)\GbaHeadRelocation.cs;$(ClientRoot)\GbaWorkspaceClearPlan.cs;$(ClientRoot)\GbaCartridgeProfiles.cs" />
+    <Compile Include="$(ClientRoot)\GbaMenuFirstScreenPreviewCodec.cs;$(ClientRoot)\GbaMenuRomService.cs;$(ClientRoot)\GbaRomHeaderTitle.cs;$(ClientRoot)\Chm1MenuBuilder.cs;$(ClientRoot)\Services\GbaMenuSync.cs" />
+    <Compile Include="$(ClientRoot)\Imported\*.cs" Exclude="$(ClientRoot)\Imported\SramPatchService.cs" />
+    <Compile Include="$(Builder)\Models\Build*.cs;$(Builder)\Models\ConfigPreviewReport.cs;$(Builder)\Models\DetectedSaveType*.cs" />
+    <Compile Include="$(Builder)\Models\FlashCartMode.cs;$(Builder)\Models\GbaMenuType.cs;$(Builder)\Models\MenuPreviewModel.cs" />
+    <Compile Include="$(Builder)\Services\CompilationBuilder.cs;$(Builder)\Services\GbaCoverCatalog.cs;$(Builder)\Services\RomArchiveImportService.cs" />
+    <Compile Include="$(Builder)\Services\GbcMenuLayerBuilder.cs;$(Builder)\Services\GbcBackgroundImageEncoder.cs" />
+    <AdditionalFiles Include="$(Builder)\Services\GbaMenuCoverPackBuilder.cs;$(ClientRoot)\GbaMenuCoverPackBuilder.cs" />
+    <Compile Include="$(Builder)\Md\*.cs;$(Builder)\Snes\*.cs" />
+    <Compile Include="$(Builder)\Fc\*.cs" Exclude="$(Builder)\Fc\FcConfigurationDialog.cs;$(Builder)\Fc\ModeAlignedComboBox.cs;$(Builder)\Fc\FcWorkspaceControl.cs;$(Builder)\Fc\FcTitleRenderer.cs" />
+    <EmbeddedResource Include="$(Builder)\Fc\MesenNesDB.csv" LogicalName="ChisFlash.Fc.MesenNesDB" />
+    <AdditionalFiles Include="$(Builder)\Services\GbcFontService.cs;$(Builder)\Fc\FcTitleRenderer.cs;$(MSBuildThisFileDirectory)Desktop\WorkflowMembers.txt" />
+    <AdditionalFiles Include="$(ClientRoot)\Form1*.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'ChisFlash.Desktop'">
+    <Compile Include="$(MSBuildThisFileDirectory)Desktop\Session\*.cs" Link="Session\%(Filename)%(Extension)" />
+    <Compile Include="$(MSBuildThisFileDirectory)Desktop\Rendering\*.cs" Link="Rendering\%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

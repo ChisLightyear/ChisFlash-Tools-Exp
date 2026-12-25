@@ -80,7 +80,7 @@ internal abstract class ProgrammerModule(
             confirmed?.Invoke(protocol.RuntimeInfo);
             return this;
         }
-        using var connection = new SerialPort(portName);
+        using var connection = SerialLinkFactory.Create(portName);
         connection.Open();
         return this;
     }

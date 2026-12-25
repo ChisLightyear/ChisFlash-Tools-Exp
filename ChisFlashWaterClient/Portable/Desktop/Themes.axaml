@@ -31,6 +31,8 @@
       <SolidColorBrush x:Key="SuccessPillInk">#FFFFFF</SolidColorBrush>
       <SolidColorBrush x:Key="WarnPillFill">#B45309</SolidColorBrush>
       <SolidColorBrush x:Key="WarnPillInk">#FFFFFF</SolidColorBrush>
+      <SolidColorBrush x:Key="DangerInk">#B91C1C</SolidColorBrush>
+      <SolidColorBrush x:Key="DangerRowFill">#FEF2F2</SolidColorBrush>
       <CornerRadius x:Key="ButtonRadius">6</CornerRadius>
       <CornerRadius x:Key="CardRadius">9</CornerRadius>
     </ResourceDictionary>
@@ -63,6 +65,8 @@
       <SolidColorBrush x:Key="SuccessPillInk">#FFFFFF</SolidColorBrush>
       <SolidColorBrush x:Key="WarnPillFill">#B45309</SolidColorBrush>
       <SolidColorBrush x:Key="WarnPillInk">#FFFFFF</SolidColorBrush>
+      <SolidColorBrush x:Key="DangerInk">#B91C1C</SolidColorBrush>
+      <SolidColorBrush x:Key="DangerRowFill">#FDF2F2</SolidColorBrush>
       <CornerRadius x:Key="ButtonRadius">1</CornerRadius>
       <CornerRadius x:Key="CardRadius">1</CornerRadius>
     </ResourceDictionary>
@@ -95,6 +99,8 @@
       <SolidColorBrush x:Key="SuccessPillInk">#FFFFFF</SolidColorBrush>
       <SolidColorBrush x:Key="WarnPillFill">#B45309</SolidColorBrush>
       <SolidColorBrush x:Key="WarnPillInk">#FFFFFF</SolidColorBrush>
+      <SolidColorBrush x:Key="DangerInk">#B91C1C</SolidColorBrush>
+      <SolidColorBrush x:Key="DangerRowFill">#FFF1EB</SolidColorBrush>
       <CornerRadius x:Key="ButtonRadius">10</CornerRadius>
       <CornerRadius x:Key="CardRadius">14</CornerRadius>
     </ResourceDictionary>
@@ -127,6 +133,8 @@
       <SolidColorBrush x:Key="SuccessPillInk">#FFFFFF</SolidColorBrush>
       <SolidColorBrush x:Key="WarnPillFill">#D97706</SolidColorBrush>
       <SolidColorBrush x:Key="WarnPillInk">#FFFFFF</SolidColorBrush>
+      <SolidColorBrush x:Key="DangerInk">#F87171</SolidColorBrush>
+      <SolidColorBrush x:Key="DangerRowFill">#2B161B</SolidColorBrush>
       <CornerRadius x:Key="ButtonRadius">6</CornerRadius>
       <CornerRadius x:Key="CardRadius">9</CornerRadius>
     </ResourceDictionary>

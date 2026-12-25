@@ -1,0 +1,167 @@
+using Android.App;
+using Android.Content;
+using Android.Hardware.Usb;
+using Android.OS;
+using ChisFlashWaterClient.Programmers;
+
+namespace ChisFlashWaterClient.AndroidApp.Usb;
+
+internal sealed record AndroidUsbPortEntry(
+    string PortKey,
+    string DeviceId,
+    string ProductName,
+    ProgrammerModule? Module,
+    bool HasPermission,
+    UsbDevice Device);
+
+/// <summary>
+/// 管理 Android USB Host 烧录器枚举、权限请求与插拔监听，并注册到 ChisFlash.Devices 工厂。
+/// </summary>
+internal static class AndroidUsbSerialManager
+{
+    public const string ActionUsbPermission = "com.chislightyear.chisflash.water.USB_PERMISSION";
+
+    private static Context? appContext;
+    private static UsbManager? usbManager;
+    private static readonly Dictionary<string, UsbDevice> DeviceMap = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object Sync = new();
+    private static TaskCompletionSource<bool>? pendingPermission;
+    private static UsbEventReceiver? receiver;
+
+    public static event Action? DevicesChanged;
+
+    public static void Initialize(Context context)
+    {
+        appContext = context.ApplicationContext ?? context;
+        usbManager = (UsbManager?)appContext.GetSystemService(Context.UsbService);
+
+        ProgrammerPorts.CustomEnumerator = EnumerateProgrammerPorts;
+        SerialLinkFactory.GetPortNamesOverride = () =>
+        {
+            lock (Sync) return DeviceMap.Keys.ToArray();
+        };
+        SerialLinkFactory.Create = CreateLink;
+
+        if (receiver is null)
+        {
+            receiver = new UsbEventReceiver();
+            var filter = new IntentFilter();
+            filter.AddAction(ActionUsbPermission);
+            filter.AddAction(UsbManager.ActionUsbDeviceAttached);
+            filter.AddAction(UsbManager.ActionUsbDeviceDetached);
+            if (OperatingSystem.IsAndroidVersionAtLeast(33))
+                appContext.RegisterReceiver(receiver, filter, ReceiverFlags.NotExported);
+            else
+                appContext.RegisterReceiver(receiver, filter);
+        }
+
+        RefreshDevices();
+    }
+
+    public static IReadOnlyList<AndroidUsbPortEntry> RefreshDevices()
+    {
+        var result = new List<AndroidUsbPortEntry>();
+        if (usbManager?.DeviceList is not { } list) return result;
+
+        lock (Sync)
+        {
+            DeviceMap.Clear();
+            foreach (var device in list.Values)
+            {
+                if (device is null) continue;
+                string vid = device.VendorId.ToString("X4");
+                string pid = device.ProductId.ToString("X4");
+                string serial = device.SerialNumber ?? device.DeviceName ?? $"{vid}-{pid}";
+                string product = (device.ProductName ?? "").Trim();
+
+                // 按 USB\VID_XXXX&PID_YYYY(&MI_ZZ)\SERIAL 构造与桌面端完全一致的识别串
+                string id = $"USB\\VID_{vid}&PID_{pid}\\{serial}";
+                ProgrammerModule? module = ProgrammerModules.Resolve(id, product);
+                if (module is null)
+                {
+                    for (int i = 0; i < device.InterfaceCount; i++)
+                    {
+                        var iface = device.GetInterface(i);
+                        string miId = $"USB\\VID_{vid}&PID_{pid}&MI_{iface.Id:X2}\\{serial}";
+                        module = ProgrammerModules.Resolve(miId, product);
+                        if (module is not null) { id = miId; break; }
+                    }
+                }
+                if (module is null) continue;
+
+                string portKey = $"USB:{device.DeviceId}";
+                DeviceMap[portKey] = device;
+                result.Add(new AndroidUsbPortEntry(
+                    portKey,
+                    id,
+                    product.Length > 0 ? product : module.DisplayName(id),
+                    module,
+                    usbManager.HasPermission(device),
+                    device));
+            }
+        }
+        return result;
+    }
+
+    public static async Task<bool> RequestPermissionAsync(UsbDevice device)
+    {
+        if (usbManager is null || appContext is null) return false;
+        if (usbManager.HasPermission(device)) return true;
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        pendingPermission = tcs;
+
+        var flags = OperatingSystem.IsAndroidVersionAtLeast(31)
+            ? PendingIntentFlags.Mutable | PendingIntentFlags.UpdateCurrent
+            : PendingIntentFlags.UpdateCurrent;
+        var intent = new Intent(ActionUsbPermission);
+        intent.SetPackage(appContext.PackageName);
+        var pendingIntent = PendingIntent.GetBroadcast(appContext, 0, intent, flags);
+        usbManager.RequestPermission(device, pendingIntent);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        cts.Token.Register(() => tcs.TrySetResult(false));
+        return await tcs.Task.ConfigureAwait(false);
+    }
+
+    private static IEnumerable<ProgrammerPort> EnumerateProgrammerPorts()
+    {
+        foreach (var entry in RefreshDevices())
+        {
+            yield return new ProgrammerPort(entry.PortKey, entry.DeviceId, entry.ProductName, entry.Device.DeviceName ?? entry.PortKey)
+            {
+                Module = entry.Module,
+            };
+        }
+    }
+
+    private static ISerialLink CreateLink(string portName)
+    {
+        if (usbManager is null) throw new InvalidOperationException("USB 管理器未初始化。");
+        lock (Sync)
+        {
+            if (!DeviceMap.TryGetValue(portName, out var device))
+                throw new IOException($"未找到已连接的 USB 烧录器：{portName}");
+            return new AndroidUsbSerialLink(portName, usbManager, device);
+        }
+    }
+
+    private sealed class UsbEventReceiver : BroadcastReceiver
+    {
+        public override void OnReceive(Context? context, Intent? intent)
+        {
+            if (intent?.Action is null) return;
+            if (intent.Action == ActionUsbPermission)
+            {
+                bool granted = intent.GetBooleanExtra(UsbManager.ExtraPermissionGranted, false);
+                pendingPermission?.TrySetResult(granted);
+                DevicesChanged?.Invoke();
+            }
+            else if (intent.Action is UsbManager.ActionUsbDeviceAttached or UsbManager.ActionUsbDeviceDetached)
+            {
+                RefreshDevices();
+                DevicesChanged?.Invoke();
+            }
+        }
+    }
+}

@@ -1,0 +1,53 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0-android</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationId>com.chislightyear.chisflash.water</ApplicationId>
+    <ApplicationTitle>ChisFlash Water</ApplicationTitle>
+    <ApplicationVersion>47</ApplicationVersion>
+    <ApplicationDisplayVersion>2.046 r47</ApplicationDisplayVersion>
+    <SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
+    <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
+    <AndroidSdkDirectory Condition="'$(AndroidSdkDirectory)' == '' and Exists('F:\AndroidWork\sdk')">F:\AndroidWork\sdk</AndroidSdkDirectory>
+    <JavaSdkDirectory Condition="'$(JavaSdkDirectory)' == '' and Exists('F:\AndroidWork\jdk-21')">F:\AndroidWork\jdk-21</JavaSdkDirectory>
+    <AvaloniaVersion>11.3.23</AvaloniaVersion>
+    <DefineConstants>$(DefineConstants);CHIS_PORTABLE;CHIS_ANDROID</DefineConstants>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
+    <RootNamespace>ChisFlashWaterClient.AndroidApp</RootNamespace>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <PublishTrimmed>false</PublishTrimmed>
+    <RunAOTCompilation>false</RunAOTCompilation>
+    <AndroidLinkMode>None</AndroidLinkMode>
+    <DebugSymbols>false</DebugSymbols>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+
+  <Import Project="../SharedSession.props" />
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Android" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="$(AvaloniaVersion)" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="$(AvaloniaVersion)" />
+    <!-- 升级 SkiaSharp/HarfBuzzSharp 至 16 KB 页对齐版本以消除 Android 16 XA0141 -->
+    <PackageReference Include="SkiaSharp" Version="3.119.0" />
+    <PackageReference Include="SkiaSharp.HarfBuzz" Version="3.119.0" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Android" Version="3.119.0" />
+    <PackageReference Include="HarfBuzzSharp" Version="8.3.1.1" />
+    <PackageReference Include="HarfBuzzSharp.NativeAssets.Android" Version="8.3.1.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AndroidAsset Include="../../Languages/*.ini" Link="Languages/%(Filename)%(Extension)" />
+    <AndroidAsset Include="../../save_types.ini" Link="save_types.ini" />
+    <AndroidAsset Include="../../Assets/menu*.gb;../../Assets/menu*.gba;../../Assets/batteryless_payload*.bin" Link="Assets/%(Filename)%(Extension)" />
+    <AndroidAsset Condition="Exists('../../../../menus/GBA_MultiMenu_extended-main/rom_builder/lk_multimenu.gba')" Include="../../../../menus/GBA_MultiMenu_extended-main/rom_builder/lk_multimenu.gba" Link="Assets/lk_multimenu.gba" />
+    <AndroidAsset Condition="!Exists('../../../../menus/GBA_MultiMenu_extended-main/rom_builder/lk_multimenu.gba')" Include="../../Assets/lk_multimenu.gba" Link="Assets/lk_multimenu.gba" />
+    <AndroidAsset Condition="Exists('../../../../menus/GBA_MultiMenu_extended_WL/rom_builder/lk_multimenu_wl.gba')" Include="../../../../menus/GBA_MultiMenu_extended_WL/rom_builder/lk_multimenu_wl.gba" Link="Assets/wl_magic_menu.gba" />
+    <AndroidAsset Condition="!Exists('../../../../menus/GBA_MultiMenu_extended_WL/rom_builder/lk_multimenu_wl.gba')" Include="../../Assets/wl_magic_menu.gba" Link="Assets/wl_magic_menu.gba" />
+  </ItemGroup>
+</Project>

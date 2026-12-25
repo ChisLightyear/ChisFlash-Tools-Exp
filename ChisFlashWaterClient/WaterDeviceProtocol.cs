@@ -10,7 +10,7 @@ public sealed class WaterDeviceProtocol : IDisposable
 {
     public const byte AckOk = 0xAA;
 
-    private readonly SerialPort port;
+    private readonly ISerialLink port;
     private readonly Action<int>? transferObserver;
     internal CancellationToken TransferCancellation { get; init; }
     internal GbaRomTiming RomTiming { get; } = new();
@@ -96,14 +96,8 @@ public sealed class WaterDeviceProtocol : IDisposable
     public WaterDeviceProtocol(string portName, Action<int>? transferObserver = null)
     {
         this.transferObserver = transferObserver;
-        port = new SerialPort
-        {
-            BaudRate = 9600,
-            DataBits = 8,
-            Parity = Parity.None,
-            StopBits = StopBits.One,
-            PortName = portName,
-        };
+        port = SerialLinkFactory.Create(portName);
+        port.BaudRate = 9600;
     }
 
     public void Open(bool carbonateFlashGbxCompatibility = false, bool initializeCartPower = false,

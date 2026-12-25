@@ -1,4 +1,4 @@
-using Microsoft.VisualBasic.FileIO;
+using System.Text;
 
 namespace ChisFlashWaterClient;
 
@@ -12,21 +12,17 @@ public static class GbaCoverCatalog
     public static Dictionary<string, GbaCoverCatalogEntry> LoadPrimaryByGameCode(string directory)
     {
         string catalogPath = Path.Combine(directory, "cover_index.csv");
-        using TextFieldParser parser = new(catalogPath, System.Text.Encoding.UTF8)
-        {
-            TextFieldType = FieldType.Delimited,
-            HasFieldsEnclosedInQuotes = true,
-        };
-        parser.SetDelimiters(",");
-        string[] headers = parser.ReadFields() ?? throw new InvalidDataException("Cover catalog is empty.");
+        var records = ReadCsvRecords(catalogPath);
+        if (records.Count == 0) throw new InvalidDataException("Cover catalog is empty.");
+        string[] headers = records[0];
         Dictionary<string, int> columns = headers
             .Select((name, index) => (name, index))
             .ToDictionary(pair => pair.name, pair => pair.index, StringComparer.OrdinalIgnoreCase);
         Dictionary<string, GbaCoverCatalogEntry> result = new(StringComparer.OrdinalIgnoreCase);
-        while (!parser.EndOfData)
+        for (int row = 1; row < records.Count; row++)
         {
-            string[]? fields = parser.ReadFields();
-            if (fields is null || fields.Length < headers.Length)
+            string[] fields = records[row];
+            if (fields.Length < headers.Length)
             {
                 continue;
             }
@@ -49,20 +45,15 @@ public static class GbaCoverCatalog
         string overridesPath = Path.Combine(directory, "cover_overrides.csv");
         if (File.Exists(overridesPath))
         {
-            using TextFieldParser overridesParser = new(overridesPath, System.Text.Encoding.UTF8)
-            {
-                TextFieldType = FieldType.Delimited,
-                HasFieldsEnclosedInQuotes = true,
-            };
-            overridesParser.SetDelimiters(",");
-            string[] overrideHeaders = overridesParser.ReadFields() ?? [];
+            var overrideRecords = ReadCsvRecords(overridesPath);
+            string[] overrideHeaders = overrideRecords.Count > 0 ? overrideRecords[0] : [];
             Dictionary<string, int> overrideColumns = overrideHeaders
                 .Select((name, index) => (name, index))
                 .ToDictionary(pair => pair.name, pair => pair.index, StringComparer.OrdinalIgnoreCase);
-            while (!overridesParser.EndOfData)
+            for (int row = 1; row < overrideRecords.Count; row++)
             {
-                string[]? fields = overridesParser.ReadFields();
-                if (fields is null || fields.Length < overrideHeaders.Length)
+                string[] fields = overrideRecords[row];
+                if (fields.Length < overrideHeaders.Length)
                 {
                     continue;
                 }
@@ -80,6 +71,74 @@ public static class GbaCoverCatalog
         }
 
         return result;
+    }
+
+    private static List<string[]> ReadCsvRecords(string path)
+    {
+        var records = new List<string[]>();
+        using var reader = new StreamReader(path, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        var fields = new List<string>();
+        var current = new StringBuilder();
+        bool inQuotes = false;
+        bool hasContent = false;
+        int raw;
+        while ((raw = reader.Read()) != -1)
+        {
+            char ch = (char)raw;
+            if (inQuotes)
+            {
+                if (ch == '"')
+                {
+                    if (reader.Peek() == '"')
+                    {
+                        reader.Read();
+                        current.Append('"');
+                    }
+                    else
+                    {
+                        inQuotes = false;
+                    }
+                }
+                else
+                {
+                    current.Append(ch);
+                }
+            }
+            else if (ch == '"')
+            {
+                inQuotes = true;
+                hasContent = true;
+            }
+            else if (ch == ',')
+            {
+                fields.Add(current.ToString());
+                current.Clear();
+                hasContent = true;
+            }
+            else if (ch == '\r' || ch == '\n')
+            {
+                if (ch == '\r' && reader.Peek() == '\n') reader.Read();
+                if (hasContent || fields.Count > 0 || current.Length > 0)
+                {
+                    fields.Add(current.ToString());
+                    current.Clear();
+                    records.Add(fields.ToArray());
+                    fields.Clear();
+                    hasContent = false;
+                }
+            }
+            else
+            {
+                current.Append(ch);
+                hasContent = true;
+            }
+        }
+        if (hasContent || fields.Count > 0 || current.Length > 0)
+        {
+            fields.Add(current.ToString());
+            records.Add(fields.ToArray());
+        }
+        return records;
     }
 
     public static bool TryFindByGameCode(

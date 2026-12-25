@@ -157,4 +157,28 @@ public static class AppConfigService
         document.Save(ConfigPath);
     }
 
+    public static OnlineCoverSourceMode LoadOnlineCoverSource()
+    {
+        var value = IniDocument.Load(ConfigPath).Get(PathsGbaSection, "online_cover_source", "cdn");
+        return value.Trim().ToLowerInvariant() switch
+        {
+            "libretro" => OnlineCoverSourceMode.Libretro,
+            "off" or "none" or "local" => OnlineCoverSourceMode.Off,
+            _ => OnlineCoverSourceMode.Cdn,
+        };
+    }
+
+    public static void SaveOnlineCoverSource(OnlineCoverSourceMode mode)
+    {
+        var document = IniDocument.Load(ConfigPath);
+        string value = mode switch
+        {
+            OnlineCoverSourceMode.Libretro => "libretro",
+            OnlineCoverSourceMode.Off => "off",
+            _ => "cdn",
+        };
+        document.Set(PathsGbaSection, "online_cover_source", value);
+        document.Save(ConfigPath);
+    }
+
 }

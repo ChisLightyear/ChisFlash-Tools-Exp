@@ -27,9 +27,9 @@ internal interface ILkBoardProfile
     bool SupportsLegacy5ByteCameraClock => false;
     bool AcceptsAck3(byte command);
     void Send(byte[] data, Action<byte[], int, int> write);
-    void Open(LkCartTransport lk, SerialPort port);
-    void PrepareCart(LkCartTransport lk, SerialPort port, bool gb);
-    void CloseSession(LkCartTransport lk, SerialPort port, bool modeSelected);
+    void Open(LkCartTransport lk, ISerialLink port);
+    void PrepareCart(LkCartTransport lk, ISerialLink port, bool gb);
+    void CloseSession(LkCartTransport lk, ISerialLink port, bool modeSelected);
 }
 
 internal abstract class LkBoardProfile(ProgrammerModule programmer, string ackErrorKey) : ILkBoardProfile
@@ -66,11 +66,11 @@ internal abstract class LkBoardProfile(ProgrammerModule programmer, string ackEr
     protected virtual int BaudRate => 2_000_000;
     protected virtual int IdentityTimeout => 1000;
     protected abstract string IdentityErrorKey { get; }
-    protected virtual void EnterSession(LkCartTransport lk, SerialPort port) { }
+    protected virtual void EnterSession(LkCartTransport lk, ISerialLink port) { }
     protected virtual bool AcceptsFirmware(byte id) => id == 'L';
     protected virtual void ValidateIdentity(string name) { }
 
-    public virtual void Open(LkCartTransport lk, SerialPort port)
+    public virtual void Open(LkCartTransport lk, ISerialLink port)
     {
         port.BaudRate = BaudRate;
         port.ReadTimeout = IdentityTimeout;
@@ -100,7 +100,7 @@ internal abstract class LkBoardProfile(ProgrammerModule programmer, string ackEr
 
     protected IOException IdentityError() => new(ClientText.T("client", IdentityErrorKey, IdentityErrorKey));
 
-    public virtual void PrepareCart(LkCartTransport lk, SerialPort port, bool gb)
+    public virtual void PrepareCart(LkCartTransport lk, ISerialLink port, bool gb)
     {
         if (!SupportsCartPower) return;
         lk.Send([0xF4]);
@@ -109,7 +109,7 @@ internal abstract class LkBoardProfile(ProgrammerModule programmer, string ackEr
         lk.Command([gb ? (byte)0xB4 : (byte)0xC9]);
     }
 
-    public virtual void CloseSession(LkCartTransport lk, SerialPort port, bool modeSelected) { }
+    public virtual void CloseSession(LkCartTransport lk, ISerialLink port, bool modeSelected) { }
 }
 
 internal sealed class CarbonateLkProfile(ProgrammerModule programmer) : LkBoardProfile(programmer, "carbonate_lk_ack")
@@ -119,7 +119,7 @@ internal sealed class CarbonateLkProfile(ProgrammerModule programmer) : LkBoardP
     public override int MaxReadChunk => 0x2000;
     public override bool SupportsLegacy5ByteCameraClock => true;
 
-    protected override void EnterSession(LkCartTransport lk, SerialPort port)
+    protected override void EnterSession(LkCartTransport lk, ISerialLink port)
     {
         port.RtsEnable = true;
         port.DtrEnable = true;
@@ -139,7 +139,7 @@ internal sealed class CarbonateLkProfile(ProgrammerModule programmer) : LkBoardP
             throw IdentityError();
     }
 
-    public override void CloseSession(LkCartTransport lk, SerialPort port, bool modeSelected)
+    public override void CloseSession(LkCartTransport lk, ISerialLink port, bool modeSelected)
     {
         if (modeSelected && port.IsOpen) lk.Command([0xA4]);
     }
@@ -164,7 +164,7 @@ internal sealed class GameBubProfile() : LkBoardProfile(ProgrammerModules.GameBu
 {
     protected override int IdentityTimeout => 75;
     protected override string IdentityErrorKey => "gamebub_identity";
-    protected override void EnterSession(LkCartTransport lk, SerialPort port) => port.DiscardOutBuffer();
+    protected override void EnterSession(LkCartTransport lk, ISerialLink port) => port.DiscardOutBuffer();
     protected override bool AcceptsFirmware(byte id) => id is (byte)'L' or (byte)'E';
     public override int MaxReadChunk => 1024;
     public override int MaxWriteChunk => 512;
@@ -192,7 +192,7 @@ internal abstract class GbXCartProfile : LkBoardProfile
     public override bool AcceptsAck3(byte command) => command != 0xD4;
     public override bool SupportsCameraClock(int pcbBoard) => pcbBoard is 5 or 6 or 101;
 
-    public override void PrepareCart(LkCartTransport lk, SerialPort port, bool gb)
+    public override void PrepareCart(LkCartTransport lk, ISerialLink port, bool gb)
     {
         lk.Variable(4, 0, 0);
         ((GbXCartProgrammer)Programmer).PrepareCart(port, gb, firmware, bytes => lk.Command(bytes));
@@ -220,7 +220,7 @@ internal sealed class JoeyJrProfile() : LkBoardProfile(ProgrammerModules.JoeyJr,
     public override bool AcceptsAck3(byte command) => command is 0xD3 or 0xB7;
     protected override string IdentityErrorKey => "joey_identity_failed";
 
-    protected override void EnterSession(LkCartTransport lk, SerialPort port)
+    protected override void EnterSession(LkCartTransport lk, ISerialLink port)
     {
         lk.Send([0x55, 0xAA]);
         Thread.Sleep(10);
@@ -240,7 +240,7 @@ internal sealed class JoeyJrProfile() : LkBoardProfile(ProgrammerModules.JoeyJr,
     protected override bool AcceptsFirmware(byte id) =>
         base.AcceptsFirmware(id) && FirmwareVersion >= 1 && (Board & 0x7F) is >= 1 and <= 3;
 
-    public override void PrepareCart(LkCartTransport lk, SerialPort port, bool gb)
+    public override void PrepareCart(LkCartTransport lk, ISerialLink port, bool gb)
     {
         lk.Variable(4, 0, 0);
         if (SupportsCartPower)
@@ -257,7 +257,7 @@ internal sealed class JoeyJrProfile() : LkBoardProfile(ProgrammerModules.JoeyJr,
             lk.Command([0xF5, 0x40, 0, 0, 0, gb ? (byte)1 : (byte)0]);
     }
 
-    public override void CloseSession(LkCartTransport lk, SerialPort port, bool modeSelected)
+    public override void CloseSession(LkCartTransport lk, ISerialLink port, bool modeSelected)
     {
         if (!entered || !port.IsOpen) return;
         entered = false;

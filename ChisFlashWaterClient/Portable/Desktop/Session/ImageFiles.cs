@@ -132,6 +132,16 @@ internal sealed partial class Form1
         }
         if (replace.HasValue && pending.Count != 1) throw new InvalidDataException("Select one game.");
         if (!IsGb && GbaCoverCatalog.FindCatalogDirectory() is not null) MatchPendingGbaCovers(pending);
+        if (!IsGb)
+        {
+            foreach (var item in pending)
+            {
+                if (item.IsLoadingPlaceholder || item.ImportedPlatform != RomPlatform.Gba) continue;
+                if (item.CoverCleared || !string.IsNullOrWhiteSpace(item.CoverPath)) continue;
+                if (OnlineCoverCatalogService.TryGetCachedCoverPath(item.GbaGameCode) is { } cachedCover)
+                    item.CoverPath = cachedCover;
+            }
+        }
         if (!IsMtpSession && !HasMenu && !IsVfhramWorkspace() && workspaceRows.Count + pending.Count - (replace is null ? 0 : 1) > 1)
             throw new InvalidOperationException(CanHaveMenu
                 ? ShellText("请先添加菜单，再加入多个游戏。", "Add a menu before adding multiple games.")

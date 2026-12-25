@@ -14,7 +14,10 @@ internal sealed class CarbonateProgrammer(bool flashGbxCompatibility) : Programm
 
     internal static string? ReadFirmwareVersion(string portName)
     {
-        using var port = new SerialPort(portName) { DtrEnable = true, ReadTimeout = 1000, WriteTimeout = 1000 };
+        using var port = SerialLinkFactory.Create(portName);
+        port.DtrEnable = true;
+        port.ReadTimeout = 1000;
+        port.WriteTimeout = 1000;
         port.Open();
         port.Write([0x55, 0xAA], 0, 2);
         string banner = port.ReadTo("\r\n");

@@ -5,7 +5,7 @@ using ChisFlashWaterClient.Programmers;
 
 namespace ChisFlashWaterClient;
 
-internal sealed class LkCartTransport(SerialPort port, Action<int>? transferObserver,
+internal sealed class LkCartTransport(ISerialLink port, Action<int>? transferObserver,
     ILkBoardProfile profile) : ICartridgeBusTransport
 {
     private bool? gbMode;

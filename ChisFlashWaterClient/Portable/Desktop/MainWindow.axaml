@@ -57,6 +57,26 @@
     <Style Selector="Border#DoneHeaderBadge.pill-warn > TextBlock">
       <Setter Property="Foreground" Value="{DynamicResource WarnPillInk}"/>
     </Style>
+    <Style Selector="TextBlock.over-capacity">
+      <Setter Property="Foreground" Value="{DynamicResource DangerInk}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="TextBlock.size-expanded">
+      <Setter Property="Foreground" Value="{DynamicResource WarnPillFill}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="TextBlock.size-overflow">
+      <Setter Property="Foreground" Value="{DynamicResource DangerInk}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Border.row-overflow">
+      <Setter Property="BorderBrush" Value="{DynamicResource DangerInk}"/>
+      <Setter Property="BorderThickness" Value="1.5"/>
+      <Setter Property="CornerRadius" Value="5"/>
+      <Setter Property="Margin" Value="4,1"/>
+      <Setter Property="Padding" Value="10.5,0"/>
+      <Setter Property="Background" Value="{DynamicResource DangerRowFill}"/>
+    </Style>
   </Window.Styles>
   <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto">
     <Border Background="{DynamicResource Masthead}" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1" Padding="20,9">
@@ -138,7 +158,7 @@
           <Button Grid.Column="7" x:Name="ClearButton"/>
         </Grid>
         <Border Grid.Row="1" Background="{DynamicResource TableHeader}" BorderBrush="{DynamicResource Rule}" BorderThickness="0,1" Padding="16,10">
-          <Grid Classes="cells labels" ColumnDefinitions="48,81,78,2.4*,1.3*,100,1.2*,1.3*,102">
+          <Grid Classes="cells labels" ColumnDefinitions="48,81,78,2.4*,1.3*,148,1.2*,1.3*,102">
             <TextBlock Text="#"/><TextBlock x:Name="ColState" Grid.Column="1"/><TextBlock x:Name="ColPlatform" Grid.Column="2"/>
             <TextBlock x:Name="ColTitle" Grid.Column="3"/><TextBlock x:Name="ColHeader" Grid.Column="4"/>
             <TextBlock x:Name="ColSize" Grid.Column="5"/><TextBlock x:Name="ColSave" Grid.Column="6"/>
@@ -149,14 +169,14 @@
           <ListBox x:Name="Games" Background="Transparent" BorderThickness="0" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListBox.ItemTemplate>
               <DataTemplate>
-                <Border BorderBrush="{DynamicResource RowLine}" BorderThickness="0,0,0,1" Padding="16,0" Height="46">
-                  <Grid Classes="cells" ColumnDefinitions="48,81,78,2.4*,1.3*,100,1.2*,1.3*,102">
-                    <TextBlock Text="{Binding Number}" Foreground="{DynamicResource Muted}"/>
+                <Border BorderBrush="{DynamicResource RowLine}" BorderThickness="0,0,0,1" Padding="16,0" Height="46" Classes.row-overflow="{Binding IsOverflowRow}">
+                  <Grid Classes="cells" ColumnDefinitions="48,81,78,2.4*,1.3*,148,1.2*,1.3*,102">
+                    <TextBlock Text="{Binding Number}" Foreground="{DynamicResource Muted}" Classes.size-overflow="{Binding IsOverflowRow}"/>
                     <TextBlock Grid.Column="1" Text="{Binding State}" Foreground="{DynamicResource AccentInk}"/>
                     <TextBlock Grid.Column="2" Text="{Binding Platform}"/>
                     <TextBlock Grid.Column="3" Text="{Binding Title}" FontWeight="SemiBold" ToolTip.Tip="{Binding Title}"/>
                     <TextBlock Grid.Column="4" Text="{Binding Header}" ToolTip.Tip="{Binding Header}"/>
-                    <TextBlock Grid.Column="5" Text="{Binding SizeText}"/>
+                    <TextBlock Grid.Column="5" Text="{Binding SizeText}" Classes.size-expanded="{Binding IsExpandedOnly}" Classes.size-overflow="{Binding IsOverflowRow}" ToolTip.Tip="{Binding SizeTooltip}"/>
                     <TextBlock Grid.Column="6" Text="{Binding Save}" ToolTip.Tip="{Binding Save}"/>
                     <TextBlock Grid.Column="7" Text="{Binding Patches}" ToolTip.Tip="{Binding Patches}"/>
                     <TextBlock Grid.Column="8" Text="{Binding Location}" Foreground="{DynamicResource Muted}"/>
@@ -176,6 +196,7 @@
             <StackPanel Orientation="Horizontal" Spacing="6" x:Name="RowActions">
               <Button x:Name="Up" Content="↑" FontSize="17"/><Button x:Name="Down" Content="↓" FontSize="17"/>
               <Button x:Name="EditButton"/><Button x:Name="ExportGameButton"/><Button x:Name="SaveButton"/>
+              <Button x:Name="MatchCoversButton"/><Button x:Name="ManageCoversButton"/>
             </StackPanel>
             <TextBlock Grid.Column="1" x:Name="ConfigSummary" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0" FontSize="12" Foreground="{DynamicResource AccentInk}" TextTrimming="CharacterEllipsis" IsVisible="False"/>
             <TextBlock Grid.Column="2" x:Name="Summary" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0" TextTrimming="CharacterEllipsis" FontSize="13"/>

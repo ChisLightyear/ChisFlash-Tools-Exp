@@ -1,4 +1,4 @@
-using Microsoft.VisualBasic.FileIO;
+using System.Text;
 
 namespace GbaMultiMenuBuilder.Services;
 
@@ -56,13 +56,12 @@ public static class GbaCoverCatalog
             return;
         }
 
-        using TextFieldParser parser = new(csvPath, System.Text.Encoding.UTF8)
+        var records = ReadCsvRecords(csvPath);
+        if (records.Count == 0)
         {
-            TextFieldType = FieldType.Delimited,
-            HasFieldsEnclosedInQuotes = true,
-        };
-        parser.SetDelimiters(",");
-        var headers = parser.ReadFields() ?? [];
+            return;
+        }
+        var headers = records[0];
         var columns = headers
             .Select((name, index) => (name, index))
             .ToDictionary(pair => pair.name, pair => pair.index, StringComparer.OrdinalIgnoreCase);
@@ -71,10 +70,10 @@ public static class GbaCoverCatalog
             return;
         }
 
-        while (!parser.EndOfData)
+        for (int row = 1; row < records.Count; row++)
         {
-            var fields = parser.ReadFields();
-            if (fields is null || fields.Length < headers.Length)
+            var fields = records[row];
+            if (fields.Length < headers.Length)
             {
                 continue;
             }
@@ -103,6 +102,74 @@ public static class GbaCoverCatalog
                 : string.Empty;
             result[code] = new GbaCoverCatalogEntry(code, title, coverPath);
         }
+    }
+
+    private static List<string[]> ReadCsvRecords(string path)
+    {
+        var records = new List<string[]>();
+        using var reader = new StreamReader(path, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        var fields = new List<string>();
+        var current = new StringBuilder();
+        bool inQuotes = false;
+        bool hasContent = false;
+        int raw;
+        while ((raw = reader.Read()) != -1)
+        {
+            char ch = (char)raw;
+            if (inQuotes)
+            {
+                if (ch == '"')
+                {
+                    if (reader.Peek() == '"')
+                    {
+                        reader.Read();
+                        current.Append('"');
+                    }
+                    else
+                    {
+                        inQuotes = false;
+                    }
+                }
+                else
+                {
+                    current.Append(ch);
+                }
+            }
+            else if (ch == '"')
+            {
+                inQuotes = true;
+                hasContent = true;
+            }
+            else if (ch == ',')
+            {
+                fields.Add(current.ToString());
+                current.Clear();
+                hasContent = true;
+            }
+            else if (ch == '\r' || ch == '\n')
+            {
+                if (ch == '\r' && reader.Peek() == '\n') reader.Read();
+                if (hasContent || fields.Count > 0 || current.Length > 0)
+                {
+                    fields.Add(current.ToString());
+                    current.Clear();
+                    records.Add(fields.ToArray());
+                    fields.Clear();
+                    hasContent = false;
+                }
+            }
+            else
+            {
+                current.Append(ch);
+                hasContent = true;
+            }
+        }
+        if (hasContent || fields.Count > 0 || current.Length > 0)
+        {
+            fields.Add(current.ToString());
+            records.Add(fields.ToArray());
+        }
+        return records;
     }
 
     public static bool TryFindByGameCode(
