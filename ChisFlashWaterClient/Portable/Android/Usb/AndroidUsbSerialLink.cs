@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using Android.Hardware.Usb;
+using ChisFlashWaterClient.Services;
 
 namespace ChisFlashWaterClient.AndroidApp.Usb;
 
@@ -89,10 +90,10 @@ internal sealed class AndroidUsbSerialLink : ISerialLink
         ObjectDisposedException.ThrowIf(disposed, this);
         if (connection is not null) return;
         if (!usbManager.HasPermission(device))
-            throw new UnauthorizedAccessException($"尚未获得 USB 设备访问权限：{PortName}");
+            throw new UnauthorizedAccessException(LocalizedText.Tf("mobile", "usb_no_perm_port", "USB permission not granted for {0}", PortName));
 
         var conn = usbManager.OpenDevice(device)
-            ?? throw new IOException($"无法打开 USB 设备：{PortName}");
+            ?? throw new IOException(LocalizedText.Tf("mobile", "usb_open_failed", "Could not open USB device: {0}", PortName));
         try
         {
             isCh340 = device.VendorId == Ch340Vid && device.ProductId == Ch340Pid;
@@ -199,7 +200,7 @@ internal sealed class AndroidUsbSerialLink : ISerialLink
         }
 
         if (data is null || epIn is null || epOut is null)
-            throw new IOException($"未找到兼容的 USB Bulk 串口端点：{PortName}");
+            throw new IOException(LocalizedText.Tf("mobile", "usb_no_bulk_ep", "No compatible USB bulk serial endpoints found on {0}", PortName));
 
         if (comm is not null && !ReferenceEquals(comm, data))
         {
@@ -207,7 +208,7 @@ internal sealed class AndroidUsbSerialLink : ISerialLink
             controlInterface = comm;
         }
         if (!conn.ClaimInterface(data, true))
-            throw new IOException($"无法占用 USB 数据接口：{PortName}");
+            throw new IOException(LocalizedText.Tf("mobile", "usb_claim_failed", "Could not claim USB data interface on {0}", PortName));
         dataInterface = data;
         inEndpoint = epIn;
         outEndpoint = epOut;
@@ -312,7 +313,7 @@ internal sealed class AndroidUsbSerialLink : ISerialLink
     private void BulkWriteRaw(byte[] buffer, int offset, int count)
     {
         if (connection is not { } conn || outEndpoint is not { } ep)
-            throw new IOException("USB 串口未打开。");
+            throw new IOException(LocalizedText.T("mobile", "usb_not_open", "USB serial port is not open."));
 
         int maxPacket = Math.Max(64, Math.Min(16 * 1024, ep.MaxPacketSize * 64));
         int written = 0;
@@ -331,7 +332,7 @@ internal sealed class AndroidUsbSerialLink : ISerialLink
                 sent = conn.BulkTransfer(ep, scratch, chunk, Math.Max(100, WriteTimeout));
             }
             if (sent < 0)
-                throw new TimeoutException($"USB Bulk 写入超时或失败（已写 {written}/{count} 字节）。");
+                throw new TimeoutException(LocalizedText.Tf("mobile", "usb_write_timeout", "USB bulk write timed out or failed ({0}/{1} bytes sent).", written, count));
             written += sent;
         }
     }
@@ -400,7 +401,7 @@ internal sealed class AndroidUsbSerialLink : ISerialLink
 
                 if (!owner.IsOpen) return 0;
                 long remaining = timeoutMs == int.MaxValue ? 500 : timeoutMs - sw.ElapsedMilliseconds;
-                if (remaining <= 0) throw new TimeoutException("USB Bulk 读取超时。");
+                if (remaining <= 0) throw new TimeoutException(LocalizedText.T("mobile", "usb_read_timeout", "USB bulk read timed out."));
                 PollOnce((int)Math.Min(250, Math.Max(10, remaining)));
             }
         }

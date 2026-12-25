@@ -88,6 +88,28 @@ public sealed partial class MainWindow
         MenuItem ManageCovers() => Command(TClient("desk_menu_manage_covers", "Manage covers…"), OpenCoverManagerDialog);
         MenuItem RomOut() => Command(TClient("desk_menu_export_sel_rom", "Export selected ROM…"), ExportGame);
         MenuItem MaintenanceCommand(Maintenance task, string name) => Command(name, () => Maintain(task));
+        bool autoUpdateEnabled = AppConfigService.LoadClientAutoUpdate();
+        var autoUpdateItem = new MenuItem
+        {
+            Header = (autoUpdateEnabled ? "✓ " : "") + T("updates", "auto_update", "Check for client updates on startup"),
+        };
+        autoUpdateItem.Click += (_, _) =>
+        {
+            AppConfigService.SaveClientAutoUpdate(!autoUpdateEnabled);
+            BuildMenus();
+        };
+        var checkUpdateItem = new MenuItem { Header = T("updates", "check", "Check for updates…") };
+        checkUpdateItem.Click += async (_, _) =>
+        {
+            if (availableUpdate is { } pending) await PromptInstallUpdateAsync(pending);
+            else await CheckForUpdatesAsync(showResult: true);
+        };
+        var openGithubItem = new MenuItem { Header = T("updates", "release_notes_github", "View releases on GitHub") };
+        openGithubItem.Click += (_, _) => OpenReleasesPage(ClientReleaseUpdate.ReleasesPage);
+        string helpHeader = availableUpdate is not null
+            ? T("updates", "help_available", "Help · Update available")
+            : T("updates", "help", "Help");
+
         Commands.ItemsSource = new[]
         {
             Group("ROM", Command(TClient("desk_menu_add_rom", "Add ROM…"), () => AddGames(false)), Replace(), RomOut(),
@@ -110,6 +132,7 @@ public sealed partial class MainWindow
                 Command(TClient("desk_menu_sync_gba", "Sync GBA menus…"), SyncMenu, true),
                 Command(TClient("desk_menu_change_bg", "Change LK background…"), ChooseBackground),
                 Command(TClient("desk_menu_choose_font", "Choose GB / MIX font…"), ChooseFont)),
+            Group(helpHeader, checkUpdateItem, autoUpdateItem, new Separator(), openGithubItem),
         };
         Games.ContextMenu = new ContextMenu
         {

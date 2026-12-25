@@ -3,62 +3,67 @@
              x:Class="ChisFlashWaterClient.AndroidApp.Views.MainView">
   <Grid>
     <Grid RowDefinitions="Auto,Auto,*,Auto">
-      <!-- 顶部栏 -->
+      <!-- Top Bar -->
       <Border Grid.Row="0" Background="#006951" Padding="14,10">
         <Grid ColumnDefinitions="*,Auto">
           <StackPanel>
             <TextBlock Text="ChisFlash Water" FontSize="17" FontWeight="SemiBold" Foreground="White" />
-            <TextBlock x:Name="TopSubtitle" Text="2.046 r47 · Android ARM64" FontSize="11" Foreground="#D4F2E8" />
+            <TextBlock x:Name="TopSubtitle" Text="2.046 r48 · Android ARM64" FontSize="11" Foreground="#D4F2E8" />
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <Button x:Name="BtnUpdateBadge" IsVisible="False" Content="Update" FontSize="11" FontWeight="SemiBold"
+                    Padding="8,3" CornerRadius="10" Background="#D97706" Foreground="White" BorderThickness="0" />
             <Border CornerRadius="10" Padding="8,3" Background="#1F8A70">
-              <TextBlock x:Name="ConnBadge" Text="离线" FontSize="11" FontWeight="SemiBold" Foreground="White" />
+              <TextBlock x:Name="ConnBadge" Text="Offline" FontSize="11" FontWeight="SemiBold" Foreground="White" />
             </Border>
           </StackPanel>
         </Grid>
       </Border>
 
-      <!-- 全局任务进度条（仅运行中显示） -->
+      <!-- Global Progress Bar -->
       <Border Grid.Row="1" x:Name="ProgressHost" IsVisible="False" Background="#E6F4F0" Padding="14,8" BorderThickness="0,0,0,1" BorderBrush="#9ED4C3">
         <StackPanel Spacing="4">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBlock x:Name="ProgressStageText" Text="处理中…" FontSize="12" FontWeight="SemiBold" Foreground="#004D3B" TextTrimming="CharacterEllipsis" />
-            <Button Grid.Column="1" x:Name="BtnCancelOp" Content="取消" Padding="8,2" FontSize="11" />
+            <TextBlock x:Name="ProgressStageText" Text="Working…" FontSize="12" FontWeight="SemiBold" Foreground="#004D3B" TextTrimming="CharacterEllipsis" />
+            <Button Grid.Column="1" x:Name="BtnCancelOp" Content="Cancel" Padding="8,2" FontSize="11" />
           </Grid>
           <ProgressBar x:Name="ProgressBarMain" Minimum="0" Maximum="100" Height="6" Foreground="#006951" />
           <TextBlock x:Name="ProgressDetailText" Text="" FontSize="11" Foreground="#005A45" />
         </StackPanel>
       </Border>
 
-      <!-- 内容区：4 个 Tab -->
+      <!-- 4-Tab Content -->
       <ScrollViewer Grid.Row="2" Padding="12">
         <StackPanel Spacing="12">
 
-          <!-- Tab 0: 卡带与完整烧录 -->
+          <!-- Tab 0: Cart & Burn -->
           <StackPanel x:Name="TabCart" Spacing="12">
-            <!-- 连接与识别 -->
             <Border Classes="card">
               <StackPanel Spacing="9">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                   <StackPanel>
-                    <TextBlock x:Name="DeviceTitle" Text="未连接 USB 烧录器" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                    <TextBlock x:Name="DeviceHint" Text="用 OTG 线插入烧录器后点击刷新/授权" FontSize="11" Opacity="0.72" TextWrapping="Wrap" />
+                    <TextBlock x:Name="DeviceTitle" Text="No USB programmer connected" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="DeviceHint" Text="Connect a programmer via OTG and tap Refresh / Auth" FontSize="11" Opacity="0.72" TextWrapping="Wrap" />
                   </StackPanel>
-                  <Button Grid.Column="1" x:Name="BtnRefreshUsb" Content="刷新/授权" Classes="subtle" VerticalAlignment="Center" />
+                  <Button Grid.Column="1" x:Name="BtnRefreshUsb" Content="Refresh / Auth" Classes="subtle" VerticalAlignment="Center" />
                 </Grid>
 
-                <ComboBox x:Name="DevicePicker" HorizontalAlignment="Stretch" PlaceholderText="选择烧录器端口" />
+                <ComboBox x:Name="DevicePicker" HorizontalAlignment="Stretch" PlaceholderText="Select programmer port" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <ComboBox x:Name="ProgrammerPicker" HorizontalAlignment="Stretch" PlaceholderText="Programmer model" />
+                  <Button Grid.Column="1" x:Name="BtnBootGbLink" Content="Boot GB-Link" Classes="subtle" IsVisible="False" />
+                </Grid>
 
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                   <ComboBox x:Name="ModePicker" SelectedIndex="0" Width="106">
                     <ComboBoxItem Content="GBA" />
                     <ComboBoxItem Content="GB / GBC" />
                   </ComboBox>
-                  <ComboBox Grid.Column="1" x:Name="ProfilePicker" HorizontalAlignment="Stretch" PlaceholderText="卡型配置" />
+                  <ComboBox Grid.Column="1" x:Name="ProfilePicker" HorizontalAlignment="Stretch" PlaceholderText="Cartridge profile" />
                 </Grid>
 
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                  <Button x:Name="BtnAnalyzeCart" Content="分析卡带" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,8" />
+                  <Button x:Name="BtnAnalyzeCart" Content="Analyze Cart" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,8" />
                   <ComboBox Grid.Column="1" x:Name="CapacityPicker" Width="96" SelectedIndex="2">
                     <ComboBoxItem Content="32 MiB" />
                     <ComboBoxItem Content="64 MiB" />
@@ -67,232 +72,244 @@
                     <ComboBoxItem Content="512 MiB" />
                     <ComboBoxItem Content="640 MiB" />
                   </ComboBox>
-                  <Button Grid.Column="2" x:Name="BtnMaintain" Content="维护…" Classes="subtle" VerticalAlignment="Stretch" />
+                  <Button Grid.Column="2" x:Name="BtnMaintain" Content="Tools…" Classes="subtle" VerticalAlignment="Stretch" />
                 </Grid>
 
                 <Border CornerRadius="8" Padding="10,8" Background="{DynamicResource SystemControlBackgroundBaseLowBrush}">
-                  <TextBlock x:Name="CartInfoText" Text="卡带信息：离线模式（可提前排好 ROM 与封面，接上实卡即可烧录）" FontSize="12" TextWrapping="Wrap" />
+                  <TextBlock x:Name="CartInfoText" Text="Cartridge info: Offline mode (queue ROMs and covers now, flash when connected)" FontSize="12" TextWrapping="Wrap" />
                 </Border>
 
-                <!-- 菜单首屏实时预览 -->
+                <!-- Menu Preview -->
                 <Border x:Name="PreviewCard" IsVisible="False" CornerRadius="10" Padding="8" Background="#11161C" BorderBrush="#33FFFFFF" BorderThickness="1">
                   <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
                     <Image x:Name="MenuPreviewImage" Width="144" Height="96" Stretch="Uniform" />
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
-                      <TextBlock x:Name="PreviewTitleText" Text="菜单首屏预览" FontSize="12" FontWeight="SemiBold" Foreground="White" />
-                      <TextBlock x:Name="PreviewHintText" Text="点下方游戏行可切换预览并编辑标题/补丁/存档" FontSize="11" Foreground="#C8D2DC" TextWrapping="Wrap" />
-                      <Button x:Name="BtnChooseMenuQuick" Content="选择/更换菜单" Classes="subtle" />
+                      <TextBlock x:Name="PreviewTitleText" Text="Menu Screen Preview" FontSize="12" FontWeight="SemiBold" Foreground="White" />
+                      <TextBlock x:Name="PreviewHintText" Text="Tap a game row below to preview and edit title, patches or save" FontSize="11" Foreground="#C8D2DC" TextWrapping="Wrap" />
+                      <Button x:Name="BtnChooseMenuQuick" Content="Choose / Change Menu" Classes="subtle" />
                     </StackPanel>
                   </Grid>
                 </Border>
               </StackPanel>
             </Border>
 
-            <!-- 游戏队列与容量红框 -->
+            <!-- Workspace Queue -->
             <Border Classes="card">
               <StackPanel Spacing="9">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBlock Text="工作区队列" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
-                  <TextBlock Grid.Column="1" x:Name="QueueCapText" Text="0 款 · 0 / 128 MiB" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  <TextBlock x:Name="LblQueueTitle" Text="Workspace Queue" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  <TextBlock Grid.Column="1" x:Name="QueueCapText" Text="0 games · 0 / 128 MiB" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </Grid>
 
                 <StackPanel x:Name="QueueHost" Spacing="7" />
 
-                <TextBlock x:Name="QueueEmptyText" Text="工作区为空。点「+ 扫库」递归扫描手机 ROM 文件夹并多选添加，或「+ 单文件」选取 ROM/ZIP。" FontSize="12" Opacity="0.65" TextWrapping="Wrap" />
+                <TextBlock x:Name="QueueEmptyText" Text="Workspace is empty. Tap + Scan Dir to pick from a ROM folder, or + File for a single ROM/ZIP." FontSize="12" Opacity="0.65" TextWrapping="Wrap" />
 
                 <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
-                  <Button x:Name="BtnScanRomDir" Content="+ 扫库" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="1" x:Name="BtnPickSingleRom" Content="+ 单文件" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="2" x:Name="BtnChooseMenu" Content="选菜单" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button x:Name="BtnScanRomDir" Content="+ Scan Dir" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="1" x:Name="BtnPickSingleRom" Content="+ File" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="2" x:Name="BtnChooseMenu" Content="Menu" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                 </Grid>
 
-                <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="6">
-                  <Button x:Name="BtnMatchCovers" Content="一键匹配封面" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="1" x:Name="BtnManageCovers" Content="封面管理…" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="2" x:Name="BtnClearQueue" Content="清空" Classes="subtle" />
+                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
+                  <Button x:Name="BtnMatchCovers" Content="Match Covers" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="1" x:Name="BtnManageCovers" Content="Covers…" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="2" x:Name="BtnSyncGbaMenu" Content="Sync GBA Menus…" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                 </Grid>
+                <Button x:Name="BtnClearQueue" Content="Clear" Classes="subtle" HorizontalAlignment="Right" />
 
                 <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                  <Button x:Name="BtnExportImage" Content="导出镜像" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,9" />
-                  <Button Grid.Column="1" x:Name="BtnStartBurn" Content="开始烧录" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,9" />
+                  <Button x:Name="BtnExportImage" Content="Export Image" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,9" />
+                  <Button Grid.Column="1" x:Name="BtnStartBurn" Content="Start Burn" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,9" />
                 </Grid>
               </StackPanel>
             </Border>
           </StackPanel>
 
-          <!-- Tab 1: 存档互通 -->
+          <!-- Tab 1: Saves -->
           <StackPanel x:Name="TabSaves" Spacing="12" IsVisible="False">
             <Border Classes="card">
               <StackPanel Spacing="9">
-                <TextBlock Text="实卡 ↔ 手机模拟器存档互通" FontSize="15" FontWeight="SemiBold" />
-                <TextBlock Text="授权一次 mGBA / Pizza Boy / RetroArch 存档目录，即可直接导出与点选写回；写入带 RTC 尾标的 .sav 时支持三选一校时确认。" FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
-                <TextBlock x:Name="SaveDirText" Text="存档目录：尚未授权（未授权时使用系统文件保存器）" FontSize="12" TextWrapping="Wrap" />
+                <TextBlock x:Name="LblSaveHeader" Text="Cartridge ↔ Emulator Save Sync" FontSize="15" FontWeight="SemiBold" />
+                <TextBlock x:Name="LblSaveDesc" Text="Grant access to your mGBA / Pizza Boy / RetroArch save folder once to export and restore saves directly. Saves with RTC footers prompt for clock sync." FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
+                <TextBlock x:Name="SaveDirText" Text="Save folder: Not granted (uses system Save dialog)" FontSize="12" TextWrapping="Wrap" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <Button x:Name="BtnPickSaveDir" Content="授权手机存档目录" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="1" x:Name="BtnRefreshSaveDir" Content="刷新" Classes="subtle" />
+                  <Button x:Name="BtnPickSaveDir" Content="Grant Save Folder" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="1" x:Name="BtnRefreshSaveDir" Content="Refresh" Classes="subtle" />
                 </Grid>
               </StackPanel>
             </Border>
 
             <Border Classes="card">
               <StackPanel Spacing="9">
-                <TextBlock Text="目标游戏存档操作" FontSize="14" FontWeight="SemiBold" />
-                <ComboBox x:Name="SaveGamePicker" HorizontalAlignment="Stretch" PlaceholderText="先分析卡带以列出卡内游戏" />
+                <TextBlock x:Name="LblSaveTargetTitle" Text="Selected Game Save" FontSize="14" FontWeight="SemiBold" />
+                <ComboBox x:Name="SaveGamePicker" HorizontalAlignment="Stretch" PlaceholderText="Analyze a cartridge to list installed games" />
                 <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="8">
-                  <Button x:Name="BtnExportSave" Content="导出存档" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="1" x:Name="BtnImportSave" Content="选文件写回" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="2" x:Name="BtnClearSave" Content="清除" Classes="danger" />
+                  <Button x:Name="BtnExportSave" Content="Export Save" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="1" x:Name="BtnImportSave" Content="Import File" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="2" x:Name="BtnClearSave" Content="Clear" Classes="danger" />
                 </Grid>
-                <TextBlock x:Name="SaveStatusText" Text="提示：正版 GBA/GBC、CHDR、MBC5 固定槽与 MIX 合卡均直接走桌面端同一存档通道。" FontSize="11" Opacity="0.72" TextWrapping="Wrap" />
+                <TextBlock x:Name="SaveStatusText" Text="Official GBA/GBC, CHDR, MBC5 fixed-slot and MIX carts all use the shared desktop save pipeline." FontSize="11" Opacity="0.72" TextWrapping="Wrap" />
               </StackPanel>
             </Border>
 
             <Border Classes="card">
               <StackPanel Spacing="8">
-                <TextBlock Text="已授权目录中的 .sav / .json 文件" FontSize="14" FontWeight="SemiBold" />
+                <TextBlock x:Name="LblSaveFilesTitle" Text="Files in Granted Folder (.sav / .json)" FontSize="14" FontWeight="SemiBold" />
                 <StackPanel x:Name="SaveFilesHost" Spacing="6" />
-                <TextBlock x:Name="SaveFilesEmptyText" Text="授权目录后自动列出存档文件，点选即可写回当前选中的游戏。" FontSize="12" Opacity="0.65" TextWrapping="Wrap" />
+                <TextBlock x:Name="SaveFilesEmptyText" Text="Save files appear here after granting a folder. Tap Write to restore to the selected game." FontSize="12" Opacity="0.65" TextWrapping="Wrap" />
               </StackPanel>
             </Border>
           </StackPanel>
 
-          <!-- Tab 2: 外设工具（口袋相机 + RTC + 陀螺仪 + 震感库） -->
+          <!-- Tab 2: Tools (Pocket Camera + RTC + Gyro + Haptics) -->
           <StackPanel x:Name="TabPeripherals" Spacing="12" IsVisible="False">
-            <!-- Game Boy 口袋相机 -->
             <Border Classes="card">
               <StackPanel Spacing="9">
                 <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Text="Game Boy 口袋相机（MAC-GBD）" FontSize="15" FontWeight="SemiBold" />
-                  <TextBlock Grid.Column="1" x:Name="CamCountText" Text="未加载相册" FontSize="11" Opacity="0.72" VerticalAlignment="Center" />
+                  <TextBlock x:Name="LblCamTitle" Text="Game Boy Pocket Camera (MAC-GBD)" FontSize="15" FontWeight="SemiBold" />
+                  <TextBlock Grid.Column="1" x:Name="CamCountText" Text="No album loaded" FontSize="11" Opacity="0.72" VerticalAlignment="Center" />
                 </Grid>
 
                 <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="5">
-                  <Button x:Name="BtnCamRead" Content="读卡" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="1" x:Name="BtnCamOpenSav" Content="开 .sav" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="2" x:Name="BtnCamSaveSav" Content="存 .sav" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="3" x:Name="BtnCamWrite" Content="写回卡" Classes="danger" FontSize="12" Padding="4,5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button x:Name="BtnCamRead" Content="Read" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="1" x:Name="BtnCamOpenSav" Content="Open .sav" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="2" x:Name="BtnCamSaveSav" Content="Save .sav" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="3" x:Name="BtnCamWrite" Content="Write" Classes="danger" FontSize="12" Padding="4,5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                 </Grid>
 
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                   <ComboBox x:Name="CamPalettePicker" HorizontalAlignment="Stretch" SelectedIndex="3" />
-                  <CheckBox Grid.Column="1" x:Name="CamShowDeleted" Content="显示已删" IsChecked="True" />
+                  <CheckBox Grid.Column="1" x:Name="CamShowDeleted" Content="Deleted" IsChecked="True" />
                 </Grid>
 
                 <Border CornerRadius="8" Background="#14181E" Padding="8" MinHeight="180">
                   <StackPanel Spacing="6" HorizontalAlignment="Center">
                     <Image x:Name="CamPreviewImage" Width="256" Height="224" Stretch="Uniform" />
-                    <TextBlock x:Name="CamCaptionText" Text="可离线打开 128 KiB .sav 或连接口袋相机实卡读取" FontSize="11" Foreground="#CBD5E1" HorizontalAlignment="Center" TextWrapping="Wrap" />
+                    <TextBlock x:Name="CamCaptionText" Text="Open a 128 KiB .sav offline or read from a Pocket Camera cart" FontSize="11" Foreground="#CBD5E1" HorizontalAlignment="Center" TextWrapping="Wrap" />
                   </StackPanel>
                 </Border>
 
                 <Grid ColumnDefinitions="Auto,Auto,*,*,Auto" ColumnSpacing="5">
                   <Button x:Name="BtnCamRotL" Content="↺" Classes="subtle" />
                   <Button Grid.Column="1" x:Name="BtnCamRotR" Content="↻" Classes="subtle" />
-                  <Button Grid.Column="2" x:Name="BtnCamExportPng" Content="导出 PNG" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="3" x:Name="BtnCamExportAll" Content="全导出" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="4" x:Name="BtnCamRestore" Content="恢复" Classes="subtle" />
+                  <Button Grid.Column="2" x:Name="BtnCamExportPng" Content="Export PNG" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="3" x:Name="BtnCamExportAll" Content="Export All" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="4" x:Name="BtnCamRestore" Content="Restore" Classes="subtle" />
                 </Grid>
-                <Button x:Name="BtnCamImportImg" Content="选手机照片抖动导入当前槽位" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                <Button x:Name="BtnCamImportImg" Content="Import Phone Photo to Current Slot" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
 
-                <!-- 缩略图流 -->
                 <WrapPanel x:Name="CamThumbsHost" />
 
-                <!-- 碳酸钙 / LK 实时取景折叠区 -->
-                <Expander Header="实时取景（碳酸钙 / LK 模式）" HorizontalAlignment="Stretch">
+                <Expander x:Name="ExpCamLive" Header="Live View (Carbonate / LK Mode)" HorizontalAlignment="Stretch">
                   <StackPanel Spacing="8" Margin="0,6,0,0">
                     <Border CornerRadius="8" Background="#14181E" Padding="6" MinHeight="120">
                       <Image x:Name="CamLiveImage" Width="224" Height="196" Stretch="Uniform" HorizontalAlignment="Center" />
                     </Border>
-                    <TextBlock x:Name="CamExposureText" Text="曝光：—" FontSize="11" FontFamily="monospace" />
-                    <Grid ColumnDefinitions="64,*" ColumnSpacing="8">
-                      <TextBlock x:Name="CamBrightLabel" Text="亮度 10" FontSize="11" VerticalAlignment="Center" />
+                    <TextBlock x:Name="CamExposureText" Text="Exposure: —" FontSize="11" FontFamily="monospace" />
+                    <Grid ColumnDefinitions="72,*" ColumnSpacing="8">
+                      <TextBlock x:Name="CamBrightLabel" Text="Bright 10" FontSize="11" VerticalAlignment="Center" />
                       <Slider Grid.Column="1" x:Name="CamBrightSlider" Minimum="1" Maximum="16" Value="10" TickFrequency="1" IsSnapToTickEnabled="True" />
                     </Grid>
-                    <Grid ColumnDefinitions="64,*" ColumnSpacing="8">
-                      <TextBlock x:Name="CamContrastLabel" Text="对比 8" FontSize="11" VerticalAlignment="Center" />
+                    <Grid ColumnDefinitions="72,*" ColumnSpacing="8">
+                      <TextBlock x:Name="CamContrastLabel" Text="Contrast 8" FontSize="11" VerticalAlignment="Center" />
                       <Slider Grid.Column="1" x:Name="CamContrastSlider" Minimum="1" Maximum="16" Value="8" TickFrequency="1" IsSnapToTickEnabled="True" />
                     </Grid>
-                    <CheckBox x:Name="CamSharpen" Content="锐化" IsChecked="True" />
+                    <CheckBox x:Name="CamSharpen" Content="Sharpen" IsChecked="True" />
                     <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
-                      <Button x:Name="BtnCamCaptureOnce" Content="拍一张" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                      <Button Grid.Column="1" x:Name="BtnCamStream" Content="连续取景" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                      <Button x:Name="BtnCamCaptureOnce" Content="Capture" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                      <Button Grid.Column="1" x:Name="BtnCamStream" Content="Live Stream" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                     </Grid>
                     <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
-                      <Button x:Name="BtnCamSaveFrame" Content="保存帧 PNG" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                      <Button Grid.Column="1" x:Name="BtnCamStoreFrame" Content="存入相册" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                      <Button x:Name="BtnCamSaveFrame" Content="Save Frame" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                      <Button Grid.Column="1" x:Name="BtnCamStoreFrame" Content="Store to Album" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                     </Grid>
                   </StackPanel>
                 </Expander>
               </StackPanel>
             </Border>
 
-            <!-- RTC 校时与虚拟时钟测速 -->
+            <!-- RTC -->
             <Border Classes="card">
               <StackPanel Spacing="9">
-                <TextBlock Text="RTC 实时时钟与 1.1V 虚拟时钟测速" FontSize="15" FontWeight="SemiBold" />
-                <TextBlock x:Name="RtcPhoneText" Text="手机当前时间：--" FontSize="12" FontFamily="monospace" />
-                <TextBlock x:Name="RtcCartText" Text="卡带时间：未读取" FontSize="12" FontFamily="monospace" TextWrapping="Wrap" />
+                <TextBlock x:Name="LblRtcTitle" Text="RTC Clock &amp; 1.1V Virtual Speed Probe" FontSize="15" FontWeight="SemiBold" />
+                <TextBlock x:Name="RtcPhoneText" Text="Phone time: --" FontSize="12" FontFamily="monospace" />
+                <TextBlock x:Name="RtcCartText" Text="Cart time: Not read" FontSize="12" FontFamily="monospace" TextWrapping="Wrap" />
                 <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
-                  <Button x:Name="BtnReadRtc" Content="读取" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="1" x:Name="BtnMeasureRtc" Content="测速" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="2" x:Name="BtnSyncRtc" Content="同步时间" Classes="primary" FontSize="12" Padding="4,5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button x:Name="BtnReadRtc" Content="Read" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="1" x:Name="BtnMeasureRtc" Content="Measure" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="2" x:Name="BtnSyncRtc" Content="Sync Time" Classes="primary" FontSize="12" Padding="4,5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                 </Grid>
+                <Button x:Name="BtnRtcOffset" Content="Offset from .sav" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
               </StackPanel>
             </Border>
 
-            <!-- 1.2L 六轴陀螺仪、倾斜与震感库 -->
+            <!-- Gyro / Tilt & Haptics -->
             <Border Classes="card">
               <StackPanel Spacing="9">
-                <TextBlock Text="1.2L 六轴陀螺仪 / 倾斜 &amp; 震感库" FontSize="15" FontWeight="SemiBold" />
-                <TextBlock x:Name="GyroText" Text="等待读取（需连接 1.2L / 1.2V 卡带）" FontSize="12" TextWrapping="Wrap" />
-                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                  <Button x:Name="BtnReadGyro" Content="读陀螺仪" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="1" x:Name="BtnReadTilt" Content="读倾斜" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                <TextBlock x:Name="LblGyroTitle" Text="1.2L Gyro / Tilt &amp; Haptic Bank" FontSize="15" FontWeight="SemiBold" />
+                <TextBlock x:Name="GyroText" Text="Waiting (requires a 1.2L / 1.2V cartridge)" FontSize="12" TextWrapping="Wrap" />
+                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
+                  <Button x:Name="BtnReadGyro" Content="Read Gyro" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="1" x:Name="BtnReadTilt" Content="Read Tilt" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="2" x:Name="BtnMonitorGyro" Content="Live Monitor" Classes="primary" FontSize="12" Padding="4,5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                 </Grid>
-                <TextBlock x:Name="HapticsText" Text="震感库：未查询" FontSize="12" TextWrapping="Wrap" />
+                <TextBlock x:Name="HapticsText" Text="Haptic bank: Not queried" FontSize="12" TextWrapping="Wrap" />
                 <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                  <Button x:Name="BtnQueryHaptics" Content="查询震感库" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="1" x:Name="BtnWriteHaptics" Content="选文件写入震感库" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button x:Name="BtnQueryHaptics" Content="Query Bank" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="1" x:Name="BtnWriteHaptics" Content="Write JSON Bank" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                 </Grid>
               </StackPanel>
             </Border>
           </StackPanel>
 
-          <!-- Tab 3: 设置与日志 -->
+          <!-- Tab 3: Settings & Log -->
           <StackPanel x:Name="TabSettings" Spacing="12" IsVisible="False">
             <Border Classes="card">
               <StackPanel Spacing="10">
-                <TextBlock Text="通用设置" FontSize="15" FontWeight="SemiBold" />
+                <TextBlock x:Name="LblSettingsTitle" Text="General Settings" FontSize="15" FontWeight="SemiBold" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBlock Text="界面语言" VerticalAlignment="Center" FontSize="13" />
+                  <TextBlock x:Name="LblLanguage" Text="Language" VerticalAlignment="Center" FontSize="13" />
                   <ComboBox Grid.Column="1" x:Name="LangPicker" Width="140" />
                 </Grid>
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBlock Text="在线封面源" VerticalAlignment="Center" FontSize="13" />
-                  <Button Grid.Column="1" x:Name="BtnCoverSource" Content="CDN 加速" Classes="subtle" />
+                  <TextBlock x:Name="LblTheme" Text="Theme" VerticalAlignment="Center" FontSize="13" />
+                  <ComboBox Grid.Column="1" x:Name="ThemePicker" Width="140" />
                 </Grid>
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBlock Text="GBA 默认启用 WAITCNT 补丁" VerticalAlignment="Center" FontSize="13" />
+                  <TextBlock x:Name="LblCoverSource" Text="Online Cover Source" VerticalAlignment="Center" FontSize="13" />
+                  <Button Grid.Column="1" x:Name="BtnCoverSource" Content="CDN" Classes="subtle" />
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBlock x:Name="LblWaitcnt" Text="Enable WAITCNT patch by default (GBA)" VerticalAlignment="Center" FontSize="13" TextWrapping="Wrap" />
                   <CheckBox Grid.Column="1" x:Name="ChkWaitcnt" />
                 </Grid>
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBlock Text="低电量 OTG 防烧卡提醒（&lt;20%）" VerticalAlignment="Center" FontSize="13" />
+                  <TextBlock x:Name="LblLowBatt" Text="Low battery warning (&lt;20%)" VerticalAlignment="Center" FontSize="13" TextWrapping="Wrap" />
                   <CheckBox Grid.Column="1" x:Name="ChkLowBatt" IsChecked="True" />
                 </Grid>
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBlock x:Name="FontPathText" Text="GB/MIX 字体：内置默认" VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" />
-                  <Button Grid.Column="1" x:Name="BtnPickFont" Content="导入字体" Classes="subtle" />
+                  <TextBlock x:Name="FontPathText" Text="GB/MIX Font: Built-in default" VerticalAlignment="Center" FontSize="12" TextTrimming="CharacterEllipsis" />
+                  <Button Grid.Column="1" x:Name="BtnPickFont" Content="Import Font" Classes="subtle" />
                 </Grid>
-                <TextBlock x:Name="RomDirText" Text="ROM 扫描目录：尚未授权" FontSize="12" TextWrapping="Wrap" Opacity="0.78" />
-                <Button x:Name="BtnClearCache" Content="清理 SAF 临时缓存" Classes="subtle" HorizontalAlignment="Left" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBlock x:Name="LblAutoUpdate" Text="Check for updates on startup" VerticalAlignment="Center" FontSize="13" TextWrapping="Wrap" />
+                  <CheckBox Grid.Column="1" x:Name="ChkAutoUpdate" IsChecked="True" />
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBlock x:Name="VersionInfoText" Text="Current version: 2.046 r47" VerticalAlignment="Center" FontSize="12" Opacity="0.8" TextTrimming="CharacterEllipsis" />
+                  <Button Grid.Column="1" x:Name="BtnCheckUpdate" Content="Check for Updates" Classes="subtle" />
+                </Grid>
+                <TextBlock x:Name="RomDirText" Text="ROM scan folder: Not granted" FontSize="12" TextWrapping="Wrap" Opacity="0.78" />
+                <Button x:Name="BtnClearCache" Content="Clear SAF Cache" Classes="subtle" HorizontalAlignment="Left" />
               </StackPanel>
             </Border>
 
             <Border Classes="card">
               <StackPanel Spacing="8">
                 <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock Text="运行日志" FontSize="14" FontWeight="SemiBold" />
-                  <Button Grid.Column="1" x:Name="BtnClearLog" Content="清空" Classes="subtle" />
+                  <TextBlock x:Name="LblLogTitle" Text="Activity Log" FontSize="14" FontWeight="SemiBold" />
+                  <Button Grid.Column="1" x:Name="BtnClearLog" Content="Clear" Classes="subtle" />
                 </Grid>
                 <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="240" FontSize="11" FontFamily="monospace" />
               </StackPanel>
@@ -302,18 +319,18 @@
         </StackPanel>
       </ScrollViewer>
 
-      <!-- 底部 4 Tab 导航栏 -->
+      <!-- Bottom Navigation -->
       <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" Background="{DynamicResource SystemControlBackgroundAltHighBrush}" Padding="6,6">
         <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="4">
-          <Button x:Name="NavCart" Content="卡带" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,10" />
-          <Button Grid.Column="1" x:Name="NavSaves" Content="存档" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,10" />
-          <Button Grid.Column="2" x:Name="NavPeripherals" Content="外设" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,10" />
-          <Button Grid.Column="3" x:Name="NavSettings" Content="设置" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,10" />
+          <Button x:Name="NavCart" Content="Cart" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,10" />
+          <Button Grid.Column="1" x:Name="NavSaves" Content="Saves" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,10" />
+          <Button Grid.Column="2" x:Name="NavPeripherals" Content="Tools" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,10" />
+          <Button Grid.Column="3" x:Name="NavSettings" Content="Settings" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,10" />
         </Grid>
       </Border>
     </Grid>
 
-    <!-- 统一内嵌模态弹窗层 -->
+    <!-- Shared Modal Overlay -->
     <Border x:Name="ModalOverlay" IsVisible="False" Background="#88000000" Padding="14">
       <Border MaxWidth="520" MaxHeight="680" HorizontalAlignment="Stretch" VerticalAlignment="Center"
               CornerRadius="16" Background="{DynamicResource SystemControlBackgroundAltHighBrush}"

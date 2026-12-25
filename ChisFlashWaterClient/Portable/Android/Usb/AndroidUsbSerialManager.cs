@@ -3,6 +3,7 @@ using Android.Content;
 using Android.Hardware.Usb;
 using Android.OS;
 using ChisFlashWaterClient.Programmers;
+using ChisFlashWaterClient.Services;
 
 namespace ChisFlashWaterClient.AndroidApp.Usb;
 
@@ -87,14 +88,23 @@ internal static class AndroidUsbSerialManager
                         if (module is not null) { id = miId; break; }
                     }
                 }
-                if (module is null) continue;
+                if (module is null)
+                {
+                    bool isCh340 = device.VendorId == 0x1A86 && device.ProductId == 0x7523;
+                    bool hasComm = false;
+                    for (int i = 0; i < device.InterfaceCount; i++)
+                    {
+                        if (device.GetInterface(i).InterfaceClass == UsbClass.Comm) { hasComm = true; break; }
+                    }
+                    if (!isCh340 && !hasComm) continue;
+                }
 
                 string portKey = $"USB:{device.DeviceId}";
                 DeviceMap[portKey] = device;
                 result.Add(new AndroidUsbPortEntry(
                     portKey,
                     id,
-                    product.Length > 0 ? product : module.DisplayName(id),
+                    product.Length > 0 ? product : module?.DisplayName(id) ?? LocalizedText.T("mobile", "usb_generic_serial", "USB serial device (select model)"),
                     module,
                     usbManager.HasPermission(device),
                     device));
@@ -137,11 +147,11 @@ internal static class AndroidUsbSerialManager
 
     private static ISerialLink CreateLink(string portName)
     {
-        if (usbManager is null) throw new InvalidOperationException("USB 管理器未初始化。");
+        if (usbManager is null) throw new InvalidOperationException(LocalizedText.T("mobile", "usb_mgr_not_init", "USB manager is not initialized."));
         lock (Sync)
         {
             if (!DeviceMap.TryGetValue(portName, out var device))
-                throw new IOException($"未找到已连接的 USB 烧录器：{portName}");
+                throw new IOException(LocalizedText.Tf("mobile", "usb_device_missing", "Connected USB programmer not found: {0}", portName));
             return new AndroidUsbSerialLink(portName, usbManager, device);
         }
     }

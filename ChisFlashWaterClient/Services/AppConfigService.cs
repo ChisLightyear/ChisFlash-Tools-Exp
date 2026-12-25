@@ -181,4 +181,43 @@ public static class AppConfigService
         document.Save(ConfigPath);
     }
 
+    public static string? LoadAndroidRomTreeUri()
+    {
+        string value = IniDocument.Load(ConfigPath).Get("mobile", "rom_tree_uri", string.Empty);
+        return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    public static void SaveAndroidRomTreeUri(string? uri)
+    {
+        var document = IniDocument.Load(ConfigPath);
+        document.Set("mobile", "rom_tree_uri", uri ?? string.Empty);
+        document.Save(ConfigPath);
+    }
+
+    public static string? LoadAndroidSaveTreeUri()
+    {
+        string value = IniDocument.Load(ConfigPath).Get("mobile", "save_tree_uri", string.Empty);
+        return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    public static void SaveAndroidSaveTreeUri(string? uri)
+    {
+        var document = IniDocument.Load(ConfigPath);
+        document.Set("mobile", "save_tree_uri", uri ?? string.Empty);
+        document.Save(ConfigPath);
+    }
+
+    public static string LoadAndroidThemeMode()
+    {
+        string value = IniDocument.Load(ConfigPath).Get("mobile", "theme_mode", "system").Trim().ToLowerInvariant();
+        return value is "light" or "dark" ? value : "system";
+    }
+
+    public static void SaveAndroidThemeMode(string mode)
+    {
+        var document = IniDocument.Load(ConfigPath);
+        document.Set("mobile", "theme_mode", mode is "light" or "dark" ? mode : "system");
+        document.Save(ConfigPath);
+    }
+
 }

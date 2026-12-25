@@ -11,7 +11,7 @@
     <CoreSource Include="$(ClientRoot)Imported/SramPatchService.cs" />
     <CoreSource Include="$(ClientRoot)Services/Gba*PatchService*.cs;$(ClientRoot)Services/WaitcntPatchService.cs" />
     <CoreSource Include="$(ClientRoot)Services/SaveType*.cs;$(ClientRoot)Services/GbaSaveCodeAnalyzer.cs" />
-    <CoreSource Include="$(ClientRoot)Services/AppConfigService.cs;$(ClientRoot)Services/IniDocument.cs;$(ClientRoot)Services/OnlineCoverCatalogService.cs" />
+    <CoreSource Include="$(ClientRoot)Services/AppConfigService.cs;$(ClientRoot)Services/IniDocument.cs;$(ClientRoot)Services/OnlineCoverCatalogService.cs;$(ClientRoot)Services/ClientReleaseUpdate.cs" />
     <CoreSource Include="$(ClientRoot)Services/LanguageService.cs;$(ClientRoot)Services/LocalizedText.cs;$(ClientRoot)Services/UiLanguage.cs" />
 
     <DeviceSource Include="$(ClientRoot)Programmers/*.cs;$(ClientRoot)WaterDeviceProtocol.cs;$(ClientRoot)CartridgeRtcProtocol.cs;$(ClientRoot)CartridgeGyroProtocol.cs;$(ClientRoot)CartridgeHapticsProtocol.cs;$(ClientRoot)CartridgeOfficialSaveProtocol.cs" />

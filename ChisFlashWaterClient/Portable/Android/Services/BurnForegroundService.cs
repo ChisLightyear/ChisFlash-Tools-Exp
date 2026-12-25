@@ -2,6 +2,7 @@ using Android.App;
 using Android.Content;
 using Android.Content.PM;
 using Android.OS;
+using ChisFlashWaterClient.Services;
 
 namespace ChisFlashWaterClient.AndroidApp.Services;
 
@@ -37,7 +38,7 @@ public sealed class BurnForegroundService : Service
         }
 
         string title = intent?.GetStringExtra("title") ?? "ChisFlash Water";
-        string detail = intent?.GetStringExtra("detail") ?? "正在与卡带通信…";
+        string detail = intent?.GetStringExtra("detail") ?? LocalizedText.T("mobile", "fg_default_detail", "Communicating with cartridge…");
         int percent = intent?.GetIntExtra("percent", -1) ?? -1;
 
         var notification = BuildNotification(this, title, detail, percent);
@@ -114,9 +115,11 @@ public sealed class BurnForegroundService : Service
         if (!OperatingSystem.IsAndroidVersionAtLeast(26)) return;
         var nm = (NotificationManager?)context.GetSystemService(NotificationService);
         if (nm?.GetNotificationChannel(ChannelId) is not null) return;
-        var ch = new NotificationChannel(ChannelId, "卡带烧录保活", NotificationImportance.Low)
+        var ch = new NotificationChannel(ChannelId,
+            LocalizedText.T("mobile", "fg_channel_name", "Cartridge Burn Keep-Alive"),
+            NotificationImportance.Low)
         {
-            Description = "烧录与读写存档期间保持 USB 连接不断开",
+            Description = LocalizedText.T("mobile", "fg_channel_desc", "Keeps the USB connection active during burns and save transfers"),
         };
         nm?.CreateNotificationChannel(ch);
     }
@@ -143,7 +146,7 @@ public sealed class BurnForegroundService : Service
             .SetOngoing(true)
             .SetProgress(100, Math.Clamp(percent, 0, 100), percent < 0);
         if (openPending is not null) builder.SetContentIntent(openPending);
-        builder.AddAction(new Notification.Action.Builder(null, "取消", cancelPending).Build());
+        builder.AddAction(new Notification.Action.Builder(null, LocalizedText.T("mobile", "fg_cancel", "Cancel"), cancelPending).Build());
         return builder.Build();
     }
 

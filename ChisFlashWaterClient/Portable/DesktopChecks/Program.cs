@@ -960,6 +960,162 @@ void CheckExternalLocalization(MainWindow mainWindow, string[] checkArgs)
     Check(zhKeys.SequenceEqual(enKeys),
         $"zh_CN.ini 与 en_US.ini 的新增 [client] 键不一致：zh独有=[{string.Join(",", zhKeys.Except(enKeys))}]，en独有=[{string.Join(",", enKeys.Except(zhKeys))}]");
 
+    // 强制校验 Android [mobile] 双语节与零硬编码中文静态门禁
+    var mobileZh = zhDoc.GetEntries("mobile").ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+    var mobileEn = enDoc.GetEntries("mobile").ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+    var mZhKeys = mobileZh.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray();
+    var mEnKeys = mobileEn.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray();
+    Check(mZhKeys.Length >= 100, $"[mobile] 语言键数量异常：{mZhKeys.Length}");
+    Check(mZhKeys.SequenceEqual(mEnKeys),
+        $"zh_CN.ini 与 en_US.ini 的 [mobile] 键不一致：zh独有=[{string.Join(",", mZhKeys.Except(mEnKeys))}]，en独有=[{string.Join(",", mEnKeys.Except(mZhKeys))}]");
+    static bool HasCjk(string text) => text.Any(ch => ch is >= '\u4e00' and <= '\u9fff');
+    var badEnMobile = mobileEn.Where(kv => HasCjk(kv.Value)).Select(kv => kv.Key).ToArray();
+    Check(badEnMobile.Length == 0, $"en_US.ini [mobile] 包含中文：{string.Join(",", badEnMobile)}");
+
+    string androidDir = Path.GetFullPath(Path.Combine(LanguageService.LanguagesDirectory, "..", "Portable", "Android"));
+    if (Directory.Exists(androidDir))
+    {
+        var offending = new List<string>();
+        foreach (string file in Directory.EnumerateFiles(androidDir, "*.*", SearchOption.AllDirectories))
+        {
+            if (file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) ||
+                file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+                continue;
+            string ext = Path.GetExtension(file).ToLowerInvariant();
+            if (ext is not (".cs" or ".axaml")) continue;
+            string text = File.ReadAllText(file);
+            text = System.Text.RegularExpressions.Regex.Replace(text, @"/\*.*?\*/", m => new string('\n', m.Value.Count(c => c == '\n')), System.Text.RegularExpressions.RegexOptions.Singleline);
+            text = System.Text.RegularExpressions.Regex.Replace(text, @"<!--.*?-->", m => new string('\n', m.Value.Count(c => c == '\n')), System.Text.RegularExpressions.RegexOptions.Singleline);
+            string[] lines = text.Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string code = lines[i].Split("//", 2)[0];
+                if (HasCjk(code))
+                    offending.Add($"{Path.GetRelativePath(androidDir, file)}:{i + 1}");
+            }
+        }
+        Check(offending.Count == 0, $"Portable/Android 存在硬编码中文：{string.Join(", ", offending.Take(10))}");
+    }
+
+    // 校验跨平台自动更新版本解析、8 平台资产匹配与桌面端 Help 菜单存在性
+    var v47Tag = ClientReleaseUpdate.ParseVersion("v2.046-r47");
+    var v47Display = ClientReleaseUpdate.ParseVersion("2.046 r47 Beta");
+    var v48Tag = ClientReleaseUpdate.ParseVersion("v2.046-r48");
+    Check(v47Tag == v47Display && v48Tag > v47Tag,
+        $"ClientReleaseUpdate.ParseVersion 异常：tag={v47Tag}, display={v47Display}, next={v48Tag}");
+
+    const string sampleReleases = """
+    [
+      {"tag_name":"v2.046-r49","draft":true,"prerelease":true,"assets":[{"name":"ChisFlash-Water-2.046-r49-Beta-android-arm64.apk"}]},
+      {"tag_name":"v2.046-r48","draft":false,"prerelease":false,"assets":[
+        {"name":"ChisFlash-Water-2.046-r48-Beta-win-x64.zip"},
+        {"name":"ChisFlash-Water-2.046-r48-Beta-win-arm64.zip"},
+        {"name":"ChisFlash-Water-2.046-r48-Beta-linux-x64.tar.gz"},
+        {"name":"ChisFlash-Water-2.046-r48-Beta-linux-arm64.tar.gz"},
+        {"name":"ChisFlash-Water-2.046-r48-Beta-linux-arm.tar.gz"},
+        {"name":"ChisFlash-Water-2.046-r48-Beta-osx-x64.tar.gz"},
+        {"name":"ChisFlash-Water-2.046-r48-Beta-osx-arm64.tar.gz"},
+        {"name":"ChisFlash-Water-2.046-r48-Beta-android-arm64.apk"}
+      ]},
+      {"tag_name":"v2.046-r47","draft":false,"prerelease":false,"assets":[{"name":"ChisFlash-Water-2.046-r47-Beta-win-x64.zip"}]}
+    ]
+    """;
+    using var relDoc = System.Text.Json.JsonDocument.Parse(sampleReleases);
+    string[] expectedSuffixes = ["-win-x64.zip", "-win-arm64.zip", "-linux-x64.tar.gz", "-linux-arm64.tar.gz", "-linux-arm.tar.gz", "-osx-x64.tar.gz", "-osx-arm64.tar.gz", "-android-arm64.apk"];
+    foreach (string suf in expectedSuffixes)
+    {
+        var hit = ClientReleaseUpdate.FindLatest(relDoc.RootElement, suf);
+        Check(hit is not null && hit.Tag == "v2.046-r48" && hit.AssetName.EndsWith(suf, StringComparison.OrdinalIgnoreCase),
+            $"FindLatest 匹配失败：{suf} => {hit}");
+    }
+    var menuControl = mainWindow.FindControl<Menu>("Commands");
+    Check(menuControl is not null && menuControl.Items.Count >= 5,
+        $"桌面端顶部菜单缺少 Help / 帮助 分组：当前计数 {menuControl?.Items.Count ?? 0}");
+
+    // 验证 DesktopUpdateInstaller 的 Windows ZIP 与 Linux/macOS tar.gz 解包及路径安全
+    string updTemp = Path.Combine(Path.GetTempPath(), "chis-upd-check-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(updTemp);
+    try
+    {
+        string fakeExe = Path.Combine(updTemp, "ChisFlash.Desktop.exe");
+        File.WriteAllBytes(fakeExe, [1, 2, 3]);
+
+        // 1) ZIP 更新包
+        byte[] zipBytes;
+        using (var ms = new MemoryStream())
+        {
+            using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, true))
+            {
+                var e1 = zip.CreateEntry("ChisFlash Water/ChisFlash.Desktop.exe");
+                using (var s = e1.Open()) s.Write([9, 8, 7, 6]);
+                var e2 = zip.CreateEntry("ChisFlash Water/Languages/en_US.ini");
+                using (var s = e2.Open()) s.Write("[mobile]\n"u8);
+            }
+            zipBytes = ms.ToArray();
+        }
+        string zipStage = Task.Run(() => DesktopUpdateInstaller.PreparePackageAsync(fakeExe, "ChisFlash-Water-2.046-r48-Beta-win-x64.zip",
+            async (dst, _, ct) => await dst.WriteAsync(zipBytes, ct).ConfigureAwait(false), null, CancellationToken.None)).GetAwaiter().GetResult();
+        Check(File.Exists(Path.Combine(zipStage, "payload", "ChisFlash.Desktop.exe")) &&
+              File.Exists(Path.Combine(zipStage, "payload", "Languages", "en_US.ini")),
+            "ZIP 更新包提取失败");
+
+        // 2) Linux tar.gz 更新包
+        byte[] tarGzBytes;
+        using (var ms = new MemoryStream())
+        {
+            using (var gz = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Fastest, true))
+            using (var tw = new System.Formats.Tar.TarWriter(gz, true))
+            {
+                var te = new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, "ChisFlash Water/ChisFlash.Desktop")
+                {
+                    DataStream = new MemoryStream([4, 5, 6, 7]),
+                };
+                tw.WriteEntry(te);
+                var te2 = new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, "ChisFlash Water/Languages/zh_CN.ini")
+                {
+                    DataStream = new MemoryStream("[mobile]\n"u8.ToArray()),
+                };
+                tw.WriteEntry(te2);
+            }
+            tarGzBytes = ms.ToArray();
+        }
+        string fakeLinux = Path.Combine(updTemp, "ChisFlash.Desktop");
+        File.WriteAllBytes(fakeLinux, [1, 2, 3]);
+        string tarStage = Task.Run(() => DesktopUpdateInstaller.PreparePackageAsync(fakeLinux, "ChisFlash-Water-2.046-r48-Beta-linux-x64.tar.gz",
+            async (dst, _, ct) => await dst.WriteAsync(tarGzBytes, ct).ConfigureAwait(false), null, CancellationToken.None)).GetAwaiter().GetResult();
+        Check(File.Exists(Path.Combine(tarStage, "payload", "ChisFlash.Desktop")) &&
+              File.Exists(Path.Combine(tarStage, "payload", "Languages", "zh_CN.ini")),
+            "tar.gz 更新包提取失败");
+
+        // 3) 非法路径穿越拦截
+        byte[] evilTarGz;
+        using (var ms = new MemoryStream())
+        {
+            using (var gz = new System.IO.Compression.GZipStream(ms, System.IO.Compression.CompressionLevel.Fastest, true))
+            using (var tw = new System.Formats.Tar.TarWriter(gz, true))
+            {
+                var evil = new System.Formats.Tar.PaxTarEntry(System.Formats.Tar.TarEntryType.RegularFile, "../evil.txt")
+                {
+                    DataStream = new MemoryStream([1]),
+                };
+                tw.WriteEntry(evil);
+            }
+            evilTarGz = ms.ToArray();
+        }
+        bool rejected = false;
+        try
+        {
+            Task.Run(() => DesktopUpdateInstaller.PreparePackageAsync(fakeLinux, "ChisFlash-Water-2.046-r48-Beta-linux-x64.tar.gz",
+                async (dst, _, ct) => await dst.WriteAsync(evilTarGz, ct).ConfigureAwait(false), null, CancellationToken.None)).GetAwaiter().GetResult();
+        }
+        catch (InvalidDataException) { rejected = true; }
+        Check(rejected, "tar.gz 非法 ../ 路径穿越未被拦截");
+    }
+    finally
+    {
+        try { Directory.Delete(updTemp, true); } catch { }
+    }
+
     var previous = LocalizedText.CurrentLanguage;
     var languagePicker = mainWindow.FindControl<ComboBox>("Languages")!;
     var previousItem = languagePicker.SelectedItem;

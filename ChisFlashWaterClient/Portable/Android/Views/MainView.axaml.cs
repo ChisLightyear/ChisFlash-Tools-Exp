@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using ChisFlashWaterClient.AndroidApp.Services;
@@ -9,7 +8,6 @@ using ChisFlashWaterClient.Services;
 
 using AvBitmap = Avalonia.Media.Imaging.Bitmap;
 using AvButton = Avalonia.Controls.Button;
-using AvColor = Avalonia.Media.Color;
 
 namespace ChisFlashWaterClient.AndroidApp.Views;
 
@@ -37,7 +35,10 @@ public sealed partial class MainView : UserControl
     private byte[]? pendingSaveBytes;
     private CancellationTokenSource? activeCts;
     private CancellationTokenSource? camCaptureCts;
+    private CancellationTokenSource? sensorMonitorCts;
+    private CancellationTokenSource? autoCoverCts;
     private UiLanguage[] availableLanguages = [];
+    private ChisFlashWaterClient.Programmers.ProgrammerModule? manualProgrammer;
 
     public MainView()
     {
@@ -52,17 +53,19 @@ public sealed partial class MainView : UserControl
         };
 
         InitSettings();
-        InitCamera();
+        LocalizeUi();
         WireEvents();
         SwitchTab(0);
         RefreshProfiles();
         RefreshDevices(requestPermission: false);
         RenderQueue();
         RefreshSaveGameList();
-        AddLog("ChisFlash Water Android 已启动（与桌面端共用完整 Form1 会话引擎）。");
+        AddLog(TM("app_started", "ChisFlash Water Android started (sharing the desktop Form1 session engine)."));
+        if (AppConfigService.LoadClientAutoUpdate())
+            _ = CheckForUpdatesAsync(showUpToDate: false);
 
         clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        clockTimer.Tick += (_, _) => RtcPhoneText.Text = $"手机当前时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}";
+        clockTimer.Tick += (_, _) => RtcPhoneText.Text = TMf("rtc_phone_fmt", "Phone time: {0}", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
         clockTimer.Start();
     }
 
@@ -75,9 +78,11 @@ public sealed partial class MainView : UserControl
 
         BtnCancelOp.Click += (_, _) => activeCts?.Cancel();
 
-        // Tab 0: 卡带与烧录
+        // Tab 0: Cart & Burn
         BtnRefreshUsb.Click += async (_, _) => await RunSafe(RefreshAndAuthorizeUsbAsync);
         DevicePicker.SelectionChanged += (_, _) => OnDeviceSelectionChanged();
+        ProgrammerPicker.SelectionChanged += (_, _) => OnProgrammerSelectionChanged();
+        BtnBootGbLink.Click += async (_, _) => await RunSafe(BootGbLinkAsync);
         ModePicker.SelectionChanged += (_, _) => OnModeChanged();
         ProfilePicker.SelectionChanged += (_, _) => OnProfileChanged();
         CapacityPicker.SelectionChanged += (_, _) => OnCapacityChanged();
@@ -97,46 +102,60 @@ public sealed partial class MainView : UserControl
         };
         BtnMatchCovers.Click += async (_, _) => await RunSafe(() => MatchMissingCoversAsync(includeCleared: true));
         BtnManageCovers.Click += (_, _) => OpenCoverManagerModal();
+        BtnSyncGbaMenu.Click += async (_, _) => await RunSafe(SyncGbaMenusAsync, showProgress: true);
         BtnClearQueue.Click += async (_, _) =>
         {
             if (!session.HasContent) return;
-            bool ok = await ShowConfirmAsync("清空工作区", "将移除当前工作区中的所有项目，是否继续？", destructive: true);
+            bool ok = await ShowConfirmAsync(
+                TM("clear_ws_title", "Clear Workspace"),
+                TM("clear_ws_msg", "Remove all items from the current workspace?"),
+                destructive: true);
             if (!ok) return;
             session.Clear();
             selectedRowIndex = -1;
             RenderQueue();
             RefreshSaveGameList();
-            AddLog("已清空工作区。");
+            AddLog(TM("clear_ws_done", "Workspace cleared."));
         };
         BtnExportImage.Click += async (_, _) => await RunSafe(ExportImageAsync);
         BtnStartBurn.Click += async (_, _) => await RunSafe(BurnAsync);
 
-        // Tab 1: 存档
+        // Tab 1: Saves
         BtnPickSaveDir.Click += (_, _) => App.Activity?.OpenFolderPicker(MainActivity.RequestSaveTreeCode);
         BtnRefreshSaveDir.Click += async (_, _) => { if (saveTreeUri is not null) await RunSafe(() => RefreshSaveDirListAsync(saveTreeUri)); };
         BtnExportSave.Click += async (_, _) => await RunSafe(ExportSelectedSaveAsync);
         BtnImportSave.Click += (_, _) => App.Activity?.OpenDocumentPicker(MainActivity.RequestSaveFileCode, "*/*");
         BtnClearSave.Click += async (_, _) => await RunSafe(ClearSelectedSaveAsync);
 
-        // Tab 2: 外设（口袋相机 + RTC + 陀螺仪/震感）
+        // Tab 2: Tools
         WireCameraEvents();
         BtnReadRtc.Click += async (_, _) => await RunSafe(ReadRtcAsync);
         BtnMeasureRtc.Click += async (_, _) => await RunSafe(MeasureGbaRtcAsync);
         BtnSyncRtc.Click += async (_, _) => await RunSafe(SyncRtcAsync);
+        BtnRtcOffset.Click += (_, _) => App.Activity?.OpenDocumentPicker(MainActivity.RequestRtcOffsetSaveCode, "*/*");
         BtnReadGyro.Click += async (_, _) => await RunSafe(ReadGyroAsync);
         BtnReadTilt.Click += async (_, _) => await RunSafe(ReadTiltAsync);
+        BtnMonitorGyro.Click += (_, _) => ToggleSensorMonitor();
         BtnQueryHaptics.Click += async (_, _) => await RunSafe(QueryHapticsAsync);
         BtnWriteHaptics.Click += (_, _) => App.Activity?.OpenDocumentPicker(MainActivity.RequestHapticBankCode, "*/*");
 
-        // Tab 3: 设置
+        // Tab 3: Settings
         LangPicker.SelectionChanged += (_, _) => OnLanguageChanged();
+        ThemePicker.SelectionChanged += (_, _) => OnThemeChanged();
         BtnCoverSource.Click += (_, _) => CycleCoverSource();
         ChkWaitcnt.IsCheckedChanged += (_, _) => AppConfigService.SaveWaitcntPatchEnabled(ChkWaitcnt.IsChecked == true);
+        ChkAutoUpdate.IsCheckedChanged += (_, _) => AppConfigService.SaveClientAutoUpdate(ChkAutoUpdate.IsChecked == true);
+        BtnCheckUpdate.Click += async (_, _) => await CheckForUpdatesAsync(showUpToDate: true);
+        BtnUpdateBadge.Click += async (_, _) =>
+        {
+            if (availableUpdate is { } pending) await PromptInstallAndroidUpdateAsync(pending);
+            else await CheckForUpdatesAsync(showUpToDate: true);
+        };
         BtnPickFont.Click += (_, _) => App.Activity?.OpenDocumentPicker(MainActivity.RequestFontFileCode, "*/*");
-        BtnClearCache.Click += (_, _) => { App.Activity?.ClearSafCache(); AddLog("已清理 SAF 临时缓存。"); };
+        BtnClearCache.Click += (_, _) => { App.Activity?.ClearSafCache(); AddLog(TM("cache_cleared", "Cleared SAF temporary cache.")); };
         BtnClearLog.Click += (_, _) => { logs.Clear(); LogBox.Text = ""; };
 
-        // 系统事件
+        // System events
         AndroidUsbSerialManager.DevicesChanged += () => Dispatcher.UIThread.Post(() => RefreshDevices(false));
         MainActivity.FolderPicked += (uri, code) => Dispatcher.UIThread.Post(() => OnFolderPicked(uri, code));
         MainActivity.FilePicked += (uri, code) => Dispatcher.UIThread.Post(() => OnFilePicked(uri, code));
@@ -156,13 +175,12 @@ public sealed partial class MainView : UserControl
             LangPicker.SelectedIndex = curLangIdx >= 0 ? curLangIdx : 0;
 
             ChkWaitcnt.IsChecked = AppConfigService.LoadWaitcntPatchEnabled();
-            UpdateCoverSourceButton();
+            ChkAutoUpdate.IsChecked = AppConfigService.LoadClientAutoUpdate();
+            ApplyThemeVariant(AppConfigService.LoadAndroidThemeMode());
+            RestorePersistedDirectories();
             string? savedFont = AppConfigService.LoadGbcFontName();
             if (!string.IsNullOrWhiteSpace(savedFont))
-            {
-                FontPathText.Text = $"GB/MIX 字体：{savedFont}";
                 session.FontPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Fonts", savedFont);
-            }
         }
         finally { updatingUi = false; }
     }
@@ -173,9 +191,11 @@ public sealed partial class MainView : UserControl
         var chosen = availableLanguages[LangPicker.SelectedIndex];
         AppConfigService.SaveLanguageCode(chosen.Code);
         LocalizedText.Initialize(chosen);
+        LocalizeUi();
         RefreshProfiles();
         RenderQueue();
-        AddLog($"界面语言已切换为：{chosen.DisplayName}");
+        RefreshSaveGameList();
+        AddLog(TMf("lang_switched", "Interface language changed to: {0}", chosen.DisplayName));
     }
 
     private void SwitchTab(int index)
@@ -194,7 +214,7 @@ public sealed partial class MainView : UserControl
     {
         if (busy)
         {
-            AddLog("正在执行上一项操作，请稍候。");
+            AddLog(TM("op_busy", "Another operation is already in progress. Please wait."));
             return;
         }
         busy = true;
@@ -204,7 +224,7 @@ public sealed partial class MainView : UserControl
         {
             ProgressHost.IsVisible = true;
             ProgressBarMain.IsIndeterminate = true;
-            ProgressStageText.Text = "处理中…";
+            ProgressStageText.Text = TM("working", "Working…");
             ProgressDetailText.Text = "";
         }
         try
@@ -213,12 +233,12 @@ public sealed partial class MainView : UserControl
         }
         catch (OperationCanceledException)
         {
-            AddLog("操作已取消。");
+            AddLog(TM("op_canceled", "Operation canceled."));
         }
         catch (Exception ex)
         {
-            AddLog($"错误：{ex.Message}");
-            ShowNoticeModal("操作失败", ex.Message);
+            AddLog(TMf("err_prefix", "Error: {0}", ex.Message));
+            ShowNoticeModal(TM("op_failed_title", "Operation Failed"), ex.Message);
         }
         finally
         {
@@ -232,7 +252,7 @@ public sealed partial class MainView : UserControl
     private void OnSessionProgress(TransferProgress p)
     {
         if (!ProgressHost.IsVisible && busy) ProgressHost.IsVisible = true;
-        ProgressStageText.Text = string.IsNullOrWhiteSpace(p.Stage) ? "处理中…" : p.Stage;
+        ProgressStageText.Text = string.IsNullOrWhiteSpace(p.Stage) ? TM("working", "Working…") : p.Stage;
         if (p.Percent is double pct)
         {
             ProgressBarMain.IsIndeterminate = false;
@@ -258,16 +278,18 @@ public sealed partial class MainView : UserControl
         if (requestCode == MainActivity.RequestSaveTreeCode)
         {
             saveTreeUri = uri;
-            SaveDirText.Text = $"存档目录：{uri.LastPathSegment ?? uri.ToString()}";
-            AddLog($"已授权模拟器存档目录：{uri.LastPathSegment}");
+            AppConfigService.SaveAndroidSaveTreeUri(uri.ToString());
+            UpdateDirLabels();
+            AddLog(TMf("save_dir_granted", "Granted emulator save folder: {0}", uri.LastPathSegment ?? ""));
             _ = RunSafe(() => RefreshSaveDirListAsync(uri));
             return;
         }
         if (requestCode == MainActivity.RequestRomTreeCode)
         {
             romTreeUri = uri;
-            RomDirText.Text = $"ROM 扫描目录：{uri.LastPathSegment ?? uri.ToString()}";
-            AddLog($"开始递归扫描 ROM 目录：{uri.LastPathSegment}…");
+            AppConfigService.SaveAndroidRomTreeUri(uri.ToString());
+            UpdateDirLabels();
+            AddLog(TMf("rom_scan_started", "Scanning ROM folder recursively: {0}…", uri.LastPathSegment ?? ""));
             _ = RunSafe(() => ScanRomTreeAndShowPickerAsync(uri));
         }
     }
@@ -303,6 +325,9 @@ public sealed partial class MainView : UserControl
             case MainActivity.RequestCameraSaveOpenCode:
                 _ = RunSafe(() => OpenCameraSaveUriAsync(uri));
                 break;
+            case MainActivity.RequestRtcOffsetSaveCode:
+                _ = RunSafe(() => ComputeAndApplyRtcOffsetFromUriAsync(uri));
+                break;
         }
     }
 
@@ -317,7 +342,7 @@ public sealed partial class MainView : UserControl
         {
             await act.WriteBytesToUriAsync(uri, data);
             string label = tag ?? act.GetDisplayName(uri);
-            AddLog($"已保存文件：{label}（{data.Length:N0} 字节）");
+            AddLog(TMf("file_saved", "Saved file: {0} ({1:N0} bytes)", label, data.Length));
             if (tag == "camera_sav") camDirty = false;
         });
     }
@@ -332,9 +357,9 @@ public sealed partial class MainView : UserControl
         await File.WriteAllBytesAsync(dest, bytes);
         session.FontPath = dest;
         AppConfigService.SaveGbcFontName(name);
-        FontPathText.Text = $"GB/MIX 字体：{name}";
+        FontPathText.Text = TMf("font_label", "GB/MIX Font: {0}", name);
         RenderPreview();
-        AddLog($"已导入字体：{name}");
+        AddLog(TMf("font_imported", "Imported font: {0}", name));
     }
 
     private void CycleCoverSource()
@@ -348,16 +373,16 @@ public sealed partial class MainView : UserControl
         };
         AppConfigService.SaveOnlineCoverSource(next);
         UpdateCoverSourceButton();
-        AddLog($"在线封面源已切换为：{next}");
+        AddLog(TMf("cover_source_switched", "Online cover source changed to: {0}", next));
     }
 
     private void UpdateCoverSourceButton()
     {
         BtnCoverSource.Content = AppConfigService.LoadOnlineCoverSource() switch
         {
-            OnlineCoverSourceMode.Libretro => "libretro 官方",
-            OnlineCoverSourceMode.Off => "仅本地",
-            _ => "CDN 加速",
+            OnlineCoverSourceMode.Libretro => TM("cover_src_libretro", "libretro"),
+            OnlineCoverSourceMode.Off => TM("cover_src_off", "Local only"),
+            _ => TM("cover_src_cdn", "CDN"),
         };
     }
 
@@ -368,8 +393,6 @@ public sealed partial class MainView : UserControl
         if (logs.Count > 120) logs.RemoveAt(logs.Count - 1);
         LogBox.Text = string.Join("\n", logs);
     }
-
-    // ─── 统一内嵌模态弹窗层（供 UI 线程和 Form1 工作线程回调共用）───
 
     private void ShowModal(string title, Action<StackPanel> buildBody, params (string Label, string Style, Action OnClick)[] buttons)
     {
@@ -406,7 +429,7 @@ public sealed partial class MainView : UserControl
         ShowModal(title, body =>
         {
             body.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, FontSize = 13, LineHeight = 20 });
-        }, ("知道了", "primary", CloseModal));
+        }, (TM("btn_ok", "OK"), "primary", CloseModal));
     }
 
     private Task<bool> ShowConfirmAsync(string title, string message, bool destructive = false)
@@ -416,26 +439,26 @@ public sealed partial class MainView : UserControl
         {
             body.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, FontSize = 13, LineHeight = 20 });
         },
-        ("取消", "", () => { CloseModal(); tcs.TrySetResult(false); }),
-        ("继续", destructive ? "danger" : "primary", () => { CloseModal(); tcs.TrySetResult(true); }));
+        (TM("btn_cancel", "Cancel"), "", () => { CloseModal(); tcs.TrySetResult(false); }),
+        (TM("btn_continue", "Continue"), destructive ? "danger" : "primary", () => { CloseModal(); tcs.TrySetResult(true); }));
         return tcs.Task;
     }
 
     private bool ConfirmFromWorker(string message)
     {
         if (Dispatcher.UIThread.CheckAccess())
-            throw new InvalidOperationException("设备确认提示必须在工作线程中调用。");
-        return Dispatcher.UIThread.InvokeAsync(() => ShowConfirmAsync("确认操作", message, destructive: true)).GetAwaiter().GetResult();
+            throw new InvalidOperationException(TM("confirm_worker_only", "Device confirmation must be requested from a worker thread."));
+        return Dispatcher.UIThread.InvokeAsync(() => ShowConfirmAsync(TM("confirm_title", "Confirm"), message, destructive: true)).GetAwaiter().GetResult();
     }
 
     private bool? ConfirmRtcSyncFromWorker(string message)
     {
         if (Dispatcher.UIThread.CheckAccess())
-            throw new InvalidOperationException("RTC 确认提示必须在工作线程中调用。");
+            throw new InvalidOperationException(TM("rtc_prompt_worker_only", "RTC prompt must be requested from a worker thread."));
         return Dispatcher.UIThread.InvokeAsync(() =>
         {
             var tcs = new TaskCompletionSource<bool?>();
-            ShowModal("检测到 RTC 时钟尾标", body =>
+            ShowModal(TM("rtc_prompt_title", "RTC Clock Footer Detected"), body =>
             {
                 body.Children.Add(new TextBlock
                 {
@@ -445,9 +468,9 @@ public sealed partial class MainView : UserControl
                     LineHeight = 20,
                 });
             },
-            ("取消", "", () => { CloseModal(); tcs.TrySetResult(null); }),
-            ("仅写存档", "", () => { CloseModal(); tcs.TrySetResult(false); }),
-            ("同步时钟", "primary", () => { CloseModal(); tcs.TrySetResult(true); }));
+            (TM("btn_cancel", "Cancel"), "", () => { CloseModal(); tcs.TrySetResult(null); }),
+            (TM("rtc_btn_save_only", "Save Only"), "", () => { CloseModal(); tcs.TrySetResult(false); }),
+            (TM("rtc_btn_sync", "Sync Clock"), "primary", () => { CloseModal(); tcs.TrySetResult(true); }));
             return tcs.Task;
         }).GetAwaiter().GetResult();
     }

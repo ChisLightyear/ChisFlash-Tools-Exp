@@ -9,8 +9,12 @@ namespace ChisFlashWaterClient.Desktop;
 internal static class Program
 {
     [STAThread]
-    public static void Main(string[] args) => AppBuilder.Configure<DesktopApp>()
-        .UsePlatformDetect().WithInterFont().LogToTrace().StartWithClassicDesktopLifetime(args);
+    public static void Main(string[] args)
+    {
+        if (DesktopUpdateInstaller.HandleStartup(args)) return;
+        AppBuilder.Configure<DesktopApp>()
+            .UsePlatformDetect().WithInterFont().LogToTrace().StartWithClassicDesktopLifetime(args);
+    }
 }
 
 public sealed partial class DesktopApp : Application

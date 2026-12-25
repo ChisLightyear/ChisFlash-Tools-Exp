@@ -23,12 +23,6 @@ public sealed partial class MainView
     private bool camDirty;
     private readonly List<AvBitmap> camThumbBitmaps = [];
 
-    private void InitCamera()
-    {
-        CamPalettePicker.ItemsSource = Enumerable.Range(0, 6).Select(i => CameraText.Get($"palette{i}")).ToArray();
-        CamPalettePicker.SelectedIndex = 3;
-    }
-
     private void WireCameraEvents()
     {
         BtnCamRead.Click += async (_, _) => await RunSafe(ReadCameraAlbumAsync);
@@ -36,7 +30,12 @@ public sealed partial class MainView
         BtnCamSaveSav.Click += (_, _) => SaveCameraSav();
         BtnCamWrite.Click += async (_, _) => await RunSafe(WriteCameraAlbumAsync);
 
-        CamPalettePicker.SelectionChanged += (_, _) => { RefreshCameraAlbum(); ShowCameraLiveFrame(); };
+        CamPalettePicker.SelectionChanged += (_, _) =>
+        {
+            if (updatingUi) return;
+            RefreshCameraAlbum();
+            ShowCameraLiveFrame();
+        };
         CamShowDeleted.IsCheckedChanged += (_, _) => RefreshCameraAlbum();
         BtnCamRotL.Click += (_, _) => { camRotation = (camRotation + 270) % 360; ShowCameraPhoto(); };
         BtnCamRotR.Click += (_, _) => { camRotation = (camRotation + 90) % 360; ShowCameraPhoto(); };
@@ -48,20 +47,21 @@ public sealed partial class MainView
             PocketCameraCodec.Restore(camData, camSelected.Slot);
             camDirty = true;
             LoadCameraAlbum(camData, camSelected.Slot);
-            AddLog($"已恢复相册槽位：{CameraPhotoName(camSelected)}");
+            AddLog(TMf("cam_restored_log", "Restored album slot: {0}", CameraPhotoName(camSelected)));
         };
         BtnCamImportImg.Click += (_, _) =>
         {
             if (camData is null || camSelected is null)
             {
-                ShowNoticeModal("口袋相机", "请先读取卡带或打开 128 KiB 相册 .sav 文件。");
+                ShowNoticeModal(TM("cam_title", "Game Boy Pocket Camera (MAC-GBD)"),
+                    TM("cam_need_album", "Read a cartridge or open a 128 KiB camera .sav first."));
                 return;
             }
             App.Activity?.OpenDocumentPicker(MainActivity.RequestCameraImageCode, "image/*");
         };
 
-        CamBrightSlider.ValueChanged += (_, _) => CamBrightLabel.Text = $"亮度 {(int)CamBrightSlider.Value}";
-        CamContrastSlider.ValueChanged += (_, _) => CamContrastLabel.Text = $"对比 {(int)CamContrastSlider.Value}";
+        CamBrightSlider.ValueChanged += (_, _) => CamBrightLabel.Text = TMf("cam_bright_fmt", "Bright {0}", (int)CamBrightSlider.Value);
+        CamContrastSlider.ValueChanged += (_, _) => CamContrastLabel.Text = TMf("cam_contrast_fmt", "Contrast {0}", (int)CamContrastSlider.Value);
         BtnCamCaptureOnce.Click += async (_, _) => await RunSafe(() => CaptureCameraAsync(continuous: false));
         BtnCamStream.Click += async (_, _) =>
         {
@@ -76,17 +76,20 @@ public sealed partial class MainView
     {
         30 => "Game Face",
         31 => "Last Seen",
-        _ => $"#{p.Slot + 1:00}{(p.Deleted ? " (删)" : "")}",
+        _ => $"#{p.Slot + 1:00}{(p.Deleted ? TM("cam_deleted_tag", " (del)") : "")}",
     };
 
     private async Task ReadCameraAlbumAsync()
     {
         await EnsureReadyForHardwareAsync();
-        if (camDirty && !await ShowConfirmAsync("放弃修改", "当前相册有未保存的修改，继续读取将覆盖它们。", destructive: true)) return;
+        if (camDirty && !await ShowConfirmAsync(
+                TM("cam_discard_title", "Discard Changes"),
+                TM("cam_discard_msg", "The current album has unsaved changes. Continue and discard them?"),
+                destructive: true)) return;
         byte[] raw = await Task.Run(() => session.TransferCameraSave());
         camDirty = false;
         LoadCameraAlbum(raw);
-        AddLog("已从口袋相机卡带读取 128 KiB 相册。");
+        AddLog(TM("cam_read_done", "Read 128 KiB album from Pocket Camera cartridge."));
     }
 
     private async Task OpenCameraSaveUriAsync(Android.Net.Uri uri)
@@ -94,29 +97,39 @@ public sealed partial class MainView
         if (App.Activity is not { } act) return;
         byte[] raw = await act.ReadBytesFromUriAsync(uri);
         if (raw.Length != PocketCameraCodec.SaveSize)
-            throw new InvalidDataException($"口袋相机存档必须为 {PocketCameraCodec.SaveSize:N0} 字节（128 KiB）。");
-        if (camDirty && !await ShowConfirmAsync("放弃修改", "当前相册有未保存的修改，继续打开将覆盖它们。", destructive: true)) return;
+            throw new InvalidDataException(TMf("cam_bad_size", "Pocket Camera save must be {0:N0} bytes (128 KiB).", PocketCameraCodec.SaveSize));
+        if (camDirty && !await ShowConfirmAsync(
+                TM("cam_discard_title", "Discard Changes"),
+                TM("cam_discard_msg", "The current album has unsaved changes. Continue and discard them?"),
+                destructive: true)) return;
         camDirty = false;
         LoadCameraAlbum(raw);
-        AddLog($"已离线打开口袋相机相册：{act.GetDisplayName(uri)}");
+        AddLog(TMf("cam_opened_log", "Opened Pocket Camera album offline: {0}", act.GetDisplayName(uri)));
     }
 
     private void SaveCameraSav()
     {
-        if (camData is null) { ShowNoticeModal("口袋相机", "尚未加载相册数据。"); return; }
+        if (camData is null)
+        {
+            ShowNoticeModal(TM("cam_title", "Game Boy Pocket Camera (MAC-GBD)"), TM("cam_no_data", "No album data loaded."));
+            return;
+        }
         pendingSaveBytes = camData.ToArray();
         App.Activity?.OpenCreateFilePicker("camera.sav", "application/octet-stream", "camera_sav");
     }
 
     private async Task WriteCameraAlbumAsync()
     {
-        if (camData is null) throw new InvalidOperationException("尚未加载相册数据。");
+        if (camData is null) throw new InvalidOperationException(TM("cam_no_data", "No album data loaded."));
         await EnsureReadyForHardwareAsync();
-        if (!await ShowConfirmAsync("写回口袋相机", "将把当前 128 KiB 相册覆盖写回实卡，是否继续？", destructive: true)) return;
+        if (!await ShowConfirmAsync(
+                TM("cam_write_title", "Write Pocket Camera"),
+                TM("cam_write_msg", "Overwrite the cartridge with the current 128 KiB album?"),
+                destructive: true)) return;
         byte[] snapshot = camData.ToArray();
         await Task.Run(() => session.TransferCameraSave(snapshot));
         camDirty = false;
-        AddLog("口袋相机相册已写回实卡。");
+        AddLog(TM("cam_write_done", "Wrote Pocket Camera album to cartridge."));
     }
 
     private void LoadCameraAlbum(byte[] raw, int? selectSlot = null)
@@ -136,14 +149,14 @@ public sealed partial class MainView
         CamThumbsHost.Children.Clear();
         if (camData is null || camPhotos.Length == 0)
         {
-            CamCountText.Text = "未加载相册";
+            CamCountText.Text = TM("cam_not_loaded", "No album loaded");
             return;
         }
 
         int palette = Math.Clamp(CamPalettePicker.SelectedIndex, 0, 5);
         bool showDel = CamShowDeleted.IsChecked == true;
         var visible = camPhotos.Where(p => showDel || !p.Deleted).ToList();
-        CamCountText.Text = $"有效 {camPhotos.Count(p => p.Slot < 30 && !p.Deleted && !p.Empty)}/30";
+        CamCountText.Text = TMf("cam_count_fmt", "Active {0}/30", camPhotos.Count(p => p.Slot < 30 && !p.Deleted && !p.Empty));
 
         foreach (var photo in visible)
         {
@@ -191,12 +204,17 @@ public sealed partial class MainView
         DisposeBitmap(CamPreviewImage);
         using var ms = new MemoryStream(png);
         CamPreviewImage.Source = new AvBitmap(ms);
-        CamCaptionText.Text = $"{CameraPhotoName(camSelected)} · 旋转 {camRotation}°{(camDirty ? " · 未保存" : "")}";
+        string unsaved = camDirty ? TM("cam_unsaved_tag", " · Unsaved") : "";
+        CamCaptionText.Text = TMf("cam_caption_fmt", "{0} · Rot {1}°{2}", CameraPhotoName(camSelected), camRotation, unsaved);
     }
 
     private void ExportCurrentCameraPng()
     {
-        if (camSelected is null) { ShowNoticeModal("口袋相机", "请先选择一张照片。"); return; }
+        if (camSelected is null)
+        {
+            ShowNoticeModal(TM("cam_title", "Game Boy Pocket Camera (MAC-GBD)"), TM("cam_pick_photo_first", "Select a photo first."));
+            return;
+        }
         int palette = Math.Clamp(CamPalettePicker.SelectedIndex, 0, 5);
         byte[] png = PocketCameraCodec.Render(camSelected.Pixels, palette, scale: 4, rotation: camRotation).Png();
         string name = camSelected.Slot switch { 30 => "game-face.png", 31 => "last-seen.png", _ => $"photo-{camSelected.Slot + 1:00}.png" };
@@ -206,10 +224,10 @@ public sealed partial class MainView
 
     private async Task ExportAllCameraPngAsync()
     {
-        if (camPhotos.Length == 0) throw new InvalidOperationException("请先加载口袋相机相册。");
+        if (camPhotos.Length == 0) throw new InvalidOperationException(TM("cam_no_data", "No album data loaded."));
         var tree = saveTreeUri ?? romTreeUri;
         if (tree is null || App.Activity is not { } act)
-            throw new InvalidOperationException("请先在「存档」或「卡带」页授权一个手机文件夹用于批量导出。");
+            throw new InvalidOperationException(TM("cam_need_export_dir", "Grant a folder on the Saves or Cart tab first for batch export."));
 
         int palette = Math.Clamp(CamPalettePicker.SelectedIndex, 0, 5);
         bool showDel = CamShowDeleted.IsChecked == true;
@@ -220,7 +238,7 @@ public sealed partial class MainView
             string name = p.Slot switch { 30 => "game-face.png", 31 => "last-seen.png", _ => $"photo-{p.Slot + 1:00}.png" };
             await act.WriteBytesToTreeAsync(tree, name, "image/png", png);
         }
-        AddLog($"已批量导出 {targets.Count} 张口袋相机 PNG 到手机目录。");
+        AddLog(TMf("cam_exported_all", "Exported {0} Pocket Camera PNGs to folder.", targets.Count));
     }
 
     private async Task ImportCameraImageUriAsync(Android.Net.Uri uri)
@@ -231,7 +249,7 @@ public sealed partial class MainView
         int slot = camSelected.Slot;
         byte[] luminance = await Task.Run(() =>
         {
-            using var source = SKBitmap.Decode(path) ?? throw new InvalidDataException("图片解码失败。");
+            using var source = SKBitmap.Decode(path) ?? throw new InvalidDataException(TM("cam_decode_failed", "Failed to decode image."));
             using var target = new SKBitmap(128, 112);
             using var canvas = new SKCanvas(target);
             canvas.Clear(SKColors.White);
@@ -245,7 +263,7 @@ public sealed partial class MainView
         camDirty = true;
         camRotation = 0;
         LoadCameraAlbum(camData, slot);
-        AddLog($"已将手机照片经 Bayer 4×4 抖动导入槽位：{CameraPhotoName(camSelected!)}");
+        AddLog(TMf("cam_imported_photo", "Imported phone photo with Bayer 4x4 dithering to slot: {0}", CameraPhotoName(camSelected!)));
     }
 
     private void ShowCameraLiveFrame()
@@ -265,7 +283,7 @@ public sealed partial class MainView
         if (continuous)
         {
             camCaptureCts = stop;
-            BtnCamStream.Content = "停止取景";
+            BtnCamStream.Content = TM("cam_btn_stop", "Stop");
         }
         try
         {
@@ -284,7 +302,7 @@ public sealed partial class MainView
                     {
                         camLiveFrame = pixels;
                         ShowCameraLiveFrame();
-                        CamExposureText.Text = $"曝光：0x{camera.UsedExposure:X4} ({camera.UsedExposure})";
+                        CamExposureText.Text = TMf("cam_exposure_fmt", "Exposure: 0x{0:X4} ({1})", camera.UsedExposure, camera.UsedExposure);
                     });
                     if (!continuous) break;
                 }
@@ -293,13 +311,17 @@ public sealed partial class MainView
         finally
         {
             camCaptureCts = null;
-            BtnCamStream.Content = "连续取景";
+            BtnCamStream.Content = TM("cam_btn_stream", "Live Stream");
         }
     }
 
     private void ExportCameraLiveFramePng()
     {
-        if (camLiveFrame is null) { ShowNoticeModal("口袋相机", "尚未抓取实时画面。"); return; }
+        if (camLiveFrame is null)
+        {
+            ShowNoticeModal(TM("cam_title", "Game Boy Pocket Camera (MAC-GBD)"), TM("cam_no_live_frame", "No live frame captured yet."));
+            return;
+        }
         int palette = Math.Clamp(CamPalettePicker.SelectedIndex, 0, 5);
         pendingSaveBytes = PocketCameraCodec.Render(camLiveFrame, palette, scale: 2, rotation: 0).Png();
         App.Activity?.OpenCreateFilePicker("capture.png", "image/png", "capture.png");
@@ -307,14 +329,16 @@ public sealed partial class MainView
 
     private async Task StoreLiveFrameToAlbumAsync()
     {
-        if (camLiveFrame is null) throw new InvalidOperationException("尚未抓取实时画面。");
-        if (camData is null) throw new InvalidOperationException("请先加载或读取口袋相机相册。");
+        if (camLiveFrame is null) throw new InvalidOperationException(TM("cam_no_live_frame", "No live frame captured yet."));
+        if (camData is null) throw new InvalidOperationException(TM("cam_no_data", "No album data loaded."));
         var target = camPhotos.FirstOrDefault(p => p.Deleted) ?? camSelected;
-        if (target is null || target.Slot >= 30) throw new InvalidOperationException("请先在相册中选中一个普通槽位（01～30）。");
-        if (!await ShowConfirmAsync("存入相册", $"将当前实时帧存入槽位 {CameraPhotoName(target)}？")) return;
+        if (target is null || target.Slot >= 30) throw new InvalidOperationException(TM("cam_need_regular_slot", "Select a regular album slot (01–30) first."));
+        if (!await ShowConfirmAsync(
+                TM("cam_store_title", "Store Frame"),
+                TMf("cam_store_msg", "Store the current live frame into slot {0}?", CameraPhotoName(target)))) return;
         PocketCameraCodec.Store(camData, target.Slot, camLiveFrame.AsSpan(8 * 128, 112 * 128));
         camDirty = true;
         LoadCameraAlbum(camData, target.Slot);
-        AddLog($"已将实时帧存入相册槽位：{CameraPhotoName(target)}");
+        AddLog(TMf("cam_stored_log", "Stored live frame to slot: {0}", CameraPhotoName(target)));
     }
 }

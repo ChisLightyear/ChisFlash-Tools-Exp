@@ -22,7 +22,7 @@ public sealed partial class MainView
     {
         if (session.IsMix) return new GameRow(-1, "", "MIX", "MIX_ALL", "", 0, "", "", "", true);
         if (SaveGamePicker.SelectedIndex < 0 || SaveGamePicker.SelectedIndex >= saveTargetRows.Count)
-            throw new InvalidOperationException("请先分析卡带并在下拉框中选择已安装的游戏。");
+            throw new InvalidOperationException(TM("save_need_game", "Analyze the cartridge and select an installed game first."));
         return saveTargetRows[SaveGamePicker.SelectedIndex];
     }
 
@@ -35,24 +35,54 @@ public sealed partial class MainView
     private async Task ExportSaveByIndexAsync(int index, string title)
     {
         await EnsureReadyForHardwareAsync();
+        int? requestedBytes = await ResolveExportSaveLengthAsync(index);
         var ct = activeCts?.Token ?? CancellationToken.None;
-        byte[] bytes = await Task.Run(() => session.ExportSave(index, null, ct), ct);
+        byte[] bytes = await Task.Run(() => session.ExportSave(index, requestedBytes, ct), ct);
         string ext = session.IsMix ? "json" : "sav";
         string fileName = $"{SanitizeFileName(title)}.{ext}";
 
         if (saveTreeUri is not null && App.Activity is { } act)
         {
             await act.WriteBytesToTreeAsync(saveTreeUri, fileName, "application/octet-stream", bytes);
-            SaveStatusText.Text = $"已导出到授权目录：{fileName}（{bytes.Length:N0} 字节）";
+            SaveStatusText.Text = TMf("save_exported_tree", "Exported to granted folder: {0} ({1:N0} bytes)", fileName, bytes.Length);
             AddLog(SaveStatusText.Text);
         }
         else
         {
             pendingSaveBytes = bytes;
             App.Activity?.OpenCreateFilePicker(fileName, "application/octet-stream", fileName);
-            SaveStatusText.Text = $"已读取存档 {fileName}（{bytes.Length:N0} 字节），请选择保存位置。";
+            SaveStatusText.Text = TMf("save_exported_picker", "Read save {0} ({1:N0} bytes). Choose a destination to save.", fileName, bytes.Length);
             AddLog(SaveStatusText.Text);
         }
+    }
+
+    private async Task<int?> ResolveExportSaveLengthAsync(int index)
+    {
+        bool installed = index >= 0 && session.Rows().Any(r => r.Index == index && r.Installed);
+        if (!installed) return null;
+
+        if (session.OfficialEeprom && session.Scan?.DetectedGbaEepromBytes is null)
+        {
+            int choice = await ShowChoiceModalAsync(
+                TM("save_len_title", "Choose Save Size"),
+                [TM("save_len_auto", "Automatic"), "512 B", "8 KiB"]);
+            return choice switch { 1 => 512, 2 => 8192, _ => null };
+        }
+        if (session.OfficialMbc7)
+        {
+            int choice = await ShowChoiceModalAsync(
+                TM("save_len_title", "Choose Save Size"),
+                ["256 B (2K)", "512 B (4K)"]);
+            return choice == 1 ? 512 : 256;
+        }
+        if (!session.IsMtpSession && !session.IsOfficialGba && !session.IsOfficialGbc && !session.IsMix && !session.IsGb)
+        {
+            int[] sizes = [0, 8, 32, 64, 128];
+            var labels = sizes.Select(i => i == 0 ? TM("save_len_auto", "Automatic") : $"{i} KiB").ToArray();
+            int choice = await ShowChoiceModalAsync(TM("save_len_title", "Choose Save Size"), labels);
+            return choice == 0 ? null : sizes[choice] * 1024;
+        }
+        return null;
     }
 
     private async Task ImportSaveUriAsync(Android.Net.Uri uri)
@@ -64,7 +94,7 @@ public sealed partial class MainView
         string tempPath = await act.CopyUriToCacheAsync(uri, name, "saves");
         var ct = activeCts?.Token ?? CancellationToken.None;
         await Task.Run(() => session.ImportSave(row.Index, tempPath, ct), ct);
-        SaveStatusText.Text = $"已写回存档：{name} → {row.Title}";
+        SaveStatusText.Text = TMf("save_imported_log", "Imported save: {0} → {1}", name, row.Title);
         AddLog(SaveStatusText.Text);
         RenderQueue();
     }
@@ -74,7 +104,7 @@ public sealed partial class MainView
         var row = RequireSaveTargetRow();
         await EnsureReadyForHardwareAsync();
         await Task.Run(() => session.ClearSave(row.Index));
-        SaveStatusText.Text = $"已清除存档：{row.Title}";
+        SaveStatusText.Text = TMf("save_cleared_log", "Cleared save: {0}", row.Title);
         AddLog(SaveStatusText.Text);
         RenderQueue();
     }
@@ -125,7 +155,7 @@ public sealed partial class MainView
             info.Children.Add(new TextBlock { Text = $"{size / 1024d:0.#} KiB", FontSize = 11, Opacity = 0.68 });
             g.Children.Add(info);
 
-            var writeBtn = new AvButton { Content = "写回", Classes = { "subtle" }, VerticalAlignment = VerticalAlignment.Center };
+            var writeBtn = new AvButton { Content = TM("save_btn_write", "Write"), Classes = { "subtle" }, VerticalAlignment = VerticalAlignment.Center };
             var capUri = uri;
             writeBtn.Click += async (_, _) => await RunSafe(() => ImportSaveUriAsync(capUri), showProgress: true);
             Grid.SetColumn(writeBtn, 1); g.Children.Add(writeBtn);

@@ -1,4 +1,18 @@
-﻿2.046 r47 - 2026-12-25
+﻿2.046 r48 - 2026-12-25
+
+- Full in-app auto-update and in-place upgrades across all 8 platforms (Windows `.zip`, Linux & macOS `.tar.gz` including `.app/Contents/` and `0755` executable permission restore, Android `.apk` download & `FileProvider` install prompt). Added the **Help** menu and first-launch release notes dialog on the Avalonia desktop client.
+- Complete Android bilingual localization (English / Chinese): added 341 synchronized keys under `[mobile]`, eliminated all hardcoded CJK strings across `Portable/Android/`, and added a permanent automated check in `ChisFlash.DesktopChecks`.
+- Connected all 7 remaining Android UI entries to match desktop capabilities: save/ROM read length pickers, generic CH340/CDC-ACM serial enumeration with manual programmer override (11 modules) & GB-Link boot button, persistent SAF ROM/save folder URIs, online GBA menu sync (`GbaMenuSync`), MIX mode NES configuration dialog, 120 ms live gyro/tilt polling & Pokémon Gen 2 / Gen 3 RTC save offset calculator, background automatic cover matching after ROM import, and manual theme picker (`System / Light / Dark`).
+
+The desktop client passed 1,084 offline checks (including i18n parity, zero hardcoded CJK scan, 8-platform update matching, and `.zip`/`.tar.gz` extraction & path-traversal tests). Real-hardware verification of in-app upgrades, Android OTG, and Raspberry Pi OS is still pending.
+
+- 打通全部 8 个平台的应用内自动检查更新与原地升级（Windows `.zip`、Linux/macOS `.tar.gz` 含 `.app/Contents/` 与 `0755` 可执行权限恢复、Android `.apk` 下载与 `FileProvider` 拉起安装）；桌面 Avalonia 版补齐顶部「帮助」菜单与升级后首次启动更新日志弹窗。
+- 彻底完成 Android 端中英双语支持：在 `[mobile]` 下补齐 341 个对齐键，清空全部硬编码中文字符串，并在 `ChisFlash.DesktopChecks` 中加入永久防漏静态扫描门禁。
+- 补齐 Android 全部 7 项漏接 UI 入口以对齐桌面端：导出存档/读取 ROM 长度选择、放行 CH340/CDC-ACM 串口并支持手动选烧录器型号（11 种）与 GB-Link 引导、SAF ROM/存档目录持久化恢复、在线同步 GBA 菜单（`GbaMenuSync`）、MIX 模式 NES 配置弹窗、陀螺仪/倾斜 `120 ms` 连续实时监控与宝可梦 Gen 2/Gen 3 存档 RTC 偏置反算、导入 ROM 后后台自动匹配封面与主题切换（跟随系统/浅色/深色）。
+
+桌面版通过 1,084 项离线检查（含双语一致性、Android 零硬编码中文扫描、8 平台更新匹配及 `.zip`/`.tar.gz` 解包与防路径穿越测试）。各平台在线原地升级、Android OTG 实卡与树莓派真机仍待实测验收。
+
+2.046 r47 - 2026-12-25
 
 - Added Android ARM64 client (`android-arm64`) built with Avalonia 11.3.23 and SkiaSharp 3.119.0, sharing the exact same `Form1` session engine, `SourceBridge`, and `GbaMultiMenuBuilder` core via `SharedSession.props`. Verified 16 KB ELF page alignment across all native libraries inside `lib/arm64-v8a/` (zero `XA0141` warnings) for Android 16 compatibility. Includes OTG USB serial (CDC-ACM/CH340), foreground keep-alive service with screen-on protection, vibration alert and automatic post-burn rescan, full multicart burning and image export, 4 MiB bucket expansion hints and red overflow borders, SAF recursive ROM library import, save export/import/clear (with 3-way RTC footer sync prompt), Game Boy Pocket Camera album browser & live view, RTC sync & 1.1V speed probe, 1.2L gyro/tilt/haptics writes, maintenance tools, and bilingual UI.
 - Added public online GBA cover catalog (embedded 3,555-entry `data/gba-game-index.csv`, `jsDelivr CDN` / `libretro-thumbnails` dual-source fallback and local cache), explicit **Match covers** button (preserves manual/existing covers, re-matches cleared covers on demand), and redesigned high-density list view for **Manage covers…**.

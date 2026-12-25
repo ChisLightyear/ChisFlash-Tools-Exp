@@ -92,7 +92,13 @@ public sealed partial class MainWindow : Window
         {
             logTimer.Start();
             rtcTimer.Start();
-            if (discover) await Run(() => RefreshDevices(false));
+            if (discover)
+            {
+                await Run(() => RefreshDevices(false));
+                await ShowReleaseNotesOnFirstLaunchAsync();
+                if (AppConfigService.LoadClientAutoUpdate())
+                    _ = CheckForUpdatesAsync(showResult: false);
+            }
         };
         logTimer.Tick += (_, _) => FlushLog();
         rtcTimer.Tick += (_, _) => RefreshGpioClockTextOnly();

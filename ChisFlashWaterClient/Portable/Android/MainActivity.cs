@@ -10,6 +10,7 @@ using Avalonia;
 using Avalonia.Android;
 using ChisFlashWaterClient.AndroidApp.Services;
 using ChisFlashWaterClient.AndroidApp.Usb;
+using ChisFlashWaterClient.Services;
 
 namespace ChisFlashWaterClient.AndroidApp;
 
@@ -28,7 +29,7 @@ namespace ChisFlashWaterClient.AndroidApp;
     Resource = "@xml/device_filter")]
 public sealed class MainActivity : AvaloniaMainActivity<App>
 {
-    public const string BundledAssetsVersion = "2.046-r47";
+    public const string BundledAssetsVersion = "2.046-r48";
 
     public const int RequestRomTreeCode = 4001;
     public const int RequestSaveTreeCode = 4002;
@@ -43,6 +44,7 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
     public const int RequestCameraImageCode = 4011;
     public const int RequestBgImageCode = 4012;
     public const int RequestCameraSaveOpenCode = 4013;
+    public const int RequestRtcOffsetSaveCode = 4014;
 
     public static event Action<Android.Net.Uri, int>? FolderPicked;
     public static event Action<Android.Net.Uri, int>? FilePicked;
@@ -157,7 +159,7 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
             string target = Path.Combine(dir, fileName);
 
             using var src = ContentResolver?.OpenInputStream(uri)
-                ?? throw new IOException($"无法打开所选文件：{fileName}");
+                ?? throw new IOException(LocalizedText.Tf("mobile", "saf_open_failed", "Could not open selected file: {0}", fileName));
             using var dst = File.Create(target);
             src.CopyTo(dst);
             return target;
@@ -169,7 +171,7 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
         return Task.Run(() =>
         {
             using var src = ContentResolver?.OpenInputStream(uri)
-                ?? throw new IOException("无法读取所选文件内容。");
+                ?? throw new IOException(LocalizedText.T("mobile", "saf_read_failed", "Could not read selected file."));
             using var ms = new MemoryStream();
             src.CopyTo(ms);
             return ms.ToArray();
@@ -181,7 +183,7 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
         return Task.Run(() =>
         {
             using var dst = ContentResolver?.OpenOutputStream(uri, "wt")
-                ?? throw new IOException("无法打开目标文件进行写入。");
+                ?? throw new IOException(LocalizedText.T("mobile", "saf_write_failed", "Could not open destination file for writing."));
             dst.Write(data, 0, data.Length);
             dst.Flush();
         });
@@ -191,11 +193,11 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
     {
         return Task.Run(() =>
         {
-            var resolver = ContentResolver ?? throw new IOException("ContentResolver 不可用。");
+            var resolver = ContentResolver ?? throw new IOException(LocalizedText.T("mobile", "saf_resolver_unavailable", "ContentResolver is unavailable."));
             string rootDocId = DocumentsContract.GetTreeDocumentId(treeUri)
-                ?? throw new IOException("无法解析授权目录。");
+                ?? throw new IOException(LocalizedText.T("mobile", "saf_tree_invalid", "Could not resolve granted folder."));
             var parentUri = DocumentsContract.BuildDocumentUriUsingTree(treeUri, rootDocId)
-                ?? throw new IOException("无法构建目录 URI。");
+                ?? throw new IOException(LocalizedText.T("mobile", "saf_dir_uri_failed", "Could not build folder URI."));
 
             // 同名文件先删除旧文件以避免 SAF 自动加 (1) 后缀
             try
@@ -221,9 +223,9 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
             catch { }
 
             var targetUri = DocumentsContract.CreateDocument(resolver, parentUri, mimeType, fileName)
-                ?? throw new IOException($"无法在授权目录创建文件：{fileName}");
+                ?? throw new IOException(LocalizedText.Tf("mobile", "saf_create_failed", "Could not create file in granted folder: {0}", fileName));
             using var dst = resolver.OpenOutputStream(targetUri, "wt")
-                ?? throw new IOException($"无法写入文件：{fileName}");
+                ?? throw new IOException(LocalizedText.Tf("mobile", "saf_write_file_failed", "Could not write file: {0}", fileName));
             dst.Write(data, 0, data.Length);
             dst.Flush();
             return fileName;
@@ -236,6 +238,60 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
         string path = Path.Combine(baseDir, relativeFolder);
         Directory.CreateDirectory(path);
         return path;
+    }
+
+    public string GetDisplayVersion()
+    {
+        try
+        {
+            var info = PackageManager?.GetPackageInfo(PackageName!, 0);
+            if (!string.IsNullOrWhiteSpace(info?.VersionName)) return info.VersionName;
+        }
+        catch { }
+        return "2.046 r48";
+    }
+
+    public bool HasPersistedTreePermission(Android.Net.Uri uri)
+    {
+        try
+        {
+            return ContentResolver?.PersistedUriPermissions?.Any(p =>
+                p.IsReadPermission && string.Equals(p.Uri?.ToString(), uri.ToString(), StringComparison.Ordinal)) == true;
+        }
+        catch { return false; }
+    }
+
+    public void OpenUrl(string url)
+    {
+        try
+        {
+            var intent = new Intent(Intent.ActionView, Android.Net.Uri.Parse(url));
+            intent.AddFlags(ActivityFlags.NewTask);
+            StartActivity(intent);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                LocalizedText.Tf("mobile", "upd_open_url_failed", "Could not open browser: {0}", ex.Message), ex);
+        }
+    }
+
+    public void InstallApk(string apkPath)
+    {
+        try
+        {
+            var file = new Java.IO.File(apkPath);
+            var uri = AndroidX.Core.Content.FileProvider.GetUriForFile(this, $"{PackageName}.fileprovider", file);
+            var intent = new Intent(Intent.ActionView);
+            intent.SetDataAndType(uri, "application/vnd.android.package-archive");
+            intent.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.NewTask);
+            StartActivity(intent);
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(
+                LocalizedText.Tf("mobile", "upd_install_failed", "Could not launch installer: {0}", ex.Message), ex);
+        }
     }
 
     public void ClearSafCache()
