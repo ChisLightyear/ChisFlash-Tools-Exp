@@ -91,3 +91,14 @@ Download the package for your system and extract the entire folder. On Windows, 
 - [v2.031-0.91](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.031-0.91)
 
 </details>
+
+## Acknowledgements
+
+- **Online cover art**: Thanks to [libretro-thumbnails (`Nintendo_-_Game_Boy_Advance`)](https://github.com/libretro-thumbnails/Nintendo_-_Game_Boy_Advance) and the official mirror ([thumbnails.libretro.com](https://thumbnails.libretro.com/)) for maintaining the public game cover database, and to [jsDelivr](https://www.jsdelivr.com/) for CDN delivery. Cover images are not bundled with the app; they are fetched on demand into your local cache and online lookup can be disabled at any time. All artwork rights belong to their respective copyright holders.
+
+<details>
+<summary>致谢（中文）</summary>
+
+- **在线封面库**：感谢 [libretro-thumbnails（`Nintendo_-_Game_Boy_Advance`）](https://github.com/libretro-thumbnails/Nintendo_-_Game_Boy_Advance) 及官方镜像（[thumbnails.libretro.com](https://thumbnails.libretro.com/)）维护的公开游戏封面库，并感谢 [jsDelivr](https://www.jsdelivr.com/) 提供的 CDN 加速分发服务。客户端安装包不内置封面图片，仅在用户需要时按需拉取到本地缓存，并可随时切换为「仅本地」关闭在线拉取。所有封面图片的版权归原版权方所有。
+
+</details>
