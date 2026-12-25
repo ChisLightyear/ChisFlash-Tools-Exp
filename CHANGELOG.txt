@@ -1,4 +1,20 @@
-﻿2.046 r45 - 2026-12-22
+﻿2.046 r46 - 2026-12-25
+
+- Added Linux ARM32 (`linux-arm`, ARMv7/armhf) self-contained release build for 32-bit Raspberry Pi OS (Pi 2/3/4/5/Zero 2 W; ARMv6 boards such as Pi 1 and Zero 1 are not supported by .NET 9). Both `linux-arm` and `linux-arm64` are cross-compiled and awaiting testing on real Raspberry Pi hardware.
+- Added prominent burn completion feedback (top workspace banner, system sound alert and background taskbar flash) and automatic cartridge rescan after programming completes.
+- Added two-step read-only MBCX / MBC3 RTC hardware auto-detection (probes `0x2000=0` first to avoid triggering rumble motors, without corrupting saves or locking multicart banks).
+- Completed manual audit of GBC / MIX / GBA entries in the modular cartridge catalog (46 cartridges, zero warnings) and added official cartridge EEPROM interface support.
+
+The desktop client passed 1,031 offline checks.
+
+- 新增 Linux ARM32（`linux-arm`，ARMv7 / armhf）自包含发布包，适配 32 位 Raspberry Pi OS（Pi 2/3/4/5/Zero 2 W；Pi 1 / Zero 1 等 ARMv6 设备受 .NET 9 运行时限制不支持）。`linux-arm` 与 `linux-arm64` 均为交叉发布，尚未在树莓派真机实测。
+- 新增烧录完成醒目提示（顶部状态横幅、系统提示音与非前台任务栏闪烁）以及烧录完成后的自动重新扫描。
+- 新增 MBCX / MBC3 RTC 两步只读硬件自动探测（先测 `0x2000=0` 避开震动马达误抖，零存档损坏、不锁合卡 bank）。
+- 完成 GBC / MIX / GBA 卡带积木目录人工审核（46 款卡带零警告）并补齐正版卡 EEPROM 接口支持。
+
+桌面版通过 1,031 项离线检查。
+
+2.046 r45 - 2026-12-22
 
 - Modular building-block architecture overhaul: split the cartridge layer (CartridgeCatalog, CartridgeStrategies and unified CartridgeIdentity across 46 flash and official cartridges) and programmer layer (ICartridgeBusTransport, ChisCartTransport, LkCartTransport with 5 LkBoardProfile strategies, GbLinkBusTransport, unified ProgrammerDiscoveryPipeline and runtime ProgrammerCapabilities). Removed the redundant Quick Identify entry, moved all desktop UI text into external Languages/*.ini files (1,870 synchronized keys), and archived the legacy WinForms shell.
 - Official GBA and GB/GBC cartridge support aligned with FlashGBX 5.2.1: automatic detection, read-only protection, ROM dumping (13 GB/GBC mappers) and full-medium save transfer. Added software protocols so Beggar (chisburner) and Carbonate (newflasher) can read/write GBA 4K/64K EEPROM, GBC MBC7 EEPROM, GBA Atmel AT29LV512, GBA 8M DACS and GBC MBC6 Flash without firmware updates.

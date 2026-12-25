@@ -465,6 +465,8 @@ public sealed class WaterCartScanResult
     internal int? DetectedGbaEepromBytes { get; set; }
     public int? DetectedGbaSaveFlashBytes { get; set; }
     public bool DetectedGbaHardwareRtc { get; set; }
+    public bool DetectedGbcHardwareRtc { get; set; }
+    internal Mbc3RtcFooter? DetectedGbcRtcFooter { get; set; }
     public string? DetectedOfficialLegacyMode { get; set; }
     public bool IsOfficialMaskRomDetected => !string.IsNullOrEmpty(DetectedOfficialLegacyMode);
     internal CartridgeIdentity? Identity { get; set; }

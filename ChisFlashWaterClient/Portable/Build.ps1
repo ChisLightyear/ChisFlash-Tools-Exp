@@ -1,7 +1,7 @@
-#requires -Version 7.3
+﻿#requires -Version 7.3
 param(
     [ValidateSet('Debug','Release')][string]$Configuration = 'Release',
-    [ValidateSet('win-x64','win-arm64','linux-x64','linux-arm64','osx-x64','osx-arm64')]
+    [ValidateSet('win-x64','win-arm64','linux-x64','linux-arm64','linux-arm','osx-x64','osx-arm64')]
     [string[]]$RuntimeIdentifier = @([System.Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier)
 )
 $ErrorActionPreference = 'Stop'

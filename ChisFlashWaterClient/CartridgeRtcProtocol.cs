@@ -14,6 +14,11 @@ internal interface IGbcMbc3Bus
 {
     void WriteByte(uint byteAddress, byte value);
     byte ReadByte(uint byteAddress);
+    void ReadBytes(uint byteAddress, byte[] buffer)
+    {
+        for (int i = 0; i < buffer.Length; i++)
+            buffer[i] = ReadByte(byteAddress + (uint)i);
+    }
 }
 
 /// <summary>
@@ -36,11 +41,13 @@ internal static class CartridgeRtcProtocol
 
     // MBC3 寄存器范围
     private const uint Mbc3RamEnableAddr = 0x0000;
+    private const uint Mbc3RomBankAddr = 0x2000;
     private const uint Mbc3SelectAddr = 0x4000;
     private const uint Mbc3LatchAddr = 0x6000;
     private const uint Mbc3DataAddr = 0xA000;
     private const byte Mbc3RtcFirstReg = 0x08;
     private const byte Mbc3RtcLastReg = 0x0C; // 严格 5 个寄存器（0x08..0x0C），不访问 0x0D
+    private const byte Mbc3RtcUnmappedSlot = 0x0D; // 新版 MBCX-MBC3RTC 选中时浮空读 0xFF
 
     // ---- WaterDeviceProtocol 便捷入口 ----
 
@@ -69,6 +76,9 @@ internal static class CartridgeRtcProtocol
         protocol.MarkWriteActivity();
         WriteGbaRtc(new WaterGbaGpioBus(protocol), footer, advance, nowUtc);
     }
+
+    internal static bool ProbeMbc3Rtc(WaterDeviceProtocol protocol, out Mbc3RtcFooter rtc, DateTimeOffset? nowUtc = null) =>
+        ProbeMbc3Rtc(new WaterGbcMbc3Bus(protocol), out rtc, nowUtc);
 
     internal static Mbc3RtcFooter ReadMbc3Rtc(WaterDeviceProtocol protocol, DateTimeOffset? nowUtc = null) =>
         ReadMbc3Rtc(new WaterGbcMbc3Bus(protocol), nowUtc);
@@ -234,6 +244,88 @@ internal static class CartridgeRtcProtocol
 
     // ---- GB / GBC MBC3 实现（对齐 FlashGBX 4.4，修复盖中盖两处老 Bug） ----
 
+    /// <summary>
+    /// 两步只读探测 MBCX/MBC3 RTC 固件（全程不写 0xA000..0xBFFF，不向 0x4000 写 bit4/bit6，不锁合卡 bank）：
+    /// 1) 先只写 0x2000 检查 bank 0 是否重映射到 bank 1，非空 MBC5/MBC5r 震动卡在此直接退出；
+    /// 2) 再做锁存与 0x08..0x0C 镜像/掩码校验（若空卡且全 0，额外检查 0x0D 是否命中物理 SRAM）。
+    /// </summary>
+    internal static bool ProbeMbc3Rtc(IGbcMbc3Bus bus, out Mbc3RtcFooter rtc, DateTimeOffset? nowUtc = null)
+    {
+        rtc = default;
+        byte[] bank0 = new byte[16];
+        byte[] bank1 = new byte[16];
+        byte[] probe = new byte[16];
+        bool bank0RemappedTo1 = false;
+
+        bus.ReadBytes(0x0000, bank0);
+        bus.WriteByte(Mbc3RomBankAddr, 0x01);
+        bus.ReadBytes(Mbc3SelectAddr, bank1);
+
+        if (!bank0.AsSpan().SequenceEqual(bank1))
+        {
+            try
+            {
+                bus.WriteByte(Mbc3RomBankAddr, 0x00);
+                bus.ReadBytes(Mbc3SelectAddr, probe);
+            }
+            finally
+            {
+                bus.WriteByte(Mbc3RomBankAddr, 0x01);
+            }
+
+            if (probe.AsSpan().SequenceEqual(bank0))
+                return false; // MBC5 家族允许选择 bank 0，提前退出且不触发震动马达
+            if (!probe.AsSpan().SequenceEqual(bank1))
+                return false; // 总线读异常，不误判
+            bank0RemappedTo1 = true;
+        }
+
+        try
+        {
+            bus.WriteByte(Mbc3RamEnableAddr, 0x0A);
+            bus.WriteByte(Mbc3LatchAddr, 0x00);
+            bus.WriteByte(Mbc3LatchAddr, 0x01);
+
+            byte[] sample = new byte[8];
+            Span<byte> regs = stackalloc byte[5];
+            bool allZero = true;
+            for (byte reg = Mbc3RtcFirstReg; reg <= Mbc3RtcLastReg; reg++)
+            {
+                bus.WriteByte(Mbc3SelectAddr, reg);
+                bus.ReadBytes(Mbc3DataAddr, sample);
+                byte first = sample[0];
+                for (int i = 1; i < sample.Length; i++)
+                {
+                    if (sample[i] != first)
+                        return false; // 非整窗同值镜像，属于普通 SRAM
+                }
+                regs[reg - Mbc3RtcFirstReg] = first;
+                if (first != 0) allZero = false;
+            }
+
+            // 校验 MBC3 合法范围与未使用位（DH bit5..1 恒为 0）
+            if (regs[0] > 59 || regs[1] > 59 || regs[2] > 23 || (regs[4] & 0x3E) != 0)
+                return false;
+
+            // 空片且 5 寄存器全为 0x00 时，额外读未映射槽 0x0D 防止将全 0 SRAM 误判为 RTC
+            if (!bank0RemappedTo1 && allZero)
+            {
+                bus.WriteByte(Mbc3SelectAddr, Mbc3RtcUnmappedSlot);
+                if (bus.ReadByte(Mbc3DataAddr) == 0x00)
+                    return false;
+            }
+
+            ulong ts = (ulong)Math.Max(0, (nowUtc ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds());
+            rtc = Mbc3RtcFooter.FromRegisters(regs, ts);
+            return true;
+        }
+        finally
+        {
+            bus.WriteByte(Mbc3SelectAddr, 0x00);
+            bus.WriteByte(Mbc3RamEnableAddr, 0x00);
+        }
+    }
+
     /// <summary>锁存并读取 MBC3 的 5 个 RTC 寄存器（0x08..0x0C），组装 48 字节尾标结构。</summary>
     internal static Mbc3RtcFooter ReadMbc3Rtc(IGbcMbc3Bus bus, DateTimeOffset? nowUtc = null)
     {
@@ -310,9 +402,14 @@ internal static class CartridgeRtcProtocol
         public byte ReadByte(uint byteAddress)
         {
             byte[] buf = new byte[1];
-            if (!protocol.TryReadGbc(byteAddress, buf, 1000))
-                throw new IOException(ClientText.Tf("client", "proto_mbc3_read_err", "Failed to read MBC3 register 0x{0:X4}: {1}", byteAddress, protocol.DescribeLastAckFailure()));
+            ReadBytes(byteAddress, buf);
             return buf[0];
+        }
+
+        public void ReadBytes(uint byteAddress, byte[] buffer)
+        {
+            if (!protocol.TryReadGbc(byteAddress, buffer, 1000))
+                throw new IOException(ClientText.Tf("client", "proto_mbc3_read_err", "Failed to read MBC3 register 0x{0:X4}: {1}", byteAddress, protocol.DescribeLastAckFailure()));
         }
     }
 }

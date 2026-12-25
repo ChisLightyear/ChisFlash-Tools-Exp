@@ -1,60 +1,57 @@
 {
-    "schemaVersion":  11,
-    "catalogVersion":  "2026-12-20",
-    "platform":  "MIX",
-    "entries":  [
-                    {
-                        "id":  "mix.fc-mbcx",
-                        "legacyMode":  "FcMbcx",
-                        "platform":  "MIX",
-                        "family":  "MIX",
-                        "revision":  "v2",
-                        "displayName":  "MIX v2 合卡（NES / MD / SNES）",
-                        "topology":  "SingleNor",
-                        "norCount":  1,
-                        "nominalCapacityMiB":  null,
-                        "allowedNorIds":  [
-
-                                          ],
-                        "battery":  "Present",
-                        "saveSizeRule":  "物理 bank 0～59 独占池，60～63 共享工作 RAM",
-                        "writeStrategy":  "MixV2",
-                        "maxGames":  null,
-                        "maxSingleRomMiB":  null,
-                        "defaultSramPatch":  null,
-                        "defaultWaitcntPatch":  null,
-                        "isBatterylessMulticart":  false,
-                        "usesMulticartSaveBattery":  false,
-                        "verifyPolicy":  "None",
-                        "compatibleWorkflows":  [
-                                                    "BeggarCompatible",
-                                                    "Dmg02"
-                                                ],
-                        "hasHardwareId":  false,
-                        "detectionMarkers":  [
-
-                                             ],
-                        "displayFallbackEn":  "32M · MIX · NES / MD / SNES",
-                        "displayTextSection":  "gbc_profile",
-                        "displayTextKey":  "mix",
-                        "backupSramBeforeScan":  false,
-                        "bankSwitchLockRisk":  false,
-                        "saveInterface":  "Sram",
-                        "saveIsVirtual":  null,
-                        "saveBackend":  "Unknown",
-                        "saveIoStrategy":  "Unknown",
-                        "gpio":  {
-                                     "clock":  "None",
-                                     "gyro":  "Unknown",
-                                     "rumble":  "Unknown"
-                                 },
-                        "configStrategy":  "None",
-                        "power":  {
-                                      "voltageVolts":  null,
-                                      "mode":  "Unknown",
-                                      "bootSettleMs":  null,
-                                      "saveCommitHoldMs":  null
-                                  }
-                    }
-                ]
+    "schemaVersion": 11,
+    "catalogVersion": "2026-12-25",
+    "platform": "MIX",
+    "entries": [
+        {
+            "id": "mix.fc-mbcx",
+            "legacyMode": "FcMbcx",
+            "platform": "MIX",
+            "family": "MIX",
+            "revision": "v2",
+            "displayName": "MIX v2 合卡（NES / MD / SNES）",
+            "topology": "SingleNor",
+            "norCount": 1,
+            "nominalCapacityMiB": 32,
+            "allowedNorIds": [],
+            "battery": "Present",
+            "saveSizeRule": "512 KiB (4 Mbit) SRAM：物理 bank 0～59 独占池，60～63 共享工作 RAM",
+            "writeStrategy": "MixV2",
+            "maxGames": null,
+            "maxSingleRomMiB": null,
+            "defaultSramPatch": null,
+            "defaultWaitcntPatch": null,
+            "isBatterylessMulticart": false,
+            "usesMulticartSaveBattery": false,
+            "verifyPolicy": "None",
+            "compatibleWorkflows": [
+                "BeggarCompatible",
+                "Dmg02"
+            ],
+            "hasHardwareId": false,
+            "detectionMarkers": [],
+            "displayFallbackEn": "32M · MIX · NES / MD / SNES",
+            "displayTextSection": "gbc_profile",
+            "displayTextKey": "mix",
+            "backupSramBeforeScan": false,
+            "bankSwitchLockRisk": false,
+            "saveInterface": "Sram",
+            "saveIsVirtual": false,
+            "saveBackend": "DirectChip",
+            "saveIoStrategy": "BeggarMaxRamSlot",
+            "gpio": {
+                "clock": "None",
+                "gyro": "None",
+                "rumble": "None"
+            },
+            "configStrategy": "None",
+            "power": {
+                "voltageVolts": 5.0,
+                "mode": "OnDemand",
+                "bootSettleMs": null,
+                "saveCommitHoldMs": null
+            },
+            "notes": "硬件与 MAX 32M 板卡及自由合卡固件相同（512 KiB SRAM，支持 3.3V/5V），仅目录与 SRAM bank 池用法不同。"
+        }
+    ]
 }

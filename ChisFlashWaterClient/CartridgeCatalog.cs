@@ -54,6 +54,7 @@ public enum CartridgeSaveInterface
     Sram,
     Fram,
     Flash,
+    Eeprom,
 }
 
 public enum CartridgeSaveBackend
@@ -478,6 +479,9 @@ internal static class CartridgeCatalog
             warnings.Add($"{ctx}: DirectChipFram 通常搭配 saveInterface=Fram（当前 {entry.SaveInterface}）。");
         if (entry.SaveIoStrategy == CartridgeSaveIoStrategy.DirectChipRam && entry.SaveInterface != CartridgeSaveInterface.Sram)
             warnings.Add($"{ctx}: DirectChipRam 通常搭配 saveInterface=Sram（当前 {entry.SaveInterface}）。");
+        if (entry.SaveIoStrategy is CartridgeSaveIoStrategy.GbaEeprom or CartridgeSaveIoStrategy.GbcMbc7Eeprom or CartridgeSaveIoStrategy.GbcTama5Eeprom &&
+            entry.SaveInterface != CartridgeSaveInterface.Eeprom)
+            warnings.Add($"{ctx}: EEPROM 存档策略通常搭配 saveInterface=Eeprom（当前 {entry.SaveInterface}）。");
         if (entry.SaveIoStrategy is CartridgeSaveIoStrategy.DirectChipRam or CartridgeSaveIoStrategy.DirectChipFram or CartridgeSaveIoStrategy.DirectChipFlash &&
             entry.Platform != CartridgePlatform.GBA)
             warnings.Add($"{ctx}: DirectChip* 存档策略通常用于 GBA 平台（当前 {entry.Platform}）。");

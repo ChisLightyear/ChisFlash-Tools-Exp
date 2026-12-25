@@ -782,6 +782,25 @@ public static class WaterCartScanner
                         result.GameBoyMenuTitleCapacity = GameBoyRomHeaderService.GetFixedSlotWritableTitleLength(header);
                     }
                 }
+                else if (!result.IsFcMbcxContent && !result.IsMdMbcxContent &&
+                         result.IsChipRecognized &&
+                         resolvedGeometry.DeviceSizeBytes is 0x800000 or 0x2000000)
+                {
+                    // 仅对无合卡目录的 8M/32M 已知 NOR 烧录卡执行两步只读 RTC 探测（不锁 bank、不改存档）。
+                    try
+                    {
+                        if (CartridgeRtcProtocol.ProbeMbc3Rtc(device, out var mbc3Rtc))
+                        {
+                            result.DetectedGbcHardwareRtc = true;
+                            result.DetectedGbcRtcFooter = mbc3Rtc;
+                            log?.Invoke($"MBCX/MBC3 RTC: detected ({mbc3Rtc.Days}d {mbc3Rtc.Hours:D2}:{mbc3Rtc.Minutes:D2}:{mbc3Rtc.Seconds:D2})");
+                        }
+                    }
+                    catch
+                    {
+                        // 探测失败时安全忽略，保持手动选型
+                    }
+                }
             }
             return true;
         }

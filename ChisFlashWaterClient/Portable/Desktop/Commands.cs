@@ -197,6 +197,7 @@ public sealed partial class MainWindow
         }
         if (!await Confirm(description, true)) throw new OperationCanceledException();
         var token = operation!.Token;
+        var burnWatch = System.Diagnostics.Stopwatch.StartNew();
         try { await Task.Run(() => session.Burn(token)); }
         catch
         {
@@ -211,33 +212,82 @@ public sealed partial class MainWindow
             if (selectedHapticBankParsed is not { } bank)
             {
                 AddLog(TClient("cfg_haptic_burn_sync_no_file", "Update haptics after burn is checked, but no haptic file is selected; skipped."));
-                return;
             }
-            AddLog(TfClient("cfg_haptic_burn_sync_start", "ROM burned. Writing {0} haptic slots…", bank.Capacity));
-            try
+            else
             {
-                await Task.Run(() => session.WriteHapticsBankToCart(bank.Slots, (slotId, totalSlots, word, totalWords) =>
+                AddLog(TfClient("cfg_haptic_burn_sync_start", "ROM burned. Writing {0} haptic slots…", bank.Capacity));
+                try
                 {
-                    double pct = totalSlots <= 0 ? 0 : slotId == 0 ? 0 : ((slotId - 1) + (double)word / totalWords) / totalSlots * 100.0;
-                    Dispatcher.UIThread.Post(() =>
+                    await Task.Run(() => session.WriteHapticsBankToCart(bank.Slots, (slotId, totalSlots, word, totalWords) =>
                     {
-                        ShowProgress(new TransferProgress(
-                            slotId > 0
-                                ? TfClient("cfg_haptic_write_progress", "Writing slot #{0}/{1} (word {2}/{3})…", slotId, totalSlots, word, totalWords)
-                                : TfClient("cfg_haptic_burn_sync_start", "ROM burned. Writing {0} haptic slots…", totalSlots),
-                            pct, 0, TimeSpan.Zero));
-                    });
-                }, token), token);
-                AddLog(TfClient("cfg_haptic_burn_sync_done", "✓ Haptic slots updated after burn ({0} slots).", bank.Capacity));
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                string warn = TfClient("cfg_haptic_burn_sync_failed", "⚠ ROM burn succeeded, but haptic bank write failed: {0}", ex.Message);
-                AddLog(warn);
-                throw new InvalidOperationException(warn, ex);
+                        double pct = totalSlots <= 0 ? 0 : slotId == 0 ? 0 : ((slotId - 1) + (double)word / totalWords) / totalSlots * 100.0;
+                        Dispatcher.UIThread.Post(() =>
+                        {
+                            ShowProgress(new TransferProgress(
+                                slotId > 0
+                                    ? TfClient("cfg_haptic_write_progress", "Writing slot #{0}/{1} (word {2}/{3})…", slotId, totalSlots, word, totalWords)
+                                    : TfClient("cfg_haptic_burn_sync_start", "ROM burned. Writing {0} haptic slots…", totalSlots),
+                                pct, 0, TimeSpan.Zero));
+                        });
+                    }, token), token);
+                    AddLog(TfClient("cfg_haptic_burn_sync_done", "✓ Haptic slots updated after burn ({0} slots).", bank.Capacity));
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    string warn = TfClient("cfg_haptic_burn_sync_failed", "⚠ ROM burn succeeded, but haptic bank write failed: {0}", ex.Message);
+                    AddLog(warn);
+                    throw new InvalidOperationException(warn, ex);
+                }
             }
         }
+
+        burnWatch.Stop();
+        TimeSpan burnElapsed = burnWatch.Elapsed;
+        long burnBytes = session.OperationBytes;
+        string elapsedText = $"{burnElapsed.TotalSeconds:F1}s";
+        string rateDetail = elapsedText;
+        if (burnBytes > 0 && burnElapsed.TotalSeconds >= 0.05)
+        {
+            double bps = burnBytes / burnElapsed.TotalSeconds;
+            string speedStr = bps >= 1048576.0 ? $"{bps / 1048576.0:F2} MiB/s" : $"{bps / 1024.0:F1} KiB/s";
+            rateDetail = $"{elapsedText} · {speedStr}";
+        }
+        string rateText = TfClient("desk_burn_rate_done", "Done · {0}", rateDetail);
+
+        // 烧录完成后自动执行一次重新扫描（保留当前卡型，重扫失败不覆盖烧录成功状态）。
+        string rescanMsg = TClient("desk_burn_rescanning", "Programming complete. Rescanning cartridge…");
+        AddLog(TClient("desk_burn_rescan_start", "Programming complete. Rescanning cartridge automatically…"));
+        ShowProgress(new TransferProgress(rescanMsg, null, 0, burnElapsed));
+        bool rescanOk = false;
+        try
+        {
+            await session.AnalyzeAsync(configuration: true, preserveProfile: true);
+            lastMbc3Rtc = session.Scan?.DetectedGbcRtcFooter;
+            if (!session.HasCartResponse)
+                throw new IOException(TClient("desk_no_nor_id", "No valid NOR ID."));
+            rescanOk = true;
+            AddLog(TClient("desk_burn_rescan_done", "Automatic post-burn rescan complete."));
+        }
+        catch (OperationCanceledException)
+        {
+            AddLog(TClient("desk_burn_rescan_cancelled", "Programming complete. Automatic rescan skipped."));
+        }
+        catch (Exception ex)
+        {
+            string reason = session.IsMtpSession ? ex.Message : ex.GetBaseException().Message;
+            AddLog(TfClient("desk_burn_rescan_failed", "Programming complete, but automatic rescan failed: {0}", reason));
+        }
+
+        pendingCompletionNotice = rescanOk
+            ? new(FooterNoticeKind.Success,
+                TfClient("desk_burn_done_rescanned", "✓ Burn complete · Rescanned ({0})", elapsedText),
+                rateText,
+                TClient("desk_burn_badge_done", "✓ Burn complete"))
+            : new(FooterNoticeKind.Warning,
+                TfClient("desk_burn_done_rescan_warn", "✓ Burn complete ({0}) · Auto-rescan failed, analyze manually", elapsedText),
+                rateText,
+                TClient("desk_burn_badge_warn", "✓ Burn complete (rescan)"));
     }
 
     private async Task Maintain(Maintenance action)

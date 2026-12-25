@@ -311,11 +311,11 @@ internal static class CartridgeIdentityBuilder
             GameCode: scan.Games.FirstOrDefault(g => !g.IsMenu)?.GameCode,
             RomTypeLabel: string.IsNullOrWhiteSpace(scan.ChipName) ? "NOR" : scan.ChipName,
             RomSizeBytes: scan.Geometry.DeviceSizeBytes > 0 ? scan.Geometry.DeviceSizeBytes : null,
-            GbcMapper: GbcMapperSubtype.Unknown,
+            GbcMapper: scan.DetectedGbcHardwareRtc ? GbcMapperSubtype.Mbc3Rtc : GbcMapperSubtype.Unknown,
             RawGbcCartridgeType: scan.DetectedGbcCartridgeType,
             SaveMediumLabel: null,
             SaveSizeBytes: null,
-            PeripheralsLabel: null);
+            PeripheralsLabel: scan.DetectedGbcHardwareRtc ? "RTC" : null);
     }
 
     private static string DescribeGbaFlashShortName(ushort flashId) => flashId switch

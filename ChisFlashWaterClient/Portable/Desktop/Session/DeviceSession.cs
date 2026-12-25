@@ -256,12 +256,16 @@ internal sealed partial class Form1 : IDisposable
         if (currentScanResult is not null) LoadInstalled(currentScanResult);
     }
 
-    internal async Task AnalyzeAsync(bool configuration)
+    internal long OperationBytes => transferred;
+    internal TimeSpan OperationElapsed => timer.Elapsed;
+
+    internal async Task AnalyzeAsync(bool configuration, bool preserveProfile = false)
     {
         string name = PortName ?? throw new InvalidOperationException(ShellText("请选择串口。", "Select a port."));
+        var previousProfile = Profile;
         if (IsMtpSession)
         {
-            ForgetHardware();
+            ForgetHardware(resetProgrammer: !preserveProfile);
             currentScanResult = await Task.Run(() =>
             {
                 using var client = MtpDeviceDiscovery.Open(name[5..]);
@@ -272,7 +276,7 @@ internal sealed partial class Form1 : IDisposable
             return;
         }
         var kind = GetRequiredSelectedProgrammerKind();
-        ForgetHardware();
+        ForgetHardware(resetProgrammer: !preserveProfile);
         if (IsMix)
         {
             mixSnapshot = await Task.Run(() =>
@@ -290,15 +294,26 @@ internal sealed partial class Form1 : IDisposable
         currentScanResult = result;
         lastScannedPortName = name;
         RememberGbcProfileCapacity(result);
-        bool chdrDetected = ApplyChdrDetection(result);
-        bool officialDetected = !chdrDetected && TryApplyOfficialDetection(result);
-        if (IsGb)
+        bool chdrDetected = !preserveProfile && ApplyChdrDetection(result);
+        bool officialDetected = !preserveProfile && !chdrDetected && TryApplyOfficialDetection(result);
+        if (preserveProfile)
+        {
+            Profile = IsGb && !Profiles().Contains(previousProfile) ? BurnProfileMode.GbcUnselected : previousProfile;
+        }
+        else if (IsGb)
         {
             if (!Profiles().Contains(Profile)) Profile = BurnProfileMode.GbcUnselected;
             if (!officialDetected)
             {
                 gbcFreeProfileAutoMatched = Profile == BurnProfileMode.GbcUnselected && MatchesGbcFreeMulticart(result);
                 if (gbcFreeProfileAutoMatched) Profile = BurnProfileMode.BeggarMaxSram;
+                else if (Profile == BurnProfileMode.GbcUnselected && result.DetectedGbcHardwareRtc)
+                {
+                    Profile = result.Geometry.DeviceSizeBytes == 0x800000
+                        ? BurnProfileMode.MbcxRtcEightMiB
+                        : BurnProfileMode.MbcxRtcThirtyTwoMiB;
+                    AppendLog(Tf("client", "official_cart_auto_detected", "Detected official cartridge: {0}", ProfileName(Profile)));
+                }
                 if (result.IsVfhram) Profile = BurnProfileMode.Vfhram;
             }
         }

@@ -31,6 +31,32 @@
       <Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
       <Setter Property="Opacity" Value="0.75"/>
     </Style>
+    <Style Selector="Border#StatusFooter.burn-done">
+      <Setter Property="Background" Value="{DynamicResource SuccessBarFill}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource SuccessBarBorder}"/>
+    </Style>
+    <Style Selector="Border#StatusPill.pill-success">
+      <Setter Property="Background" Value="{DynamicResource SuccessPillFill}"/>
+      <Setter Property="Padding" Value="8,2"/>
+    </Style>
+    <Style Selector="Border#StatusPill.pill-success > TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource SuccessPillInk}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Border#StatusPill.pill-warn">
+      <Setter Property="Background" Value="{DynamicResource WarnPillFill}"/>
+      <Setter Property="Padding" Value="8,2"/>
+    </Style>
+    <Style Selector="Border#StatusPill.pill-warn > TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource WarnPillInk}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="Border#DoneHeaderBadge.pill-warn">
+      <Setter Property="Background" Value="{DynamicResource WarnPillFill}"/>
+    </Style>
+    <Style Selector="Border#DoneHeaderBadge.pill-warn > TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource WarnPillInk}"/>
+    </Style>
   </Window.Styles>
   <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto">
     <Border Background="{DynamicResource Masthead}" BorderBrush="{DynamicResource Rule}" BorderThickness="0,0,0,1" Padding="20,9">
@@ -41,6 +67,11 @@
           <TextBlock Text="ChisFlash" FontSize="20" FontWeight="Bold" LetterSpacing="-0.6"/>
           <TextBlock Text="Water" Foreground="{DynamicResource AccentInk}" FontSize="19" Margin="-5,0,0,0"/>
           <TextBlock x:Name="VersionLabel" Classes="field" Margin="0,3,0,0"/>
+          <Border x:Name="DoneHeaderBadge" IsVisible="False" CornerRadius="4" Padding="8,2"
+                  VerticalAlignment="Center" Margin="6,0,0,0" Background="{DynamicResource SuccessPillFill}">
+            <TextBlock x:Name="DoneHeaderText" FontSize="12" FontWeight="SemiBold"
+                       Foreground="{DynamicResource SuccessPillInk}"/>
+          </Border>
         </StackPanel>
         <Menu x:Name="Commands" Grid.Column="1" Background="Transparent" VerticalAlignment="Center"/>
         <TextBlock x:Name="ThemeLabel" Grid.Column="2" Classes="field" Margin="0,0,8,0"/>
@@ -155,11 +186,17 @@
       </Grid>
     </Border>
     <TextBox Grid.Row="4" x:Name="LogBox" Margin="20,8,20,0" Height="128" FontSize="12" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" IsVisible="False"/>
-    <Grid Grid.Row="5" ColumnDefinitions="*,Auto,186,Auto" Margin="20,6,16,7" ColumnSpacing="16">
-      <TextBlock x:Name="Status" TextTrimming="CharacterEllipsis" FontSize="13" Foreground="{DynamicResource Muted}"/>
-      <TextBlock x:Name="Rate" Grid.Column="1" FontSize="12"/>
-      <ProgressBar Grid.Column="2" x:Name="Meter" Height="6" VerticalAlignment="Center" CornerRadius="3" Foreground="{DynamicResource MeterFill}"/>
-      <Button Grid.Column="3" x:Name="LogButton" Classes="link"/>
-    </Grid>
+    <Border Grid.Row="5" x:Name="StatusFooter" Margin="16,4,12,6" Padding="6,3"
+            CornerRadius="{DynamicResource ButtonRadius}" BorderThickness="1"
+            Background="Transparent" BorderBrush="Transparent">
+      <Grid ColumnDefinitions="*,Auto,186,Auto" ColumnSpacing="16">
+        <Border x:Name="StatusPill" HorizontalAlignment="Left" CornerRadius="4" Padding="0" Background="Transparent">
+          <TextBlock x:Name="Status" TextTrimming="CharacterEllipsis" FontSize="13" Foreground="{DynamicResource Muted}"/>
+        </Border>
+        <TextBlock x:Name="Rate" Grid.Column="1" FontSize="12"/>
+        <ProgressBar Grid.Column="2" x:Name="Meter" Height="6" VerticalAlignment="Center" CornerRadius="3" Foreground="{DynamicResource MeterFill}"/>
+        <Button Grid.Column="3" x:Name="LogButton" Classes="link"/>
+      </Grid>
+    </Border>
   </Grid>
 </Window>

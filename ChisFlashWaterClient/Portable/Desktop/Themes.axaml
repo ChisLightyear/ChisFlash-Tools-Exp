@@ -25,6 +25,12 @@
       <SolidColorBrush x:Key="DisabledInk">#7E8E96</SolidColorBrush>
       <SolidColorBrush x:Key="MeterFill">#008767</SolidColorBrush>
       <SolidColorBrush x:Key="HoverFill">#EBF5F2</SolidColorBrush>
+      <SolidColorBrush x:Key="SuccessBarFill">#ECFDF5</SolidColorBrush>
+      <SolidColorBrush x:Key="SuccessBarBorder">#A7F3D0</SolidColorBrush>
+      <SolidColorBrush x:Key="SuccessPillFill">#15803D</SolidColorBrush>
+      <SolidColorBrush x:Key="SuccessPillInk">#FFFFFF</SolidColorBrush>
+      <SolidColorBrush x:Key="WarnPillFill">#B45309</SolidColorBrush>
+      <SolidColorBrush x:Key="WarnPillInk">#FFFFFF</SolidColorBrush>
       <CornerRadius x:Key="ButtonRadius">6</CornerRadius>
       <CornerRadius x:Key="CardRadius">9</CornerRadius>
     </ResourceDictionary>
@@ -51,6 +57,12 @@
       <SolidColorBrush x:Key="DisabledInk">#747982</SolidColorBrush>
       <SolidColorBrush x:Key="MeterFill">#0976CD</SolidColorBrush>
       <SolidColorBrush x:Key="HoverFill">#E5F2FF</SolidColorBrush>
+      <SolidColorBrush x:Key="SuccessBarFill">#E9F7EF</SolidColorBrush>
+      <SolidColorBrush x:Key="SuccessBarBorder">#8FD1A9</SolidColorBrush>
+      <SolidColorBrush x:Key="SuccessPillFill">#16794B</SolidColorBrush>
+      <SolidColorBrush x:Key="SuccessPillInk">#FFFFFF</SolidColorBrush>
+      <SolidColorBrush x:Key="WarnPillFill">#B45309</SolidColorBrush>
+      <SolidColorBrush x:Key="WarnPillInk">#FFFFFF</SolidColorBrush>
       <CornerRadius x:Key="ButtonRadius">1</CornerRadius>
       <CornerRadius x:Key="CardRadius">1</CornerRadius>
     </ResourceDictionary>
@@ -77,6 +89,12 @@
       <SolidColorBrush x:Key="DisabledInk">#8E7552</SolidColorBrush>
       <SolidColorBrush x:Key="MeterFill">#DE8300</SolidColorBrush>
       <SolidColorBrush x:Key="HoverFill">#FFF0D1</SolidColorBrush>
+      <SolidColorBrush x:Key="SuccessBarFill">#EDF8E8</SolidColorBrush>
+      <SolidColorBrush x:Key="SuccessBarBorder">#B7DC9D</SolidColorBrush>
+      <SolidColorBrush x:Key="SuccessPillFill">#2E7D32</SolidColorBrush>
+      <SolidColorBrush x:Key="SuccessPillInk">#FFFFFF</SolidColorBrush>
+      <SolidColorBrush x:Key="WarnPillFill">#B45309</SolidColorBrush>
+      <SolidColorBrush x:Key="WarnPillInk">#FFFFFF</SolidColorBrush>
       <CornerRadius x:Key="ButtonRadius">10</CornerRadius>
       <CornerRadius x:Key="CardRadius">14</CornerRadius>
     </ResourceDictionary>
@@ -103,6 +121,12 @@
       <SolidColorBrush x:Key="DisabledInk">#8494AE</SolidColorBrush>
       <SolidColorBrush x:Key="MeterFill">#8BC9FF</SolidColorBrush>
       <SolidColorBrush x:Key="HoverFill">#2A374D</SolidColorBrush>
+      <SolidColorBrush x:Key="SuccessBarFill">#122B22</SolidColorBrush>
+      <SolidColorBrush x:Key="SuccessBarBorder">#22543D</SolidColorBrush>
+      <SolidColorBrush x:Key="SuccessPillFill">#16A34A</SolidColorBrush>
+      <SolidColorBrush x:Key="SuccessPillInk">#FFFFFF</SolidColorBrush>
+      <SolidColorBrush x:Key="WarnPillFill">#D97706</SolidColorBrush>
+      <SolidColorBrush x:Key="WarnPillInk">#FFFFFF</SolidColorBrush>
       <CornerRadius x:Key="ButtonRadius">6</CornerRadius>
       <CornerRadius x:Key="CardRadius">9</CornerRadius>
     </ResourceDictionary>

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -9,6 +10,9 @@ using ChisFlashWaterClient.Services;
 using Profile = ChisFlashWaterClient.Form1.BurnProfileMode;
 
 namespace ChisFlashWaterClient.Desktop;
+
+internal enum FooterNoticeKind { Normal, Success, Warning }
+internal sealed record FooterCompletionNotice(FooterNoticeKind Kind, string StatusText, string RateText, string BadgeText);
 
 public sealed partial class MainWindow : Window
 {
@@ -44,6 +48,9 @@ public sealed partial class MainWindow : Window
             selectedHapticBankParsed.Sha256, selectedHapticBankParsed.Capacity, selectedHapticBankParsed.FileCrcs.Count);
     }
     private bool syncHapticOnBurn;
+    private FooterCompletionNotice? pendingCompletionNotice;
+    private FooterCompletionNotice? activeCompletionNotice;
+    internal bool SuppressSystemNotifications { get; set; }
     private GameRow? Selected => Games.SelectedItem as GameRow;
     internal Form1 Session => session;
 
@@ -52,6 +59,7 @@ public sealed partial class MainWindow : Window
     internal MainWindow(bool discover, string? themeConfigPath = null)
     {
         InitializeComponent();
+        SuppressSystemNotifications = !discover;
         VersionLabel.Text = DesktopApp.DisplayVersion;
         AddLog($"ChisFlash Water {DesktopApp.DisplayVersion} · {System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier}");
         this.themeConfigPath = themeConfigPath ?? AppConfigService.ConfigPath;
@@ -143,7 +151,13 @@ public sealed partial class MainWindow : Window
         Languages.SelectionChanged += (_, _) =>
         {
             if (updating || busy || Languages.SelectedItem is not UiLanguage value) return;
-            try { LocalizedText.SetCurrent(value); Localize(); Render(); Status.Text = TClient("desk_ready", "Ready"); }
+            try
+            {
+                LocalizedText.SetCurrent(value);
+                Localize();
+                Render();
+                if (activeCompletionNotice is null) Status.Text = TClient("desk_ready", "Ready");
+            }
             catch (Exception ex) { ShowError(ex); }
         };
         Ports.SelectionChanged += async (_, _) =>
@@ -214,6 +228,82 @@ public sealed partial class MainWindow : Window
         });
     }
 
+    internal void ApplyFooterNotice(FooterCompletionNotice? notice)
+    {
+        if (notice is null || notice.Kind == FooterNoticeKind.Normal)
+        {
+            ClearCompletionNotice();
+            return;
+        }
+        bool isWarn = notice.Kind == FooterNoticeKind.Warning;
+        activeCompletionNotice = notice;
+        StatusFooter.Classes.Set("burn-done", !isWarn);
+        StatusPill.Classes.Set("pill-success", !isWarn);
+        StatusPill.Classes.Set("pill-warn", isWarn);
+        DoneHeaderBadge.Classes.Set("pill-warn", isWarn);
+        Status.Text = notice.StatusText;
+        Rate.Text = notice.RateText;
+        Meter.IsIndeterminate = false;
+        Meter.Value = 100;
+        DoneHeaderText.Text = notice.BadgeText;
+        DoneHeaderBadge.IsVisible = true;
+    }
+
+    internal void ClearCompletionNotice()
+    {
+        activeCompletionNotice = null;
+        StatusFooter.Classes.Set("burn-done", false);
+        StatusPill.Classes.Set("pill-success", false);
+        StatusPill.Classes.Set("pill-warn", false);
+        DoneHeaderBadge.Classes.Set("pill-warn", false);
+        DoneHeaderBadge.IsVisible = false;
+    }
+
+    private void NotifyBurnCompleted()
+    {
+        if (SuppressSystemNotifications || !OperatingSystem.IsWindows()) return;
+        try { _ = MessageBeep(MbIconAsterisk); } catch { }
+        if (IsActive) return;
+        try
+        {
+            if (TryGetPlatformHandle()?.Handle is { } hwnd && hwnd != 0)
+            {
+                var info = new FlashWindowInfo
+                {
+                    Size = (uint)Marshal.SizeOf<FlashWindowInfo>(),
+                    Hwnd = hwnd,
+                    Flags = FlashwTray | FlashwTimerNoFg,
+                    Count = 3,
+                    Timeout = 0,
+                };
+                _ = FlashWindowEx(ref info);
+            }
+        }
+        catch { }
+    }
+
+    private const uint MbIconAsterisk = 0x00000040;
+    private const uint FlashwTray = 0x00000002;
+    private const uint FlashwTimerNoFg = 0x0000000C;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FlashWindowInfo
+    {
+        public uint Size;
+        public nint Hwnd;
+        public uint Flags;
+        public uint Count;
+        public uint Timeout;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool MessageBeep(uint type);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool FlashWindowEx(ref FlashWindowInfo pwfi);
+
     private void RequestCancellation()
     {
         operation?.Cancel();
@@ -226,29 +316,42 @@ public sealed partial class MainWindow : Window
         if (busy) return;
         using var source = new CancellationTokenSource();
         operation = source;
+        pendingCompletionNotice = null;
+        ClearCompletionNotice();
         session.BeginOperation();
         SetWorking(true, cancellable);
         try
         {
             await action();
-            Status.Text = TClient("desk_ready", "Ready");
             if (session.EraseSpeed > 0) AddLog(TClient("desk_erase_speed", "Erase speed") + $" · {session.EraseSpeed:F2} MiB/s");
-            Meter.Value = 100;
+            if (pendingCompletionNotice is { } notice)
+            {
+                ApplyFooterNotice(notice);
+                NotifyBurnCompleted();
+            }
+            else
+            {
+                Status.Text = TClient("desk_ready", "Ready");
+                Meter.Value = 100;
+            }
         }
         catch (OperationCanceledException)
         {
+            ClearCompletionNotice();
             Meter.Value = 0;
             Status.Text = TClient("desk_cancelled", "Cancelled");
             AddLog(Status.Text);
         }
         catch (Exception ex)
         {
+            ClearCompletionNotice();
             Meter.Value = 0;
             ShowError(ex);
             await Ask(TClient("desk_op_failed", "Operation failed"), Status.Text ?? ex.Message, false, TClient("cfg_close", "Close"));
         }
         finally
         {
+            pendingCompletionNotice = null;
             operation = null;
             SetWorking(false, false);
             if (closeAfterOperation) Close();
@@ -352,6 +455,7 @@ public sealed partial class MainWindow : Window
             updating = false;
             return;
         }
+        lastMbc3Rtc = null;
         session.SelectDevice(chosen, manual);
         if (session.Module is not null) await Task.Run(session.Connect);
     }
@@ -369,6 +473,7 @@ public sealed partial class MainWindow : Window
         }
         AddLog(TClient("desk_analyze", "Analyze cart"));
         await session.AnalyzeAsync(true);
+        lastMbc3Rtc = session.Scan?.DetectedGbcRtcFooter;
         if (!session.HasCartResponse) throw new IOException(TClient("desk_no_nor_id", "No valid NOR ID."));
     }
 }
