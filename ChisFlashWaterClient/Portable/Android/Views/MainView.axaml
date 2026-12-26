@@ -14,14 +14,17 @@
             <Button x:Name="BtnUpdateBadge" IsVisible="False" Content="Update" FontSize="11" FontWeight="SemiBold"
                     Padding="8,3" CornerRadius="10" Background="#D97706" Foreground="White" BorderThickness="0" />
             <Border CornerRadius="10" Padding="8,3" Background="#1F8A70">
-              <TextBlock x:Name="ConnBadge" Text="Offline" FontSize="11" FontWeight="SemiBold" Foreground="White" />
+              <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                <Ellipse x:Name="ConnDot" Classes="conn-dot" Width="7" Height="7" VerticalAlignment="Center" />
+                <TextBlock x:Name="ConnBadge" Text="Offline" FontSize="11" FontWeight="SemiBold" Foreground="White" />
+              </StackPanel>
             </Border>
           </StackPanel>
         </Grid>
       </Border>
 
       <!-- Global Progress Bar -->
-      <Border Grid.Row="1" x:Name="ProgressHost" IsVisible="False" Background="#E6F4F0" Padding="14,8" BorderThickness="0,0,0,1" BorderBrush="#9ED4C3">
+      <Border Grid.Row="1" x:Name="ProgressHost" Classes="progress-banner" IsVisible="False" Background="#E6F4F0" Padding="14,8" BorderThickness="0,0,0,1" BorderBrush="#9ED4C3">
         <StackPanel Spacing="4">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
             <TextBlock x:Name="ProgressStageText" Text="Working…" FontSize="12" FontWeight="SemiBold" Foreground="#004D3B" TextTrimming="CharacterEllipsis" />
@@ -33,8 +36,8 @@
       </Border>
 
       <!-- 4-Tab Content -->
-      <ScrollViewer Grid.Row="2" Padding="12">
-        <StackPanel Spacing="12">
+      <ScrollViewer Grid.Row="2" x:Name="MainScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <StackPanel x:Name="MainScrollContent" Spacing="12" Margin="12">
 
           <!-- Tab 0: Cart & Burn -->
           <StackPanel x:Name="TabCart" Spacing="12">
@@ -82,7 +85,7 @@
                 <!-- Menu Preview -->
                 <Border x:Name="PreviewCard" IsVisible="False" CornerRadius="10" Padding="8" Background="#11161C" BorderBrush="#33FFFFFF" BorderThickness="1">
                   <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                    <Image x:Name="MenuPreviewImage" Width="144" Height="96" Stretch="Uniform" />
+                    <Image x:Name="MenuPreviewImage" MaxWidth="128" MaxHeight="86" Stretch="Uniform" />
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                       <TextBlock x:Name="PreviewTitleText" Text="Menu Screen Preview" FontSize="12" FontWeight="SemiBold" Foreground="White" />
                       <TextBlock x:Name="PreviewHintText" Text="Tap a game row below to preview and edit title, patches or save" FontSize="11" Foreground="#C8D2DC" TextWrapping="Wrap" />
@@ -97,7 +100,7 @@
             <Border Classes="card">
               <StackPanel Spacing="9">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBlock x:Name="LblQueueTitle" Text="Workspace Queue" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  <TextBlock x:Name="LblQueueTitle" Text="Workspace Queue" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
                   <TextBlock Grid.Column="1" x:Name="QueueCapText" Text="0 games · 0 / 128 MiB" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                 </Grid>
 
@@ -130,7 +133,7 @@
           <StackPanel x:Name="TabSaves" Spacing="12" IsVisible="False">
             <Border Classes="card">
               <StackPanel Spacing="9">
-                <TextBlock x:Name="LblSaveHeader" Text="Cartridge ↔ Emulator Save Sync" FontSize="15" FontWeight="SemiBold" />
+                <TextBlock x:Name="LblSaveHeader" Text="Cartridge ↔ Emulator Save Sync" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <TextBlock x:Name="LblSaveDesc" Text="Grant access to your mGBA / Pizza Boy / RetroArch save folder once to export and restore saves directly. Saves with RTC footers prompt for clock sync." FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
                 <TextBlock x:Name="SaveDirText" Text="Save folder: Not granted (uses system Save dialog)" FontSize="12" TextWrapping="Wrap" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
@@ -142,7 +145,7 @@
 
             <Border Classes="card">
               <StackPanel Spacing="9">
-                <TextBlock x:Name="LblSaveTargetTitle" Text="Selected Game Save" FontSize="14" FontWeight="SemiBold" />
+                <TextBlock x:Name="LblSaveTargetTitle" Text="Selected Game Save" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <ComboBox x:Name="SaveGamePicker" HorizontalAlignment="Stretch" PlaceholderText="Analyze a cartridge to list installed games" />
                 <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="8">
                   <Button x:Name="BtnExportSave" Content="Export Save" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
@@ -155,7 +158,7 @@
 
             <Border Classes="card">
               <StackPanel Spacing="8">
-                <TextBlock x:Name="LblSaveFilesTitle" Text="Files in Granted Folder (.sav / .json)" FontSize="14" FontWeight="SemiBold" />
+                <TextBlock x:Name="LblSaveFilesTitle" Text="Files in Granted Folder (.sav / .json)" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <StackPanel x:Name="SaveFilesHost" Spacing="6" />
                 <TextBlock x:Name="SaveFilesEmptyText" Text="Save files appear here after granting a folder. Tap Write to restore to the selected game." FontSize="12" Opacity="0.65" TextWrapping="Wrap" />
               </StackPanel>
@@ -166,8 +169,8 @@
           <StackPanel x:Name="TabPeripherals" Spacing="12" IsVisible="False">
             <Border Classes="card">
               <StackPanel Spacing="9">
-                <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock x:Name="LblCamTitle" Text="Game Boy Pocket Camera (MAC-GBD)" FontSize="15" FontWeight="SemiBold" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBlock x:Name="LblCamTitle" Text="Game Boy Pocket Camera (MAC-GBD)" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                   <TextBlock Grid.Column="1" x:Name="CamCountText" Text="No album loaded" FontSize="11" Opacity="0.72" VerticalAlignment="Center" />
                 </Grid>
 
@@ -184,18 +187,20 @@
                 </Grid>
 
                 <Border CornerRadius="8" Background="#14181E" Padding="8" MinHeight="180">
-                  <StackPanel Spacing="6" HorizontalAlignment="Center">
-                    <Image x:Name="CamPreviewImage" Width="256" Height="224" Stretch="Uniform" />
-                    <TextBlock x:Name="CamCaptionText" Text="Open a 128 KiB .sav offline or read from a Pocket Camera cart" FontSize="11" Foreground="#CBD5E1" HorizontalAlignment="Center" TextWrapping="Wrap" />
+                  <StackPanel Spacing="6" HorizontalAlignment="Stretch">
+                    <Image x:Name="CamPreviewImage" MaxWidth="256" MaxHeight="224" HorizontalAlignment="Center" Stretch="Uniform" />
+                    <TextBlock x:Name="CamCaptionText" Text="Open a 128 KiB .sav offline or read from a Pocket Camera cart" FontSize="11" Foreground="#CBD5E1" TextAlignment="Center" TextWrapping="Wrap" />
                   </StackPanel>
                 </Border>
 
-                <Grid ColumnDefinitions="Auto,Auto,*,*,Auto" ColumnSpacing="5">
-                  <Button x:Name="BtnCamRotL" Content="↺" Classes="subtle" />
-                  <Button Grid.Column="1" x:Name="BtnCamRotR" Content="↻" Classes="subtle" />
-                  <Button Grid.Column="2" x:Name="BtnCamExportPng" Content="Export PNG" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="3" x:Name="BtnCamExportAll" Content="Export All" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="4" x:Name="BtnCamRestore" Content="Restore" Classes="subtle" />
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                  <Button x:Name="BtnCamExportPng" Content="Export PNG" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="1" x:Name="BtnCamExportAll" Content="Export All" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                </Grid>
+                <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6">
+                  <Button x:Name="BtnCamRotL" Content="↺" Classes="subtle" MinWidth="44" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="1" x:Name="BtnCamRotR" Content="↻" Classes="subtle" MinWidth="44" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="2" x:Name="BtnCamRestore" Content="Restore" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                 </Grid>
                 <Button x:Name="BtnCamImportImg" Content="Import Phone Photo to Current Slot" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
 
@@ -204,7 +209,7 @@
                 <Expander x:Name="ExpCamLive" Header="Live View (Carbonate / LK Mode)" HorizontalAlignment="Stretch">
                   <StackPanel Spacing="8" Margin="0,6,0,0">
                     <Border CornerRadius="8" Background="#14181E" Padding="6" MinHeight="120">
-                      <Image x:Name="CamLiveImage" Width="224" Height="196" Stretch="Uniform" HorizontalAlignment="Center" />
+                      <Image x:Name="CamLiveImage" MaxWidth="224" MaxHeight="196" Stretch="Uniform" HorizontalAlignment="Center" />
                     </Border>
                     <TextBlock x:Name="CamExposureText" Text="Exposure: —" FontSize="11" FontFamily="monospace" />
                     <Grid ColumnDefinitions="72,*" ColumnSpacing="8">
@@ -232,7 +237,7 @@
             <!-- RTC -->
             <Border Classes="card">
               <StackPanel Spacing="9">
-                <TextBlock x:Name="LblRtcTitle" Text="RTC Clock &amp; 1.1V Virtual Speed Probe" FontSize="15" FontWeight="SemiBold" />
+                <TextBlock x:Name="LblRtcTitle" Text="RTC Clock &amp; 1.1V Virtual Speed Probe" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <TextBlock x:Name="RtcPhoneText" Text="Phone time: --" FontSize="12" FontFamily="monospace" />
                 <TextBlock x:Name="RtcCartText" Text="Cart time: Not read" FontSize="12" FontFamily="monospace" TextWrapping="Wrap" />
                 <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
@@ -247,7 +252,7 @@
             <!-- Gyro / Tilt & Haptics -->
             <Border Classes="card">
               <StackPanel Spacing="9">
-                <TextBlock x:Name="LblGyroTitle" Text="1.2L Gyro / Tilt &amp; Haptic Bank" FontSize="15" FontWeight="SemiBold" />
+                <TextBlock x:Name="LblGyroTitle" Text="1.2L Gyro / Tilt &amp; Haptic Bank" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <TextBlock x:Name="GyroText" Text="Waiting (requires a 1.2L / 1.2V cartridge)" FontSize="12" TextWrapping="Wrap" />
                 <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
                   <Button x:Name="BtnReadGyro" Content="Read Gyro" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
@@ -267,7 +272,7 @@
           <StackPanel x:Name="TabSettings" Spacing="12" IsVisible="False">
             <Border Classes="card">
               <StackPanel Spacing="10">
-                <TextBlock x:Name="LblSettingsTitle" Text="General Settings" FontSize="15" FontWeight="SemiBold" />
+                <TextBlock x:Name="LblSettingsTitle" Text="General Settings" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                   <TextBlock x:Name="LblLanguage" Text="Language" VerticalAlignment="Center" FontSize="13" />
                   <ComboBox Grid.Column="1" x:Name="LangPicker" Width="140" />
@@ -297,7 +302,7 @@
                   <CheckBox Grid.Column="1" x:Name="ChkAutoUpdate" IsChecked="True" />
                 </Grid>
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBlock x:Name="VersionInfoText" Text="Current version: 2.046 r47" VerticalAlignment="Center" FontSize="12" Opacity="0.8" TextTrimming="CharacterEllipsis" />
+                  <TextBlock x:Name="VersionInfoText" Text="Current version: 2.046 r48" VerticalAlignment="Center" FontSize="12" Opacity="0.8" TextTrimming="CharacterEllipsis" />
                   <Button Grid.Column="1" x:Name="BtnCheckUpdate" Content="Check for Updates" Classes="subtle" />
                 </Grid>
                 <TextBlock x:Name="RomDirText" Text="ROM scan folder: Not granted" FontSize="12" TextWrapping="Wrap" Opacity="0.78" />
@@ -308,7 +313,7 @@
             <Border Classes="card">
               <StackPanel Spacing="8">
                 <Grid ColumnDefinitions="*,Auto">
-                  <TextBlock x:Name="LblLogTitle" Text="Activity Log" FontSize="14" FontWeight="SemiBold" />
+                  <TextBlock x:Name="LblLogTitle" Text="Activity Log" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
                   <Button Grid.Column="1" x:Name="BtnClearLog" Content="Clear" Classes="subtle" />
                 </Grid>
                 <TextBox x:Name="LogBox" IsReadOnly="True" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="240" FontSize="11" FontFamily="monospace" />
@@ -321,24 +326,25 @@
 
       <!-- Bottom Navigation -->
       <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource SystemControlForegroundBaseLowBrush}" Background="{DynamicResource SystemControlBackgroundAltHighBrush}" Padding="6,6">
-        <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="4">
-          <Button x:Name="NavCart" Content="Cart" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,10" />
-          <Button Grid.Column="1" x:Name="NavSaves" Content="Saves" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,10" />
-          <Button Grid.Column="2" x:Name="NavPeripherals" Content="Tools" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,10" />
-          <Button Grid.Column="3" x:Name="NavSettings" Content="Settings" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,10" />
+        <Grid x:Name="NavGrid" ColumnDefinitions="*,*,*,*" ColumnSpacing="4">
+          <Border x:Name="NavIndicator" Classes="nav-pill" Grid.Column="0" IsHitTestVisible="False" />
+          <Button x:Name="NavCart" Classes="nav-tab" Content="Cart" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,10" />
+          <Button Grid.Column="1" x:Name="NavSaves" Classes="nav-tab" Content="Saves" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,10" />
+          <Button Grid.Column="2" x:Name="NavPeripherals" Classes="nav-tab" Content="Tools" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,10" />
+          <Button Grid.Column="3" x:Name="NavSettings" Classes="nav-tab" Content="Settings" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,10" />
         </Grid>
       </Border>
     </Grid>
 
     <!-- Shared Modal Overlay -->
-    <Border x:Name="ModalOverlay" IsVisible="False" Background="#88000000" Padding="14">
-      <Border MaxWidth="520" MaxHeight="680" HorizontalAlignment="Stretch" VerticalAlignment="Center"
+    <Border x:Name="ModalOverlay" Classes="modal-backdrop" IsVisible="False" Background="#88000000" Padding="14">
+      <Border x:Name="ModalCard" Classes="modal-card" MaxWidth="520" MaxHeight="680" HorizontalAlignment="Stretch" VerticalAlignment="Center"
               CornerRadius="16" Background="{DynamicResource SystemControlBackgroundAltHighBrush}"
               BorderThickness="1" BorderBrush="#40808080" Padding="16">
         <Grid RowDefinitions="Auto,*,Auto" RowSpacing="12">
           <TextBlock x:Name="ModalTitle" Text="" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap" />
-          <ScrollViewer Grid.Row="1" x:Name="ModalScroll">
-            <StackPanel x:Name="ModalBody" Spacing="10" />
+          <ScrollViewer Grid.Row="1" x:Name="ModalScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="ModalBody" Spacing="10" Margin="0,0,2,0" />
           </ScrollViewer>
           <WrapPanel Grid.Row="2" x:Name="ModalButtons" HorizontalAlignment="Right" />
         </Grid>

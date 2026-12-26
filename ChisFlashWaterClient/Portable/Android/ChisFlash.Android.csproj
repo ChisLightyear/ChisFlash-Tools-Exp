@@ -45,9 +45,7 @@
     <AndroidAsset Include="../../Languages/*.ini" Link="Languages/%(Filename)%(Extension)" />
     <AndroidAsset Include="../../save_types.ini" Link="save_types.ini" />
     <AndroidAsset Include="../../Assets/menu*.gb;../../Assets/menu*.gba;../../Assets/batteryless_payload*.bin" Link="Assets/%(Filename)%(Extension)" />
-    <AndroidAsset Condition="Exists('../../../../menus/GBA_MultiMenu_extended-main/rom_builder/lk_multimenu.gba')" Include="../../../../menus/GBA_MultiMenu_extended-main/rom_builder/lk_multimenu.gba" Link="Assets/lk_multimenu.gba" />
-    <AndroidAsset Condition="!Exists('../../../../menus/GBA_MultiMenu_extended-main/rom_builder/lk_multimenu.gba')" Include="../../Assets/lk_multimenu.gba" Link="Assets/lk_multimenu.gba" />
-    <AndroidAsset Condition="Exists('../../../../menus/GBA_MultiMenu_extended_WL/rom_builder/lk_multimenu_wl.gba')" Include="../../../../menus/GBA_MultiMenu_extended_WL/rom_builder/lk_multimenu_wl.gba" Link="Assets/wl_magic_menu.gba" />
-    <AndroidAsset Condition="!Exists('../../../../menus/GBA_MultiMenu_extended_WL/rom_builder/lk_multimenu_wl.gba')" Include="../../Assets/wl_magic_menu.gba" Link="Assets/wl_magic_menu.gba" />
+    <AndroidAsset Include="../../Assets/lk_multimenu.gba" Link="Assets/lk_multimenu.gba" />
+    <AndroidAsset Include="../../Assets/wl_magic_menu.gba" Link="Assets/wl_magic_menu.gba" />
   </ItemGroup>
 </Project>

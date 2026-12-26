@@ -49,8 +49,7 @@ public sealed partial class MainView
         }
         else
         {
-            pendingSaveBytes = bytes;
-            App.Activity?.OpenCreateFilePicker(fileName, "application/octet-stream", fileName);
+            RequestFileSave(fileName, "application/octet-stream", bytes, fileName);
             SaveStatusText.Text = TMf("save_exported_picker", "Read save {0} ({1:N0} bytes). Choose a destination to save.", fileName, bytes.Length);
             AddLog(SaveStatusText.Text);
         }

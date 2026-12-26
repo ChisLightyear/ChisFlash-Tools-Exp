@@ -27,11 +27,17 @@ public sealed partial class MainView
         long SizeBytes,
         Android.Net.Uri Uri);
 
+    private readonly List<AvBitmap> queueThumbBitmaps = [];
+    private readonly List<AvBitmap> coverMgrThumbBitmaps = [];
+
     private void RefreshDevices(bool requestPermission)
     {
-        var usbList = AndroidUsbSerialManager.RefreshDevices();
-        activeUsb = usbList.FirstOrDefault();
+        if (busy) return;
+        string? prevPort = session.PortName;
+        bool prevHasPerm = activeUsb?.HasPermission ?? false;
+        usbEntries = AndroidUsbSerialManager.RefreshDevices();
 
+        bool selectionChanged = false;
         updatingUi = true;
         try
         {
@@ -39,19 +45,41 @@ public sealed partial class MainView
             DevicePicker.ItemsSource = discoveredDevices.Select(d => d.Description).ToArray();
             if (discoveredDevices.Count > 0)
             {
-                DevicePicker.SelectedIndex = 0;
-                session.SelectDevice(discoveredDevices[0], manualProgrammer);
+                int keepIdx = string.IsNullOrWhiteSpace(prevPort)
+                    ? -1
+                    : discoveredDevices.ToList().FindIndex(d => string.Equals(d.Port, prevPort, StringComparison.OrdinalIgnoreCase));
+                int targetIdx = keepIdx >= 0 ? keepIdx : 0;
+                DevicePicker.SelectedIndex = targetIdx;
+                var chosen = discoveredDevices[targetIdx];
+                activeUsb = usbEntries.FirstOrDefault(u => string.Equals(u.PortKey, chosen.Port, StringComparison.OrdinalIgnoreCase));
+                if (keepIdx < 0 || activeUsb?.HasPermission != prevHasPerm)
+                {
+                    session.SelectDevice(chosen, manualProgrammer);
+                    selectionChanged = true;
+                }
             }
             else
             {
                 DevicePicker.SelectedIndex = -1;
-                session.SelectDevice(null);
+                activeUsb = null;
+                if (prevPort is not null)
+                {
+                    session.SelectDevice(null);
+                    selectionChanged = true;
+                }
             }
         }
         finally { updatingUi = false; }
 
         UpdateUsbHeaderTexts();
         UpdateGbLinkBootButtonVisibility();
+        if (selectionChanged)
+        {
+            InvalidateWorkspaceMutation();
+            RefreshProfiles();
+            RenderQueue();
+            RefreshSaveGameList();
+        }
     }
 
     private void RefreshProgrammerPickerItems()
@@ -70,15 +98,17 @@ public sealed partial class MainView
 
     private void OnProgrammerSelectionChanged()
     {
-        if (updatingUi || ProgrammerPicker.SelectedIndex < 0) return;
+        if (updatingUi || busy || ProgrammerPicker.SelectedIndex < 0) return;
         manualProgrammer = ProgrammerPicker.SelectedIndex == 0
             ? null
             : ProgrammerModules.Choices[ProgrammerPicker.SelectedIndex - 1];
         if (DevicePicker.SelectedIndex >= 0 && DevicePicker.SelectedIndex < discoveredDevices.Count)
             session.SelectDevice(discoveredDevices[DevicePicker.SelectedIndex], manualProgrammer);
+        InvalidateWorkspaceMutation();
         RefreshProfiles();
         UpdateGbLinkBootButtonVisibility();
         RenderQueue();
+        RefreshSaveGameList();
     }
 
     private void UpdateGbLinkBootButtonVisibility()
@@ -170,10 +200,11 @@ public sealed partial class MainView
     {
         var tcs = new TaskCompletionSource<int>();
         var list = new ComboBox { ItemsSource = options, SelectedIndex = Math.Clamp(selected, 0, Math.Max(0, options.Count - 1)), HorizontalAlignment = HorizontalAlignment.Stretch };
-        ShowModal(title, body =>
+        ShowModalWithCancel(title, body =>
         {
             body.Children.Add(list);
         },
+        () => tcs.TrySetCanceled(),
         (TM("btn_cancel", "Cancel"), "", () => { CloseModal(); tcs.TrySetCanceled(); }),
         (TM("btn_ok", "OK"), "primary", () =>
         {
@@ -208,19 +239,24 @@ public sealed partial class MainView
         if (activeUsb is null)
         {
             ConnBadge.Text = TM("conn_offline", "Offline");
+            UpdateConnDot(connected: false, pending: false);
             DeviceTitle.Text = TM("usb_none_title", "No USB programmer connected");
             DeviceHint.Text = TM("usb_none_hint", "Connect a programmer via OTG (Beggar / Carbonate / WaterLink / GBxCart / Joey Jr / GB-Link / Game Bub)");
             return;
         }
 
         ConnBadge.Text = activeUsb.HasPermission ? TM("conn_connected", "Connected") : TM("conn_pending", "Pending");
+        UpdateConnDot(connected: activeUsb.HasPermission, pending: !activeUsb.HasPermission);
         DeviceTitle.Text = activeUsb.ProductName;
         DeviceHint.Text = $"{activeUsb.Module?.DisplayName(activeUsb.DeviceId) ?? TM("usb_unknown_model", "Unknown model")} · {activeUsb.PortKey}";
     }
 
     private async Task RefreshAndAuthorizeUsbAsync()
     {
-        RefreshDevices(false);
+        var prevBusy = busy;
+        busy = false;
+        try { RefreshDevices(false); }
+        finally { busy = prevBusy; }
         if (activeUsb is null)
         {
             AddLog(TM("usb_not_detected", "No compatible USB OTG programmer detected."));
@@ -230,7 +266,9 @@ public sealed partial class MainView
         {
             AddLog(TMf("usb_req_perm", "Requesting USB permission for {0}…", activeUsb.ProductName));
             bool ok = await AndroidUsbSerialManager.RequestPermissionAsync(activeUsb.Device);
-            RefreshDevices(false);
+            busy = false;
+            try { RefreshDevices(false); }
+            finally { busy = prevBusy; }
             AddLog(ok ? TM("usb_perm_ok", "USB permission granted.") : TM("usb_perm_denied", "USB permission denied."));
         }
         else
@@ -247,11 +285,17 @@ public sealed partial class MainView
         {
             bool granted = await AndroidUsbSerialManager.RequestPermissionAsync(activeUsb.Device);
             if (!granted) throw new UnauthorizedAccessException(TM("usb_need_perm", "USB permission not granted."));
-            RefreshDevices(false);
+            bool savedBusy = busy;
+            busy = false;
+            try { RefreshDevices(false); }
+            finally { busy = savedBusy; }
         }
         if (session.PortName is null)
         {
-            RefreshDevices(false);
+            bool savedBusy = busy;
+            busy = false;
+            try { RefreshDevices(false); }
+            finally { busy = savedBusy; }
             if (session.PortName is null)
                 throw new InvalidOperationException(TM("usb_port_not_ready", "Programmer port is not ready. Please refresh and try again."));
         }
@@ -259,16 +303,21 @@ public sealed partial class MainView
 
     private void OnDeviceSelectionChanged()
     {
-        if (updatingUi || DevicePicker.SelectedIndex < 0 || DevicePicker.SelectedIndex >= discoveredDevices.Count) return;
-        session.SelectDevice(discoveredDevices[DevicePicker.SelectedIndex], manualProgrammer);
+        if (updatingUi || busy || DevicePicker.SelectedIndex < 0 || DevicePicker.SelectedIndex >= discoveredDevices.Count) return;
+        var chosen = discoveredDevices[DevicePicker.SelectedIndex];
+        activeUsb = usbEntries.FirstOrDefault(u => string.Equals(u.PortKey, chosen.Port, StringComparison.OrdinalIgnoreCase));
+        session.SelectDevice(chosen, manualProgrammer);
+        InvalidateWorkspaceMutation();
+        UpdateUsbHeaderTexts();
         RefreshProfiles();
         UpdateGbLinkBootButtonVisibility();
         RenderQueue();
+        RefreshSaveGameList();
     }
 
     private void OnModeChanged()
     {
-        if (updatingUi) return;
+        if (updatingUi || busy) return;
         bool gb = ModePicker.SelectedIndex == 1;
         try
         {
@@ -282,6 +331,7 @@ public sealed partial class MainView
             updatingUi = false;
             return;
         }
+        InvalidateWorkspaceMutation();
         selectedRowIndex = -1;
         RefreshProfiles();
         UpdateGbLinkBootButtonVisibility();
@@ -305,10 +355,11 @@ public sealed partial class MainView
 
     private void OnProfileChanged()
     {
-        if (updatingUi || ProfilePicker.SelectedIndex < 0 || ProfilePicker.SelectedIndex >= visibleProfiles.Count) return;
+        if (updatingUi || busy || ProfilePicker.SelectedIndex < 0 || ProfilePicker.SelectedIndex >= visibleProfiles.Count) return;
         var target = visibleProfiles[ProfilePicker.SelectedIndex];
         session.ManualProfile = true;
         session.SelectProfile(target);
+        InvalidateWorkspaceMutation();
         selectedRowIndex = -1;
         RenderQueue();
         RefreshSaveGameList();
@@ -316,7 +367,7 @@ public sealed partial class MainView
 
     private void OnCapacityChanged()
     {
-        if (updatingUi || CapacityPicker.SelectedIndex < 0 || CapacityPicker.SelectedIndex >= OfflineCapacitiesMiB.Length) return;
+        if (updatingUi || busy || CapacityPicker.SelectedIndex < 0 || CapacityPicker.SelectedIndex >= OfflineCapacitiesMiB.Length) return;
         session.CapacityMiB = OfflineCapacitiesMiB[CapacityPicker.SelectedIndex];
         RenderQueue();
     }
@@ -326,6 +377,7 @@ public sealed partial class MainView
         await EnsureReadyForHardwareAsync();
         CartInfoText.Text = TM("analyze_reading", "Reading cartridge chip, layout and menu directory…");
         await session.AnalyzeAsync(configuration: true);
+        InvalidateWorkspaceMutation();
         RefreshProfiles();
         UpdateCartInfoText();
         RenderQueue();
@@ -376,6 +428,9 @@ public sealed partial class MainView
 
     private void RenderQueue()
     {
+        foreach (var bmp in queueThumbBitmaps) bmp.Dispose();
+        queueThumbBitmaps.Clear();
+
         var rows = session.Rows().ToList();
         var cap = session.GetCapacitySummary();
         QueueHost.Children.Clear();
@@ -426,7 +481,9 @@ public sealed partial class MainView
                 try
                 {
                     using var fs = File.OpenRead(coverPath);
-                    thumb.Child = new AvImage { Source = AvBitmap.DecodeToWidth(fs, 84), Stretch = Stretch.UniformToFill };
+                    var bmp = AvBitmap.DecodeToWidth(fs, 84);
+                    queueThumbBitmaps.Add(bmp);
+                    thumb.Child = new AvImage { Source = bmp, Stretch = Stretch.UniformToFill };
                 }
                 catch { }
             }
@@ -509,8 +566,9 @@ public sealed partial class MainView
             if (!row.Disabled)
             {
                 var captured = row;
-                card.PointerPressed += (_, _) =>
+                card.Tapped += (_, _) =>
                 {
+                    if (busy) return;
                     if (captured.Index < 0)
                     {
                         OpenMenuChooserModal();
@@ -624,7 +682,9 @@ public sealed partial class MainView
     {
         if (App.Activity is not { } act) return;
         string path = await act.CopyUriToCacheAsync(uri, act.GetDisplayName(uri, "menu.gba"), "menus");
+        activeWorkspacePaths.Add(path);
         await Task.Run(() => session.ChooseMenu(session.IsFixed ? 0 : 3, path));
+        InvalidateWorkspaceMutation();
         RenderQueue();
         AddLog(TMf("menu_custom_loaded", "Loaded custom menu: {0}", Path.GetFileName(path)));
     }
@@ -633,6 +693,7 @@ public sealed partial class MainView
     {
         if (App.Activity is not { } act) return;
         string path = await act.CopyUriToCacheAsync(uri, act.GetDisplayName(uri, "bg.png"), "covers");
+        activeWorkspacePaths.Add(path);
         await Task.Run(() => session.SetBackground(path));
         RenderQueue();
         AddLog(TM("menu_bg_updated", "Updated LK menu background."));
@@ -670,9 +731,9 @@ public sealed partial class MainView
             var btnUp = new AvButton { Content = TM("edit_up", "Up"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
             var btnDown = new AvButton { Content = TM("edit_down", "Down"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
             var btnRep = new AvButton { Content = TM("edit_replace_rom", "Replace ROM"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
-            btnUp.Click += (_, _) => { CloseModal(); session.Move(index, -1); RenderQueue(); };
-            btnDown.Click += (_, _) => { CloseModal(); session.Move(index, 1); RenderQueue(); };
-            btnRep.Click += (_, _) => { CloseModal(); pendingReplaceIndex = index; App.Activity?.OpenSingleRomPicker(); };
+            btnUp.Click += (_, _) => { CloseModal(); if (busy) return; InvalidateWorkspaceMutation(); session.Move(index, -1); RenderQueue(); };
+            btnDown.Click += (_, _) => { CloseModal(); if (busy) return; InvalidateWorkspaceMutation(); session.Move(index, 1); RenderQueue(); };
+            btnRep.Click += (_, _) => { CloseModal(); if (busy) return; pendingReplaceIndex = index; App.Activity?.OpenSingleRomPicker(); };
             moveRow.Children.Add(btnUp);
             Grid.SetColumn(btnDown, 1); moveRow.Children.Add(btnDown);
             Grid.SetColumn(btnRep, 2); moveRow.Children.Add(btnRep);
@@ -700,8 +761,7 @@ public sealed partial class MainView
                     var ct = activeCts?.Token ?? CancellationToken.None;
                     byte[] rom = await Task.Run(() => session.ReadGame(index, ct, size: length));
                     string fname = $"{SanitizeFileName(row.Title)}.{session.GameExtension(index)}";
-                    pendingSaveBytes = rom;
-                    App.Activity?.OpenCreateFilePicker(fname, "application/octet-stream", fname);
+                    RequestFileSave(fname, "application/octet-stream", rom, fname);
                 }, showProgress: true);
             };
             btnPickCov.Click += (_, _) =>
@@ -736,7 +796,8 @@ public sealed partial class MainView
         (TM("btn_remove", "Remove"), "danger", () =>
         {
             CloseModal();
-            try { session.Remove(index); selectedRowIndex = -1; RenderQueue(); RefreshSaveGameList(); }
+            if (busy) return;
+            try { InvalidateWorkspaceMutation(); session.Remove(index); selectedRowIndex = -1; RenderQueue(); RefreshSaveGameList(); }
             catch (Exception ex) { ShowNoticeModal(TM("menu_remove_failed", "Remove Failed"), ex.Message); }
         }),
         (TM("btn_cancel", "Cancel"), "", CloseModal),
@@ -799,7 +860,7 @@ public sealed partial class MainView
                         continue;
                     }
                     string ext = Path.GetExtension(name).ToLowerInvariant();
-                    if (ext is not (".gba" or ".agb" or ".gbc" or ".gb" or ".nes" or ".sfc" or ".smc" or ".md" or ".gen" or ".smd" or ".zip"))
+                    if (!GbaMultiMenuBuilder.Services.RomArchiveImportService.IsGameFile(name) && ext != ".zip")
                         continue;
                     var fileUri = DocumentsContract.BuildDocumentUriUsingTree(treeUri, childId)!;
                     list.Add(new ScannedRomItem(name, childRel, ext, size, fileUri));
@@ -858,8 +919,13 @@ public sealed partial class MainView
             {
                 var paths = new List<string>();
                 foreach (var item in selectedSet)
-                    paths.Add(await act.CopyUriToCacheAsync(item.Uri, item.DisplayName, "roms"));
+                {
+                    string cached = await act.CopyUriToCacheAsync(item.Uri, item.DisplayName, "roms");
+                    paths.Add(cached);
+                    activeWorkspacePaths.Add(cached);
+                }
                 await Task.Run(() => session.Import(paths));
+                InvalidateWorkspaceMutation();
                 RenderQueue();
                 RefreshSaveGameList();
                 AddLog(TMf("rom_imported_count", "Imported {0} ROM(s) from folder.", paths.Count));
@@ -939,6 +1005,7 @@ public sealed partial class MainView
         var cts = new CancellationTokenSource();
         autoCoverCts = cts;
         var ct = cts.Token;
+        int capturedVersion = workspaceMutationVersion;
 
         _ = Task.Run(async () =>
         {
@@ -960,6 +1027,8 @@ public sealed partial class MainView
                     {
                         await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() =>
                         {
+                            if (ct.IsCancellationRequested || busy || capturedVersion != workspaceMutationVersion) return;
+                            if (!string.Equals(session.GetGbaGameCode(target.Index), target.Code, StringComparison.OrdinalIgnoreCase)) return;
                             if (session.ApplyMatchedCoverIfEligible(target.Index, local, includeCleared: false))
                                 matched++;
                         });
@@ -969,10 +1038,11 @@ public sealed partial class MainView
                 finally { gate.Release(); }
             });
             try { await Task.WhenAll(tasks).ConfigureAwait(false); } catch { }
-            if (matched > 0)
+            if (matched > 0 && !ct.IsCancellationRequested && capturedVersion == workspaceMutationVersion)
             {
                 Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                 {
+                    if (capturedVersion != workspaceMutationVersion) return;
                     RenderQueue();
                     AddLog(TMf("cover_auto_done", "Background cover match: updated {0} cover(s) (kept manual & cleared).", matched));
                 });
@@ -985,9 +1055,11 @@ public sealed partial class MainView
         if (App.Activity is not { } act) return;
         string name = act.GetDisplayName(uri, "rom.gba");
         string path = await act.CopyUriToCacheAsync(uri, name, "roms");
+        activeWorkspacePaths.Add(path);
         int? replaceIdx = pendingReplaceIndex >= 0 ? pendingReplaceIndex : null;
         pendingReplaceIndex = -1;
         await Task.Run(() => session.Import([path], replaceIdx));
+        InvalidateWorkspaceMutation();
         RenderQueue();
         RefreshSaveGameList();
         AddLog(replaceIdx.HasValue
@@ -1003,6 +1075,7 @@ public sealed partial class MainView
         pendingCoverEditIndex = -1;
         if (App.Activity is not { } act) return;
         string path = await act.CopyUriToCacheAsync(uri, $"manual_{idx}_{DateTime.UtcNow.Ticks}.png", "covers");
+        activeWorkspacePaths.Add(path);
         await Task.Run(() => session.SetCover(idx, path));
         RenderQueue();
         AddLog(TMf("cover_manual_set", "Manually set cover for #{0:00}", idx + 1));
@@ -1050,6 +1123,9 @@ public sealed partial class MainView
                 TM("cover_mgr_unsupported", "Cover manager is only available for GBA multicarts (NS / NS Lite menu)."));
             return;
         }
+        foreach (var bmp in coverMgrThumbBitmaps) bmp.Dispose();
+        coverMgrThumbBitmaps.Clear();
+
         var rows = session.Rows().Where(r => r.Index >= 0 && !r.Empty).ToList();
         ShowModal(TMf("cover_mgr_title_fmt", "Cover Manager ({0} games)", rows.Count), body =>
         {
@@ -1070,7 +1146,13 @@ public sealed partial class MainView
                 var thumb = new Border { Width = 40, Height = 40, CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(AvColor.FromArgb(26, 0, 105, 81)), ClipToBounds = true };
                 if (cover is not null && File.Exists(cover))
                 {
-                    try { using var fs = File.OpenRead(cover); thumb.Child = new AvImage { Source = AvBitmap.DecodeToWidth(fs, 80), Stretch = Stretch.UniformToFill }; }
+                    try
+                    {
+                        using var fs = File.OpenRead(cover);
+                        var bmp = AvBitmap.DecodeToWidth(fs, 80);
+                        coverMgrThumbBitmaps.Add(bmp);
+                        thumb.Child = new AvImage { Source = bmp, Stretch = Stretch.UniformToFill };
+                    }
                     catch { }
                 }
                 if (thumb.Child is null)
@@ -1109,18 +1191,25 @@ public sealed partial class MainView
             throw new InvalidOperationException(TM("img_empty_ws", "Workspace is empty; nothing to export."));
         var ct = activeCts?.Token ?? CancellationToken.None;
         string ext = session.ImageExtension;
-        string temp = Path.Combine(AppContext.BaseDirectory, $"export_{Guid.NewGuid():N}.{ext}");
+        string tempDir = Path.Combine(App.Activity?.CacheDir?.AbsolutePath ?? Path.GetTempPath(), "saf_cache");
+        Directory.CreateDirectory(tempDir);
+        string temp = Path.Combine(tempDir, $"export_{Guid.NewGuid():N}.{ext}");
+        bool handedOff = false;
         try
         {
-            await Task.Run(() => session.ExportImage(temp, ct));
-            pendingSaveBytes = await File.ReadAllBytesAsync(temp, ct);
+            await Task.Run(() => session.ExportImage(temp, ct), ct);
+            long sizeBytes = new FileInfo(temp).Length;
             string suggested = $"ChisFlash.{ext}";
-            App.Activity?.OpenCreateFilePicker(suggested, "application/octet-stream", suggested);
-            AddLog(TMf("img_built", "Image built: {0} ({1:0.00} MiB)", suggested, pendingSaveBytes.Length / 1048576d));
+            handedOff = true;
+            RequestTempFileSave(suggested, "application/octet-stream", temp, suggested);
+            AddLog(TMf("img_export_started", "Image built: {0} ({1:0.00} MiB). Choose a destination to save.", suggested, sizeBytes / 1048576d));
         }
         finally
         {
-            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            if (!handedOff)
+            {
+                try { if (File.Exists(temp)) File.Delete(temp); } catch { }
+            }
         }
     }
 
@@ -1138,6 +1227,7 @@ public sealed partial class MainView
         bool ok = await ShowConfirmAsync(TM("burn_confirm_title", "Confirm Cartridge Write"), desc, destructive: true);
         if (!ok) return;
 
+        bool skipRescanFor10V = session.Profile == Form1.BurnProfileMode.ChisFlash10;
         var ct = activeCts?.Token ?? CancellationToken.None;
         var activity = App.Activity;
         isBurningForeground = true;
@@ -1168,7 +1258,10 @@ public sealed partial class MainView
                 if (burnedOk)
                 {
                     BurnForegroundService.VibrateDone(activity);
-                    BurnForegroundService.Stop(activity, "ChisFlash Water", TM("burn_fg_rescanning", "Burn complete, rescanning cartridge…"));
+                    BurnForegroundService.Stop(activity, "ChisFlash Water",
+                        skipRescanFor10V
+                            ? TM("burn_done_no_rescan_msg", "Successfully written to cartridge. (Automatic rescan skipped to match the original 1.0V flow.)")
+                            : TM("burn_fg_rescanning", "Burn complete, rescanning cartridge…"));
                 }
                 else
                 {
@@ -1177,18 +1270,39 @@ public sealed partial class MainView
             }
         }
 
+        if (skipRescanFor10V)
+        {
+            string msg = TM("burn_done_no_rescan_msg", "Successfully written to cartridge. (Automatic rescan skipped to match the original 1.0V flow.)");
+            AddLog(msg);
+            ShowNoticeModal(TM("burn_done_title", "Burn Complete"), msg);
+            return;
+        }
+
         AddLog(TM("burn_done_rescan_log", "Burn complete! Rescanning cartridge…"));
+        bool rescanOk = false;
+        string? rescanErr = null;
         try
         {
             await session.AnalyzeAsync(configuration: true, preserveProfile: true);
+            rescanOk = true;
         }
         catch (Exception ex)
         {
+            rescanErr = ex.Message;
             AddLog(TMf("burn_rescan_failed", "Burn completed, but automatic rescan failed: {0}", ex.Message));
         }
+        InvalidateWorkspaceMutation();
         RenderQueue();
         RefreshSaveGameList();
-        ShowNoticeModal(TM("burn_done_title", "Burn Complete"), TM("burn_done_msg", "Successfully written to cartridge and rescanned."));
+        if (rescanOk)
+        {
+            ShowNoticeModal(TM("burn_done_title", "Burn Complete"), TM("burn_done_msg", "Successfully written to cartridge and rescanned."));
+        }
+        else
+        {
+            ShowNoticeModal(TM("burn_done_title", "Burn Complete"),
+                TMf("burn_done_rescan_warn_msg", "Successfully written to cartridge, but automatic rescan failed: {0}\nPlease tap Analyze Cart manually.", rescanErr ?? ""));
+        }
     }
 
     private void OpenMaintenanceModal()
@@ -1218,7 +1332,28 @@ public sealed partial class MainView
                             destructive: task == Maintenance.EraseNor);
                         if (!ok) return;
                         var ct = activeCts?.Token ?? CancellationToken.None;
-                        await Task.Run(() => session.Maintain(task, ct), ct);
+                        var activity = App.Activity;
+                        bool keepAlive = task == Maintenance.EraseNor && activity is not null;
+                        if (keepAlive)
+                        {
+                            isBurningForeground = true;
+                            activity!.SetKeepScreenOn(true);
+                            BurnForegroundService.StartOrUpdate(activity, "ChisFlash Water", label, -1);
+                        }
+                        try
+                        {
+                            await Task.Run(() => session.Maintain(task, ct), ct);
+                        }
+                        finally
+                        {
+                            if (keepAlive)
+                            {
+                                isBurningForeground = false;
+                                activity!.SetKeepScreenOn(false);
+                                BurnForegroundService.Stop(activity);
+                            }
+                        }
+                        InvalidateWorkspaceMutation();
                         RenderQueue();
                         AddLog(TMf("maint_done", "Maintenance complete: {0}", label));
                     }, showProgress: true);

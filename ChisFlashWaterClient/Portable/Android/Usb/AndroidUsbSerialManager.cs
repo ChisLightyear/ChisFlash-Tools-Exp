@@ -72,8 +72,20 @@ internal static class AndroidUsbSerialManager
                 if (device is null) continue;
                 string vid = device.VendorId.ToString("X4");
                 string pid = device.ProductId.ToString("X4");
-                string serial = device.SerialNumber ?? device.DeviceName ?? $"{vid}-{pid}";
-                string product = (device.ProductName ?? "").Trim();
+                bool hasPermission = usbManager.HasPermission(device);
+                string? rawSerial = null;
+                if (hasPermission)
+                {
+                    try { rawSerial = device.SerialNumber; }
+                    catch (Java.Lang.SecurityException) { rawSerial = null; }
+                    catch { rawSerial = null; }
+                }
+                string serial = !string.IsNullOrWhiteSpace(rawSerial)
+                    ? rawSerial
+                    : device.DeviceName ?? $"{vid}-{pid}";
+                string product = "";
+                try { product = (device.ProductName ?? "").Trim(); }
+                catch { product = ""; }
 
                 // 按 USB\VID_XXXX&PID_YYYY(&MI_ZZ)\SERIAL 构造与桌面端完全一致的识别串
                 string id = $"USB\\VID_{vid}&PID_{pid}\\{serial}";
@@ -106,7 +118,7 @@ internal static class AndroidUsbSerialManager
                     id,
                     product.Length > 0 ? product : module?.DisplayName(id) ?? LocalizedText.T("mobile", "usb_generic_serial", "USB serial device (select model)"),
                     module,
-                    usbManager.HasPermission(device),
+                    hasPermission,
                     device));
             }
         }

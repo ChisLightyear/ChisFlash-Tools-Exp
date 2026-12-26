@@ -115,26 +115,25 @@ public sealed partial class MainView
             sensorMonitorCts.Cancel();
             return;
         }
+        if (busy)
+        {
+            AddLog(TM("op_busy", "Another operation is already in progress. Please wait."));
+            return;
+        }
         _ = RunSensorMonitorAsync();
     }
 
     private async Task RunSensorMonitorAsync()
     {
-        try
-        {
-            await EnsureReadyForHardwareAsync();
-        }
-        catch (Exception ex)
-        {
-            ShowNoticeModal(TM("op_failed_title", "Operation Failed"), ex.Message);
-            return;
-        }
-
+        if (busy) return;
+        busy = true;
+        SetBusyUi(true, allowMonitorStop: true);
         using var cts = new CancellationTokenSource();
         sensorMonitorCts = cts;
         BtnMonitorGyro.Content = TM("btn_stop_monitor", "Stop Monitor");
         try
         {
+            await EnsureReadyForHardwareAsync();
             await Task.Run(async () =>
             {
                 using var proto = session.OpenSensorSession();
@@ -167,10 +166,13 @@ public sealed partial class MainView
         catch (Exception ex)
         {
             AddLog(TMf("err_prefix", "Error: {0}", ex.Message));
+            ShowNoticeModal(TM("op_failed_title", "Operation Failed"), ex.Message);
         }
         finally
         {
             sensorMonitorCts = null;
+            busy = false;
+            SetBusyUi(false);
             BtnMonitorGyro.Content = TM("btn_auto_monitor", "Live Monitor");
         }
     }

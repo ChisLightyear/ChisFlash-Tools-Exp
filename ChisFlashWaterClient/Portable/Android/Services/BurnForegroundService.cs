@@ -19,6 +19,10 @@ public sealed class BurnForegroundService : Service
 
     public static event Action? CancelRequested;
 
+    private const long NotifyThrottleMs = 300;
+    private static bool isRunning;
+    private static long lastNotifyTick;
+
     private PowerManager.WakeLock? wakeLock;
 
     public override IBinder? OnBind(Intent? intent) => null;
@@ -47,12 +51,15 @@ public sealed class BurnForegroundService : Service
         else
             StartForeground(NotificationId, notification);
 
+        isRunning = true;
+        lastNotifyTick = System.Environment.TickCount64;
         AcquireWakeLock();
         return StartCommandResult.NotSticky;
     }
 
     public override void OnDestroy()
     {
+        isRunning = false;
         ReleaseWakeLock();
         base.OnDestroy();
     }
@@ -60,6 +67,17 @@ public sealed class BurnForegroundService : Service
     public static void StartOrUpdate(Context context, string title, string detail, int percent = -1)
     {
         EnsureChannel(context);
+        if (isRunning)
+        {
+            long now = System.Environment.TickCount64;
+            if (percent is > 0 and < 100 && now - lastNotifyTick < NotifyThrottleMs)
+                return;
+            lastNotifyTick = now;
+            var nm = (NotificationManager?)context.GetSystemService(NotificationService);
+            nm?.Notify(NotificationId, BuildNotification(context, title, detail, percent));
+            return;
+        }
+
         var intent = new Intent(context, typeof(BurnForegroundService));
         intent.PutExtra("title", title);
         intent.PutExtra("detail", detail);
@@ -72,6 +90,8 @@ public sealed class BurnForegroundService : Service
 
     public static void Stop(Context context, string? completeTitle = null, string? completeDetail = null)
     {
+        isRunning = false;
+        lastNotifyTick = 0;
         try
         {
             context.StopService(new Intent(context, typeof(BurnForegroundService)));

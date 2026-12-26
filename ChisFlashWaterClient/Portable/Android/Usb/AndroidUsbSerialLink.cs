@@ -204,7 +204,8 @@ internal sealed class AndroidUsbSerialLink : ISerialLink
 
         if (comm is not null && !ReferenceEquals(comm, data))
         {
-            conn.ClaimInterface(comm, true);
+            if (!conn.ClaimInterface(comm, true))
+                throw new IOException(LocalizedText.Tf("mobile", "usb_claim_comm_failed", "Could not claim USB control interface on {0}", PortName));
             controlInterface = comm;
         }
         if (!conn.ClaimInterface(data, true))
@@ -227,11 +228,11 @@ internal sealed class AndroidUsbSerialLink : ISerialLink
     private void InitCh340(UsbDeviceConnection conn)
     {
         // CH340 标准初始化序列（与 usb-serial-for-android 对齐）
-        Ch340Control(conn, 0xA1, 0, 0);
-        Ch340Control(conn, 0x9A, 0x1312, 0xB282);
-        Ch340Control(conn, 0x9A, 0x0F2C, 0x0008);
-        Ch340Control(conn, 0x9A, 0x2518, 0x00C3);
-        Ch340Control(conn, 0xA4, 0xFF, 0);
+        Ch340Control(conn, 0xA1, 0, 0, "init-ver");
+        Ch340Control(conn, 0x9A, 0x1312, 0xB282, "init-baud");
+        Ch340Control(conn, 0x9A, 0x0F2C, 0x0008, "init-prescaler");
+        Ch340Control(conn, 0x9A, 0x2518, 0x00C3, "init-lcr");
+        Ch340Control(conn, 0xA4, 0xFF, 0, "init-modem");
     }
 
     private void ApplyLineCoding()
@@ -239,17 +240,11 @@ internal sealed class AndroidUsbSerialLink : ISerialLink
         if (connection is not { } conn) return;
         if (isCh340)
         {
-            // 按 CH340 12MHz 主频计算 0x9A 分频寄存器（覆盖 115200 / 1M / 1.5M / 2M）
-            (int factor, int divisor) = baudRate switch
-            {
-                >= 2_000_000 => (0x03, 0xF3),
-                >= 1_500_000 => (0x03, 0xF4),
-                >= 1_000_000 => (0x03, 0xFA),
-                _ => ComputeCh340Factor(baudRate),
-            };
-            int value = (divisor << 8) | factor;
-            Ch340Control(conn, 0x9A, 0x1312, value);
-            Ch340Control(conn, 0x9A, 0x2518, 0x00C3); // 8N1
+            // 对照 usb-serial-for-android (Ch34xSerialDriver) / Linux ch341.c 精确分频算法
+            var (val1, val2) = ComputeCh340BaudRegisters(baudRate);
+            Ch340Control(conn, 0x9A, 0x1312, val1, "baud-val1");
+            Ch340Control(conn, 0x9A, 0x0F2C, val2, "baud-val2");
+            Ch340Control(conn, 0x9A, 0x2518, 0x00C3, "lcr-8n1"); // 8N1
             return;
         }
 
@@ -260,7 +255,9 @@ internal sealed class AndroidUsbSerialLink : ISerialLink
         coding[5] = 0; // None parity
         coding[6] = 8; // 8 data bits
         int idx = controlInterface?.Id ?? dataInterface?.Id ?? 0;
-        conn.ControlTransfer((UsbAddressing)0x21, 0x20, 0, idx, coding, coding.Length, ControlTimeoutMs);
+        int rc = conn.ControlTransfer((UsbAddressing)0x21, 0x20, 0, idx, coding, coding.Length, ControlTimeoutMs);
+        if (rc < 0)
+            throw new IOException(LocalizedText.Tf("mobile", "usb_ctrl_failed", "USB control transfer failed ({0}, code {1}).", "CDC-SET_LINE_CODING", rc));
     }
 
     private void ApplyControlLines()
@@ -270,76 +267,89 @@ internal sealed class AndroidUsbSerialLink : ISerialLink
         {
             // CH340 DTR/RTS 为低有效
             int value = ~((dtrEnable ? 0x20 : 0) | (rtsEnable ? 0x40 : 0)) & 0xFF;
-            Ch340Control(conn, 0xA4, value, 0);
+            Ch340Control(conn, 0xA4, value, 0, "modem-lines");
             return;
         }
 
         int lineState = (dtrEnable ? 0x01 : 0) | (rtsEnable ? 0x02 : 0);
         int idx = controlInterface?.Id ?? dataInterface?.Id ?? 0;
-        conn.ControlTransfer((UsbAddressing)0x21, 0x22, lineState, idx, null, 0, ControlTimeoutMs);
+        int rc = conn.ControlTransfer((UsbAddressing)0x21, 0x22, lineState, idx, null, 0, ControlTimeoutMs);
+        if (rc < 0)
+            throw new IOException(LocalizedText.Tf("mobile", "usb_ctrl_failed", "USB control transfer failed ({0}, code {1}).", "CDC-SET_CONTROL_LINE_STATE", rc));
     }
 
-    private static (int Factor, int Divisor) ComputeCh340Factor(int baud)
+    internal static (int Val1, int Val2) ComputeCh340BaudRegisters(int baud)
     {
-        long[] baseClocks = [12_000_000 / 256, 12_000_000 / 64, 12_000_000 / 8, 12_000_000];
-        long bestDiff = long.MaxValue;
-        int bestFactor = 0, bestDiv = 0;
-        for (int s = 0; s < baseClocks.Length; s++)
+        if (baud <= 0) throw new ArgumentOutOfRangeException(nameof(baud));
+        const long baudBaseFactor = 1_532_620_800L;
+        long factor = baudBaseFactor / baud;
+        int divisor = 3;
+        while (factor > 0xFFF0 && divisor > 0)
         {
-            long clk = baseClocks[s];
-            long div = (clk + baud / 2) / baud;
-            if (div < 2 || div > 256) continue;
-            long actual = clk / div;
-            long diff = Math.Abs(actual - baud);
-            if (diff < bestDiff)
-            {
-                bestDiff = diff;
-                bestFactor = s;
-                bestDiv = (int)(256 - div);
-            }
+            factor >>= 3;
+            divisor--;
         }
-        return (bestFactor, bestDiv);
+        if (factor > 0xFFF0)
+            throw new ArgumentOutOfRangeException(nameof(baud), $"Unsupported CH340 baud rate: {baud}");
+        factor = 0x10000 - factor;
+        // 置位 0x0080 防止 CH340/CH341 等待缓冲区满才上报
+        int val1 = (int)((factor & 0xFF00) | (uint)(divisor | 0x0080));
+        int val2 = (int)(factor & 0x00FF);
+        return (val1, val2);
     }
 
-    private static void Ch340Control(UsbDeviceConnection conn, int request, int value, int index) =>
-        conn.ControlTransfer((UsbAddressing)0x40, request, value, index, null, 0, ControlTimeoutMs);
+    private static void Ch340Control(UsbDeviceConnection conn, int request, int value, int index, string stage)
+    {
+        int rc = conn.ControlTransfer((UsbAddressing)0x40, request, value, index, null, 0, ControlTimeoutMs);
+        if (rc < 0)
+            throw new IOException(LocalizedText.Tf("mobile", "usb_ctrl_failed", "USB control transfer failed ({0}, code {1}).", stage, rc));
+    }
 
-    private int BulkReadRaw(byte[] dest, int timeoutMs)
+    private int BulkReadRaw(byte[] dest, int length, int timeoutMs)
     {
         if (connection is not { } conn || inEndpoint is not { } ep) return -1;
-        return conn.BulkTransfer(ep, dest, dest.Length, Math.Max(1, timeoutMs));
+        int clamped = Math.Clamp(length, 1, dest.Length);
+        return conn.BulkTransfer(ep, dest, clamped, Math.Max(1, timeoutMs));
     }
 
     private void BulkWriteRaw(byte[] buffer, int offset, int count)
     {
         if (connection is not { } conn || outEndpoint is not { } ep)
             throw new IOException(LocalizedText.T("mobile", "usb_not_open", "USB serial port is not open."));
+        if (count <= 0) return;
 
-        int maxPacket = Math.Max(64, Math.Min(16 * 1024, ep.MaxPacketSize * 64));
+        int maxChunk = Math.Max(64, Math.Min(16 * 1024, ep.MaxPacketSize * 64));
         int written = 0;
-        byte[]? scratch = offset == 0 && count <= maxPacket ? null : new byte[maxPacket];
+        int totalTimeoutMs = Math.Max(100, WriteTimeout);
+        byte[] scratch = new byte[Math.Min(maxChunk, count)];
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         while (written < count)
         {
-            int chunk = Math.Min(maxPacket, count - written);
-            int sent;
-            if (scratch is null)
-            {
-                sent = conn.BulkTransfer(ep, buffer, chunk, Math.Max(100, WriteTimeout));
-            }
-            else
-            {
-                Buffer.BlockCopy(buffer, offset + written, scratch, 0, chunk);
-                sent = conn.BulkTransfer(ep, scratch, chunk, Math.Max(100, WriteTimeout));
-            }
+            long remainingMs = totalTimeoutMs - sw.ElapsedMilliseconds;
+            if (remainingMs <= 0)
+                throw new TimeoutException(LocalizedText.Tf("mobile", "usb_write_timeout", "USB bulk write timed out or failed ({0}/{1} bytes sent).", written, count));
+
+            int chunk = Math.Min(scratch.Length, count - written);
+            Buffer.BlockCopy(buffer, offset + written, scratch, 0, chunk);
+            int sent = conn.BulkTransfer(ep, scratch, chunk, (int)Math.Max(50, Math.Min(totalTimeoutMs, remainingMs)));
             if (sent < 0)
                 throw new TimeoutException(LocalizedText.Tf("mobile", "usb_write_timeout", "USB bulk write timed out or failed ({0}/{1} bytes sent).", written, count));
+            if (sent == 0)
+            {
+                if (sw.ElapsedMilliseconds >= totalTimeoutMs)
+                    throw new TimeoutException(LocalizedText.Tf("mobile", "usb_write_timeout", "USB bulk write timed out or failed ({0}/{1} bytes sent).", written, count));
+                Thread.Sleep(2);
+                continue;
+            }
             written += sent;
+            sw.Restart();
         }
     }
 
     private sealed class UsbBulkStream(AndroidUsbSerialLink owner) : Stream
     {
         private readonly object sync = new();
+        private readonly object ioSync = new();
         private readonly byte[] ring = new byte[ReadBufferCapacity];
         private readonly byte[] rxChunk = new byte[16 * 1024];
         private int head;
@@ -360,18 +370,24 @@ internal sealed class AndroidUsbSerialLink : ISerialLink
 
         public void PollOnce(int timeoutMs)
         {
-            int space;
-            lock (sync) space = ring.Length - count;
-            if (space <= 0) return;
-            int n = owner.BulkReadRaw(rxChunk, timeoutMs);
-            if (n <= 0) return;
-            lock (sync)
+            int maxPacket = Math.Max(64, owner.inEndpoint?.MaxPacketSize ?? 64);
+            lock (ioSync)
             {
-                int copy = Math.Min(n, ring.Length - count);
-                for (int i = 0; i < copy; i++)
+                int space;
+                lock (sync) space = ring.Length - count;
+                // 按 maxPacket 向下对齐可接收空间，确保绝不截断或静默丢弃字节
+                if (space < maxPacket) return;
+                int requestLen = Math.Min(rxChunk.Length, (space / maxPacket) * maxPacket);
+                int n = owner.BulkReadRaw(rxChunk, requestLen, timeoutMs);
+                if (n <= 0) return;
+                lock (sync)
                 {
-                    ring[(head + count) % ring.Length] = rxChunk[i];
-                    count++;
+                    int copy = Math.Min(n, ring.Length - count);
+                    for (int i = 0; i < copy; i++)
+                    {
+                        ring[(head + count) % ring.Length] = rxChunk[i];
+                        count++;
+                    }
                 }
             }
         }

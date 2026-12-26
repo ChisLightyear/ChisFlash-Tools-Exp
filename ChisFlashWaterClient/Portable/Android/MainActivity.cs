@@ -20,7 +20,9 @@ namespace ChisFlashWaterClient.AndroidApp;
     MainLauncher = true,
     Exported = true,
     LaunchMode = LaunchMode.SingleTask,
-    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode)]
+    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout |
+                           ConfigChanges.SmallestScreenSize | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden |
+                           ConfigChanges.UiMode)]
 [IntentFilter(
     [UsbManager.ActionUsbDeviceAttached],
     Categories = [Intent.CategoryDefault])]
@@ -49,6 +51,7 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
     public static event Action<Android.Net.Uri, int>? FolderPicked;
     public static event Action<Android.Net.Uri, int>? FilePicked;
     public static event Action<Android.Net.Uri>? FileSavePicked;
+    public static event Action<int>? PickerCanceled;
 
     private string? pendingCreateTag;
     public string? ConsumePendingCreateTag()
@@ -154,7 +157,7 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
             foreach (char bad in Path.GetInvalidFileNameChars())
                 fileName = fileName.Replace(bad, '_');
 
-            string dir = Path.Combine(CacheDir?.AbsolutePath ?? Path.GetTempPath(), subFolder);
+            string dir = Path.Combine(CacheDir?.AbsolutePath ?? Path.GetTempPath(), subFolder, Guid.NewGuid().ToString("N")[..12]);
             Directory.CreateDirectory(dir);
             string target = Path.Combine(dir, fileName);
 
@@ -189,6 +192,21 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
         });
     }
 
+    public Task CopyFileToUriAsync(string sourcePath, Android.Net.Uri destUri)
+    {
+        return Task.Run(() =>
+        {
+            using var src = File.OpenRead(sourcePath);
+            using var dst = ContentResolver?.OpenOutputStream(destUri, "wt")
+                ?? throw new IOException(LocalizedText.T("mobile", "saf_write_failed", "Could not open destination file for writing."));
+            byte[] buffer = new byte[64 * 1024];
+            int read;
+            while ((read = src.Read(buffer, 0, buffer.Length)) > 0)
+                dst.Write(buffer, 0, read);
+            dst.Flush();
+        });
+    }
+
     public Task<string> WriteBytesToTreeAsync(Android.Net.Uri treeUri, string fileName, string mimeType, byte[] data)
     {
         return Task.Run(() =>
@@ -199,7 +217,8 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
             var parentUri = DocumentsContract.BuildDocumentUriUsingTree(treeUri, rootDocId)
                 ?? throw new IOException(LocalizedText.T("mobile", "saf_dir_uri_failed", "Could not build folder URI."));
 
-            // 同名文件先删除旧文件以避免 SAF 自动加 (1) 后缀
+            // 先记录旧同名文件，写入新文件完全成功后再替换，防止失败丢失原存档
+            Android.Net.Uri? existingUri = null;
             try
             {
                 var childrenUri = DocumentsContract.BuildChildDocumentsUriUsingTree(treeUri, rootDocId);
@@ -211,12 +230,8 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
                 {
                     if (string.Equals(cursor.GetString(1), fileName, StringComparison.OrdinalIgnoreCase))
                     {
-                        var existingUri = DocumentsContract.BuildDocumentUriUsingTree(treeUri, cursor.GetString(0));
-                        if (existingUri is not null)
-                        {
-                            DocumentsContract.DeleteDocument(resolver, existingUri);
-                            break;
-                        }
+                        existingUri = DocumentsContract.BuildDocumentUriUsingTree(treeUri, cursor.GetString(0));
+                        break;
                     }
                 }
             }
@@ -224,11 +239,29 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
 
             var targetUri = DocumentsContract.CreateDocument(resolver, parentUri, mimeType, fileName)
                 ?? throw new IOException(LocalizedText.Tf("mobile", "saf_create_failed", "Could not create file in granted folder: {0}", fileName));
-            using var dst = resolver.OpenOutputStream(targetUri, "wt")
-                ?? throw new IOException(LocalizedText.Tf("mobile", "saf_write_file_failed", "Could not write file: {0}", fileName));
-            dst.Write(data, 0, data.Length);
-            dst.Flush();
-            return fileName;
+            try
+            {
+                using var dst = resolver.OpenOutputStream(targetUri, "wt")
+                    ?? throw new IOException(LocalizedText.Tf("mobile", "saf_write_file_failed", "Could not write file: {0}", fileName));
+                dst.Write(data, 0, data.Length);
+                dst.Flush();
+            }
+            catch
+            {
+                try { DocumentsContract.DeleteDocument(resolver, targetUri); } catch { }
+                throw;
+            }
+
+            if (existingUri is not null && !string.Equals(existingUri.ToString(), targetUri.ToString(), StringComparison.Ordinal))
+            {
+                bool deletedOld = false;
+                try { deletedOld = DocumentsContract.DeleteDocument(resolver, existingUri); } catch { }
+                if (deletedOld)
+                {
+                    try { _ = DocumentsContract.RenameDocument(resolver, targetUri, fileName); } catch { }
+                }
+            }
+            return GetDisplayName(targetUri, fileName);
         });
     }
 
@@ -294,20 +327,67 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
         }
     }
 
-    public void ClearSafCache()
+    public (int RemovedFiles, long FreedBytes) ClearTemporaryCaches(IEnumerable<string>? activeReferencedPaths = null)
     {
-        try
+        var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (activeReferencedPaths is not null)
         {
-            string dir = Path.Combine(CacheDir?.AbsolutePath ?? Path.GetTempPath(), "saf_cache");
-            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            foreach (string p in activeReferencedPaths)
+            {
+                if (string.IsNullOrWhiteSpace(p)) continue;
+                try { active.Add(Path.GetFullPath(p)); } catch { }
+            }
         }
-        catch { }
+
+        string cacheRoot = CacheDir?.AbsolutePath ?? Path.GetTempPath();
+        string[] subFolders = ["saf_cache", "roms", "saves", "menus", "covers", "camera", "updates"];
+        int removed = 0;
+        long freed = 0;
+
+        foreach (string sub in subFolders)
+        {
+            string dir = Path.Combine(cacheRoot, sub);
+            if (!Directory.Exists(dir)) continue;
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+                {
+                    string full;
+                    try { full = Path.GetFullPath(file); } catch { continue; }
+                    if (active.Contains(full)) continue;
+                    try
+                    {
+                        long len = new FileInfo(full).Length;
+                        File.Delete(full);
+                        removed++;
+                        freed += len;
+                    }
+                    catch { }
+                }
+                foreach (string childDir in Directory.EnumerateDirectories(dir, "*", SearchOption.AllDirectories)
+                             .OrderByDescending(d => d.Length))
+                {
+                    try
+                    {
+                        if (!Directory.EnumerateFileSystemEntries(childDir).Any())
+                            Directory.Delete(childDir);
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+        return (removed, freed);
     }
 
     protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
     {
         base.OnActivityResult(requestCode, resultCode, data);
-        if (resultCode != Result.Ok || data?.Data is not { } uri) return;
+        if (resultCode != Result.Ok || data?.Data is not { } uri)
+        {
+            PickerCanceled?.Invoke(requestCode);
+            return;
+        }
 
         if (requestCode is RequestRomTreeCode or RequestSaveTreeCode)
         {
@@ -331,7 +411,8 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
 
     protected override void OnDestroy()
     {
-        BurnForegroundService.Stop(this);
+        if (IsFinishing)
+            BurnForegroundService.Stop(this);
         base.OnDestroy();
     }
 
