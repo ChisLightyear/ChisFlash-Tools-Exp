@@ -6,7 +6,7 @@ ChisFlash Water manages games, menus and saves on ChisFlash cartridges. Chis Mul
 
 **[Download ChisFlash Water Client 2.046 r48 for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r48/ChisFlash-Water-2.046-r48-Beta-win-x64.zip)**
 
-**Android** · [ARM64 APK](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r48/ChisFlash-Water-2.046-r48-Beta-android-arm64.apk)
+**Android** · [ARM64 APK (r49)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r49/ChisFlash-Water-2.046-r49-Beta-android-arm64.apk)
 
 **Windows** · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r48/ChisFlash-Water-2.046-r48-Beta-win-arm64.zip)
 
@@ -14,7 +14,7 @@ ChisFlash Water manages games, menus and saves on ChisFlash cartridges. Chis Mul
 
 **macOS** · [Intel](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r48/ChisFlash-Water-2.046-r48-Beta-osx-x64.tar.gz) · [Apple silicon](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r48/ChisFlash-Water-2.046-r48-Beta-osx-arm64.tar.gz)
 
-[Release notes for r48](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r48) · [Previous release (r47)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r47) · [Changelog](CHANGELOG.txt)
+[Android r49 release notes](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r49) · [Release notes for r48](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r48) · [Previous release (r47)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r47) · [Changelog](CHANGELOG.txt)
 
 [Download the English GBA game index (CSV)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/raw/refs/heads/main/docs/gba-game-index.csv) — look up games by four-character code, title and version.
 
@@ -62,6 +62,7 @@ Download the package for your system and extract the entire folder. On Windows, 
 <details>
 <summary>Previous versions / 历史版本</summary>
 
+- [v2.046-r49 (Android)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r49)
 - [v2.046-r47](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r47)
 - [v2.046-r46](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r46)
 - [v2.046-r45](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r45)

@@ -17,7 +17,7 @@ public sealed partial class MainView
             if (showUpToDate)
                 AddLog(TM("upd_checking", "Checking for updates…"));
 
-            string displayVer = App.Activity?.GetDisplayVersion() ?? "2.046 r48";
+            string displayVer = App.Activity?.GetDisplayVersion() ?? "2.046 r49";
             Version? currentVersion = ClientReleaseUpdate.ParseVersion(displayVer);
             if (currentVersion is null)
             {
