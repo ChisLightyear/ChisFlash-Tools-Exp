@@ -23,6 +23,8 @@ internal static class MtpDeviceDiscovery
 {
     internal static Func<IReadOnlyList<MtpDeviceInfo>>? TestEnumerator { get; set; }
     internal static Func<string, IMtpCartridgeClient>? TestOpener { get; set; }
+    internal static Func<IReadOnlyList<MtpDeviceInfo>>? CustomEnumerator { get; set; }
+    internal static Func<string, IMtpCartridgeClient>? CustomOpener { get; set; }
 
     internal static bool Matches(MtpDeviceInfo d)
     {
@@ -35,12 +37,14 @@ internal static class MtpDeviceDiscovery
     internal static IReadOnlyList<MtpDeviceInfo> EnumerateChimeraDevices()
     {
         if (TestEnumerator is { } enumerate) return enumerate().Where(Matches).ToArray();
+        if (CustomEnumerator is { } customEnumerate) return customEnumerate().Where(Matches).ToArray();
         return OperatingSystem.IsWindows() ? WindowsWpdMtpClient.Discover() : [];
     }
 
     internal static IMtpCartridgeClient Open(string deviceId)
     {
         if (TestOpener is { } open) return open(deviceId);
+        if (CustomOpener is { } customOpen) return customOpen(deviceId);
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException(MtpCartridgeSession.Text("mtp_windows"));
         return new WindowsWpdMtpClient(deviceId);
     }

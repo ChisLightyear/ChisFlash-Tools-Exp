@@ -9,14 +9,48 @@
       <Setter Property="BorderThickness" Value="1" />
       <Setter Property="BorderBrush" Value="{DynamicResource SystemControlForegroundBaseLowBrush}" />
       <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundAltHighBrush}" />
-      <Setter Property="BoxShadow" Value="0 4 14 0 #22000000" />
+      <Setter Property="BoxShadow" Value="0 2 6 0 #16000000" />
       <Setter Property="Padding" Value="14" />
-      <Setter Property="RenderTransform" Value="translateY(0px)" />
       <Setter Property="Transitions">
         <Transitions>
-          <DoubleTransition Property="Opacity" Duration="0:0:0.22" Easing="CubicEaseOut" />
-          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.24" Easing="CubicEaseOut" />
           <BrushTransition Property="BorderBrush" Duration="0:0:0.18" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Border.strategy-pill">
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="Padding" Value="7,2" />
+      <Setter Property="Margin" Value="0,0,5,4" />
+      <Setter Property="Background" Value="#1A006951" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="#33006951" />
+    </Style>
+    <Style Selector="Border.strategy-pill.warn">
+      <Setter Property="Background" Value="#1ED97706" />
+      <Setter Property="BorderBrush" Value="#55D97706" />
+    </Style>
+    <Style Selector="ProgressBar.cap-bar">
+      <Setter Property="Height" Value="5" />
+      <Setter Property="MinHeight" Value="5" />
+      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="Foreground" Value="#006951" />
+      <Setter Property="Background" Value="#22808080" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <DoubleTransition Property="Value" Duration="0:0:0.18" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="ProgressBar.cap-bar.warn">
+      <Setter Property="Foreground" Value="#D97706" />
+    </Style>
+    <Style Selector="ProgressBar.cap-bar.over">
+      <Setter Property="Foreground" Value="#DC2626" />
+    </Style>
+    <Style Selector="StackPanel.tab-page">
+      <Setter Property="Transitions">
+        <Transitions>
+          <DoubleTransition Property="Opacity" Duration="0:0:0.16" Easing="CubicEaseOut" />
         </Transitions>
       </Setter>
     </Style>

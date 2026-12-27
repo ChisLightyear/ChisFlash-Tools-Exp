@@ -298,9 +298,7 @@ public sealed partial class MainWindow
     }
 
     private static bool HasVisibleGpio(CartridgeGpioCapabilities gpio) =>
-        gpio.Clock is GbaClockKind.RealTime or GbaClockKind.Virtual ||
-        gpio.Gyro == CartridgeGyroKind.Present ||
-        gpio.Rumble is CartridgeRumbleKind.Standard or CartridgeRumbleKind.Linear;
+        CartridgeGpioSummaryBuilder.HasVisibleGpio(gpio);
 
     private static string TClient(string key, string fallback) => LocalizedText.T("client", key, fallback);
     private static string TfClient(string key, string fallback, params object[] args) => LocalizedText.Tf("client", key, fallback, args);
@@ -469,107 +467,27 @@ public sealed partial class MainWindow
     /// </summary>
     private void RenderHardwareCard(WaterCartScanResult? scan, CartridgeIdentity identity)
     {
-        string unknown = TClient("id_unknown", "Unknown");
-        if (scan?.IsMtpMode == true)
-        {
-            CardLabel.Text = TClient("id_card_type", "Cartridge");
-            Chip.Text = MtpCartridgeSession.Text("mtp_card");
-            NorIdLabel.Text = MtpCartridgeSession.Text("mtp_protocol");
-            NorId.Text = "MTP";
-            ToolTip.SetTip(NorId, NorId.Text);
-            CapacityLabel.Text = TClient("desk_capacity", "Capacity");
-            Capacity.Text = $"{scan.MtpStorageTotalBytes / 1048576d:0.##} MiB";
-            SectorLabel.Text = MtpCartridgeSession.Text("mtp_space");
-            Sector.Text = MtpCartridgeSession.Text("mtp_free", scan.MtpStorageFreeBytes / 1048576d);
-            MenuLabel.Text = TClient("desk_menu", "Installed menu");
-            CardMenu.Text = scan.MtpMenuFileName ?? TClient("chdr_label", "CHDR v2");
-            GameLabel.Text = TClient("desk_games", "Installed games");
-            CardGames.Text = scan.Entries.Count.ToString();
-            BufferLabel.Text = MtpCartridgeSession.Text("mtp_directory");
-            Buffer.Text = TClient("chdr_label", "CHDR v2");
-            ConnectionLabel.Text = TClient("desk_status_label", "Device status");
-            ConnectionStatus.Text = TClient("desk_conn_ok", "Responding");
-            return;
-        }
-        if (identity.IsOfficial && identity.Platform == CartridgePlatform.GB_GBC)
-        {
-            CardLabel.Text = TClient("id_card_type", "Cartridge");
-            Chip.Text = TClient("id_card_official_gbc", "Official · GB/GBC");
-            NorIdLabel.Text = TClient("id_game_title", "Game title");
-            NorId.Text = identity.GameTitle ?? unknown;
-            ToolTip.SetTip(NorId, NorId.Text);
-            CapacityLabel.Text = TClient("id_rom_capacity", "ROM size");
-            Capacity.Text = identity.RomSizeBytes is > 0 ? FormatByteSize(identity.RomSizeBytes.Value) : unknown;
-            SectorLabel.Text = TClient("id_mapper", "Mapper");
-            Sector.Text = CartridgeIdentityBuilder.FormatGbcMapperName(identity.GbcMapper, identity.RawGbcCartridgeType);
-            MenuLabel.Text = TClient("id_save_type", "Save type");
-            CardMenu.Text = identity.SaveSizeBytes is > 0
-                ? $"{identity.SaveMediumLabel} · {FormatByteSize(identity.SaveSizeBytes.Value)}"
-                : identity.SaveMediumLabel ?? unknown;
-            GameLabel.Text = TClient("id_peripherals", "Peripherals");
-            CardGames.Text = identity.PeripheralsLabel ?? "—";
-            BufferLabel.Text = TClient("id_rom_access", "ROM access");
-            Buffer.Text = TClient("id_readonly", "Read-only (Mask ROM)");
-            ConnectionLabel.Text = TClient("desk_status_label", "Device status");
-            ConnectionStatus.Text = session.PortName is null
-                ? TClient("desk_conn_offline", "Offline")
-                : TClient("desk_conn_ok", "Responding");
-            return;
-        }
-
-        if (identity.IsOfficial && identity.Platform == CartridgePlatform.GBA)
-        {
-            CardLabel.Text = TClient("id_card_type", "Cartridge");
-            Chip.Text = TClient("id_card_official_gba", "Official · GBA");
-            NorIdLabel.Text = TClient("id_game_title", "Game title");
-            NorId.Text = identity.GameTitle ?? unknown;
-            ToolTip.SetTip(NorId, NorId.Text);
-            CapacityLabel.Text = TClient("id_game_code", "Game code");
-            Capacity.Text = identity.GameCode ?? unknown;
-            SectorLabel.Text = TClient("id_rom_type", "ROM type");
-            Sector.Text = identity.RomTypeLabel;
-            MenuLabel.Text = TClient("id_save_chip", "Save chip");
-            CardMenu.Text = identity.SaveMediumLabel ?? unknown;
-            GameLabel.Text = TClient("id_save_capacity", "Save size");
-            CardGames.Text = identity.SaveSizeBytes is > 0 ? FormatByteSize(identity.SaveSizeBytes.Value) : unknown;
-            BufferLabel.Text = TClient("id_peripherals", "Peripherals");
-            Buffer.Text = identity.PeripheralsLabel ?? "—";
-            ConnectionLabel.Text = TClient("id_rom_access", "ROM access");
-            ConnectionStatus.Text = TClient("id_readonly", "Read-only (Mask ROM)");
-            return;
-        }
-
-        // 烧录卡或未分析状态：保持原有 NOR 芯片信息布局
-        CardLabel.Text = TClient("desk_nor_chip", "NOR chip");
-        NorIdLabel.Text = "NOR ID";
-        CapacityLabel.Text = TClient("desk_capacity", "Capacity");
-        SectorLabel.Text = TClient("desk_sector", "Sector size");
-        MenuLabel.Text = TClient("desk_menu", "Installed menu");
-        GameLabel.Text = TClient("desk_games", "Installed games");
-        BufferLabel.Text = TClient("desk_buffer", "Write buffer");
-        ConnectionLabel.Text = TClient("desk_status_label", "Device status");
-
-        Chip.Text = string.IsNullOrWhiteSpace(scan?.ChipName) ? "—" : scan.ChipName;
-        NorId.Text = string.IsNullOrWhiteSpace(scan?.RawNorIdHex) ? "—" : scan.RawNorIdHex;
+        var model = CartridgeHardwareInfoBuilder.Build(
+            scan,
+            identity,
+            isOnline: session.PortName is not null,
+            hasCartResponse: session.HasCartResponse);
+        CardLabel.Text = model.CardLabel;
+        Chip.Text = model.CardValue;
+        NorIdLabel.Text = model.Field1Label;
+        NorId.Text = model.Field1Value;
         ToolTip.SetTip(NorId, NorId.Text);
-        Capacity.Text = scan?.Geometry.DeviceSizeBytes > 0 ? $"{scan.Geometry.DeviceSizeBytes / 1048576d:0.##} MiB" : "—";
-        Sector.Text = scan?.Geometry.SectorSizeBytes > 0 ? $"{scan.Geometry.SectorSizeBytes / 1024d:0.##} KiB" : "—";
-        Buffer.Text = scan?.Geometry.BufferWriteBytes > 0 ? $"{scan.Geometry.BufferWriteBytes} B" : "—";
-        CardMenu.Text = scan?.IsChdrDetected == true ? LocalizedText.T("client", "chdr_label", "CHDR v2") :
-            scan is null || scan.IsNorProbeOnly ? "—" : scan.IsFcMbcxContent ? "MIX" :
-            scan.HasBeggarMaxDirectoryHeaders ? "MBCX" : scan.IsSimplifiedNsGbaMenuDetected ? "NS Lite" :
-            scan.IsUniversalGbaMenuDetected ? "NS" : scan.MenuConfig.IsDetected ? "LK" : TClient("desk_not_detected", "Not detected");
-        CardGames.Text = scan is null || scan.IsNorProbeOnly && !scan.HasGbaHeaderScan ? "—" :
-            scan.Games.Count(g => !g.IsMenu).ToString();
-        ConnectionStatus.Text = session.PortName is null ? TClient("desk_conn_offline", "Offline") :
-            scan is null ? TClient("desk_conn_pending", "Not analyzed") : session.HasCartResponse ? TClient("desk_conn_ok", "Responding") : TClient("desk_conn_no_id", "No NOR ID");
+        CapacityLabel.Text = model.Field2Label;
+        Capacity.Text = model.Field2Value;
+        SectorLabel.Text = model.Field3Label;
+        Sector.Text = model.Field3Value;
+        MenuLabel.Text = model.Field4Label;
+        CardMenu.Text = model.Field4Value;
+        GameLabel.Text = model.Field5Label;
+        CardGames.Text = model.Field5Value;
+        BufferLabel.Text = model.Field6Label;
+        Buffer.Text = model.Field6Value;
+        ConnectionLabel.Text = model.StatusLabel;
+        ConnectionStatus.Text = model.StatusValue;
     }
-
-    private static string FormatByteSize(int bytes) => bytes switch
-    {
-        0x108000 => "1.03 MiB",
-        >= 1048576 => $"{bytes / 1048576d:0.##} MiB",
-        >= 1024 => $"{bytes / 1024d:0.##} KiB",
-        _ => $"{bytes} B",
-    };
 }

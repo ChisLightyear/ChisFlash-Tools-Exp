@@ -256,12 +256,327 @@ internal static class MtpCartridgeChecks
             session.Burn(default);
             check(session.HasMenu && session.GameCount == 0 && fake.ListRootObjects().Count(o => !o.IsFolder) == 2,
                 "MTP 清空工作区没有保留菜单或删除游戏附属文件。");
+
+            RunUsbBulkProtocolChecks(check);
         }
         finally
         {
             MtpDeviceDiscovery.TestEnumerator = null;
             MtpDeviceDiscovery.TestOpener = null;
             window.Close();
+        }
+    }
+
+    private sealed class FakeUsbBulkPipe : IUsbBulkPipe
+    {
+        public int MaxPacketSizeIn => 64;
+        public int MaxPacketSizeOut => 64;
+        public int ZlpWriteCount { get; private set; }
+        public int LastReadTimeoutMs { get; private set; }
+        public readonly List<string> RenamedTo = [];
+        public readonly List<uint> DeletedHandles = [];
+        private readonly Dictionary<uint, (string Name, byte[] Data)> objects = new()
+        {
+            [768] = ("menu_CHDR.gba", new byte[128]),
+            [1] = ("Alpha.gba", Enumerable.Range(0, 100_000).Select(i => (byte)(i & 0xFF)).ToArray()),
+        };
+        private uint nextHandle = 2;
+        private readonly Queue<byte[]> inQueue = new();
+        private byte[] pendingWrite = [];
+        private uint pendingOp;
+        private uint pendingTx;
+        private uint[] pendingParams = [];
+        private int expectedDataBytes;
+        private readonly MemoryStream dataBuf = new();
+        private string? stagedFileName;
+        private bool returnAlreadyOpenOnce = true;
+
+        public int BulkRead(byte[] buffer, int offset, int count, int timeoutMs)
+        {
+            LastReadTimeoutMs = timeoutMs;
+            while (inQueue.Count > 0 && pendingWrite.Length == 0)
+                pendingWrite = inQueue.Dequeue();
+            if (pendingWrite.Length == 0) return 0;
+            int n = Math.Min(count, pendingWrite.Length);
+            Buffer.BlockCopy(pendingWrite, 0, buffer, offset, n);
+            pendingWrite = n == pendingWrite.Length ? [] : pendingWrite[n..];
+            return n;
+        }
+
+        public int BulkWrite(byte[] buffer, int offset, int count, int timeoutMs)
+        {
+            if (count == 0) { ZlpWriteCount++; return 0; }
+            var chunk = new byte[count];
+            Buffer.BlockCopy(buffer, offset, chunk, 0, count);
+
+            if (expectedDataBytes > 0)
+            {
+                dataBuf.Write(chunk, 0, chunk.Length);
+                if (dataBuf.Length >= expectedDataBytes)
+                {
+                    byte[] full = dataBuf.ToArray();
+                    dataBuf.SetLength(0);
+                    expectedDataBytes = 0;
+                    HandleData((ushort)pendingOp, pendingTx, pendingParams, full);
+                }
+                return count;
+            }
+
+            if (chunk.Length < 12) throw new InvalidDataException("Short PTP header");
+            uint totalLen = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(chunk.AsSpan(0, 4));
+            ushort type = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(chunk.AsSpan(4, 2));
+            ushort code = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(chunk.AsSpan(6, 2));
+            uint tx = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(chunk.AsSpan(8, 4));
+
+            if (type == 1)
+            {
+                int pCount = (chunk.Length - 12) / 4;
+                var parms = new uint[pCount];
+                for (int i = 0; i < pCount; i++)
+                    parms[i] = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(chunk.AsSpan(12 + i * 4, 4));
+                HandleCommand(code, tx, parms);
+                return count;
+            }
+            if (type == 2)
+            {
+                int payloadLen = (int)(totalLen - 12);
+                pendingOp = code;
+                pendingTx = tx;
+                dataBuf.SetLength(0);
+                dataBuf.Write(chunk, 12, chunk.Length - 12);
+                if (dataBuf.Length >= payloadLen)
+                {
+                    byte[] full = dataBuf.ToArray();
+                    dataBuf.SetLength(0);
+                    HandleData((ushort)pendingOp, pendingTx, pendingParams, full);
+                }
+                else
+                {
+                    expectedDataBytes = payloadLen;
+                }
+                return count;
+            }
+            throw new InvalidDataException($"Unexpected container type {type}");
+        }
+
+        private void HandleCommand(ushort op, uint tx, uint[] parms)
+        {
+            pendingOp = op;
+            pendingTx = tx;
+            pendingParams = parms;
+            switch (op)
+            {
+                case 0x1002: // OpenSession
+                    ushort rc = returnAlreadyOpenOnce ? (ushort)0x201E : (ushort)0x2001;
+                    returnAlreadyOpenOnce = false;
+                    EnqueueResp(rc, tx);
+                    break;
+                case 0x1003: // CloseSession
+                    EnqueueResp(0x2001, tx);
+                    break;
+                case 0x1001: // GetDeviceInfo
+                    using (var ms = new MemoryStream())
+                    {
+                        ms.Write(new byte[8]); // stdVer, vendorExtId, vendorExtVer
+                        ms.WriteByte(0); // vendorExtDesc
+                        ms.Write(new byte[2]); // functionalMode
+                        for (int i = 0; i < 5; i++) ms.Write(new byte[4]); // 5 empty u16 arrays
+                        ms.Write(UsbBulkMtpClient.EncodeMtpString("Chis"));
+                        ms.Write(UsbBulkMtpClient.EncodeMtpString("WaterLink Chimera"));
+                        ms.Write(UsbBulkMtpClient.EncodeMtpString("2.1"));
+                        ms.Write(UsbBulkMtpClient.EncodeMtpString("SN001"));
+                        EnqueueData(op, tx, ms.ToArray());
+                    }
+                    EnqueueResp(0x2001, tx);
+                    break;
+                case 0x1004: // GetStorageIDs
+                    var sids = new byte[8];
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(sids.AsSpan(0, 4), 1);
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(sids.AsSpan(4, 4), 0x00010001);
+                    EnqueueData(op, tx, sids);
+                    EnqueueResp(0x2001, tx);
+                    break;
+                case 0x1005: // GetStorageInfo
+                    using (var ms = new MemoryStream())
+                    {
+                        ms.Write(new byte[6]);
+                        var cap = new byte[16];
+                        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(cap.AsSpan(0, 8), 124UL << 20);
+                        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(cap.AsSpan(8, 8), 100UL << 20);
+                        ms.Write(cap);
+                        ms.Write(new byte[4]);
+                        ms.Write(UsbBulkMtpClient.EncodeMtpString("NOR"));
+                        ms.WriteByte(0);
+                        EnqueueData(op, tx, ms.ToArray());
+                    }
+                    EnqueueResp(0x2001, tx);
+                    break;
+                case 0x1007: // GetObjectHandles
+                    var keys = objects.Keys.ToArray();
+                    var hbuf = new byte[4 + keys.Length * 4];
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(hbuf.AsSpan(0, 4), (uint)keys.Length);
+                    for (int i = 0; i < keys.Length; i++)
+                        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(hbuf.AsSpan(4 + i * 4, 4), keys[i]);
+                    EnqueueData(op, tx, hbuf);
+                    EnqueueResp(0x2001, tx);
+                    break;
+                case 0x1008: // GetObjectInfo
+                    var obj = objects[parms[0]];
+                    byte[] nameBytes = UsbBulkMtpClient.EncodeMtpString(obj.Name);
+                    var info = new byte[52 + nameBytes.Length + 3];
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(info.AsSpan(4, 2), 0x3000);
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(info.AsSpan(8, 4), (uint)obj.Data.Length);
+                    Buffer.BlockCopy(nameBytes, 0, info, 52, nameBytes.Length);
+                    EnqueueData(op, tx, info);
+                    EnqueueResp(0x2001, tx);
+                    break;
+                case 0x1009: // GetObject
+                    EnqueueData(op, tx, objects[parms[0]].Data);
+                    EnqueueResp(0x2001, tx);
+                    break;
+                case 0x100B: // DeleteObject
+                    DeletedHandles.Add(parms[0]);
+                    objects.Remove(parms[0]);
+                    EnqueueResp(0x2001, tx);
+                    break;
+                case 0x100C: // SendObjectInfo -> wait for data
+                case 0x100D: // SendObject -> wait for data
+                case 0x9804: // SetObjectPropValue -> wait for data
+                    break;
+                default:
+                    EnqueueResp(0x2005, tx);
+                    break;
+            }
+        }
+
+        private void HandleData(ushort op, uint tx, uint[] parms, byte[] payload)
+        {
+            switch (op)
+            {
+                case 0x100C:
+                    int pos = 52;
+                    stagedFileName = UsbBulkMtpClient.ReadMtpString(payload, ref pos);
+                    EnqueueResp(0x2001, tx, 0x00010001, 0xFFFFFFFF, nextHandle);
+                    break;
+                case 0x100D:
+                    uint id = nextHandle++;
+                    objects[id] = (stagedFileName ?? "file.bin", payload);
+                    stagedFileName = null;
+                    EnqueueResp(0x2001, tx);
+                    break;
+                case 0x9804:
+                    int rpos = 0;
+                    string newName = UsbBulkMtpClient.ReadMtpString(payload, ref rpos);
+                    var cur = objects[parms[0]];
+                    objects[parms[0]] = (newName, cur.Data);
+                    RenamedTo.Add(newName);
+                    EnqueueResp(0x2001, tx);
+                    break;
+            }
+        }
+
+        private void EnqueueData(ushort op, uint tx, byte[] payload)
+        {
+            var buf = new byte[12 + payload.Length];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(0, 4), (uint)buf.Length);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(4, 2), 2);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(6, 2), op);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(8, 4), tx);
+            Buffer.BlockCopy(payload, 0, buf, 12, payload.Length);
+            inQueue.Enqueue(buf);
+        }
+
+        private void EnqueueResp(ushort code, uint tx, params uint[] parms)
+        {
+            var buf = new byte[12 + parms.Length * 4];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(0, 4), (uint)buf.Length);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(4, 2), 3);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(6, 2), code);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(8, 4), tx);
+            for (int i = 0; i < parms.Length; i++)
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(12 + i * 4, 4), parms[i]);
+            inQueue.Enqueue(buf);
+        }
+
+        public void Dispose() { }
+    }
+
+    private static void RunUsbBulkProtocolChecks(Action<bool, string> check)
+    {
+        var pipe = new FakeUsbBulkPipe();
+        using var client = new UsbBulkMtpClient(pipe, "USB\\VID_CAFE&PID_4020\\SN001");
+        check(client.DeviceInfo.Manufacturer == "Chis" && client.DeviceInfo.Model == "WaterLink Chimera" &&
+              client.DeviceInfo.FirmwareVersion == "2.1", "UsbBulkMtpClient GetDeviceInfo 解析错误。");
+        var storage = client.GetStorageInfo();
+        check(storage.TotalBytes == 124UL << 20 && storage.FreeBytes == 100UL << 20 && storage.Description == "NOR",
+            "UsbBulkMtpClient GetStorageInfo 解析错误。");
+        var objects = client.ListRootObjects();
+        check(objects.Count == 2 && objects.Any(o => o.FileName == "menu_CHDR.gba") && objects.Any(o => o.FileName == "Alpha.gba"),
+            "UsbBulkMtpClient ListRootObjects 解析错误。");
+
+        int readProgress = 0;
+        byte[] alpha = client.ReadObject("1", n => readProgress += n);
+        check(alpha.Length == 100_000 && readProgress == 100_000 && alpha[99_999] == (byte)(99_999 & 0xFF),
+            "UsbBulkMtpClient ReadObject 分块读取或进度错误。");
+
+        // 52 字节负载 + 12 字节头 = 64 字节（正好是 MaxPacketSizeOut 倍数），验证 ZLP 发送。
+        var zlpData = new byte[52];
+        zlpData[0] = 0x5A;
+        int writeProgress = 0;
+        string createdId = client.WriteObject("测试存档.sav", zlpData, n => writeProgress += n);
+        check(createdId == "2" && writeProgress == 52 && pipe.ZlpWriteCount >= 1,
+            $"UsbBulkMtpClient WriteObject ZLP 或进度错误：id={createdId}, prog={writeProgress}, zlp={pipe.ZlpWriteCount}");
+        check(client.ListRootObjects().Any(o => o.FileName == "测试存档.sav"),
+            "UsbBulkMtpClient WriteObject UTF-16LE 中文文件名往返失败。");
+
+        client.RenameObject("1", "Renamed_测试.gba");
+        check(pipe.RenamedTo.SequenceEqual(["Renamed_测试.gba"]), "UsbBulkMtpClient RenameObject (0x9804) 失败。");
+
+        client.DeleteObject("2");
+        check(pipe.DeletedHandles.SequenceEqual([2u]), "UsbBulkMtpClient DeleteObject (0x100B) 失败。");
+
+        var scan = MtpCartridgeSession.Scan(client);
+        check(scan.IsMtpMode && scan.MtpMenuFileName == "menu_CHDR.gba" && scan.Entries.Count == 1,
+            "UsbBulkMtpClient 与 MtpCartridgeSession.Scan 集成异常。");
+
+        // 验证提交阶段（WriteObject / DeleteObject）使用扩展超时（>= 30s）
+        string commitId = client.WriteObject("timeout_check.sav", [1, 2, 3, 4]);
+        check(pipe.LastReadTimeoutMs >= 30_000,
+            $"UsbBulkMtpClient WriteObject 提交响应应使用扩展超时 (>=30000ms)，实际={pipe.LastReadTimeoutMs}ms。");
+        client.DeleteObject(commitId);
+        check(pipe.LastReadTimeoutMs >= 30_000,
+            $"UsbBulkMtpClient DeleteObject 提交响应应使用扩展超时 (>=30000ms)，实际={pipe.LastReadTimeoutMs}ms。");
+
+        // 验证流式读写对 CancellationToken 的即时响应
+        using (var preCanceled = new CancellationTokenSource())
+        {
+            preCanceled.Cancel();
+            bool readCanceled = false;
+            try { client.ReadObject("1", ct: preCanceled.Token); }
+            catch (OperationCanceledException) { readCanceled = true; }
+            check(readCanceled, "UsbBulkMtpClient ReadObject 未响应预取消的 CancellationToken。");
+
+            bool writeCanceled = false;
+            try { client.WriteObject("cancel.sav", new byte[128], ct: preCanceled.Token); }
+            catch (OperationCanceledException) { writeCanceled = true; }
+            check(writeCanceled, "UsbBulkMtpClient WriteObject 未响应预取消的 CancellationToken。");
+        }
+        using (var midCancel = new CancellationTokenSource())
+        {
+            bool midCanceled = false;
+            try { client.ReadObject("1", _ => midCancel.Cancel(), midCancel.Token); }
+            catch (OperationCanceledException) { midCanceled = true; }
+            check(midCanceled, "UsbBulkMtpClient ReadObject 未在中途回调取消后立即中止。");
+        }
+        // 确保中止后连接未污染，新对象仍可正常列出（仅用于验证上面预取消未发包、新建独立管道测试）
+        var cleanPipe = new FakeUsbBulkPipe();
+        using var cleanClient = new UsbBulkMtpClient(cleanPipe, "USB\\VID_CAFE&PID_4020\\SN002");
+        using (var writeMidCancel = new CancellationTokenSource())
+        {
+            bool wMidCanceled = false;
+            try { cleanClient.WriteObject("big_cancel.sav", new byte[100_000], _ => writeMidCancel.Cancel(), writeMidCancel.Token); }
+            catch (OperationCanceledException) { wMidCanceled = true; }
+            check(wMidCanceled, "UsbBulkMtpClient WriteObject 未在中途回调取消后立即中止。");
         }
     }
 }

@@ -27,15 +27,86 @@ public sealed partial class MainView
         long SizeBytes,
         Android.Net.Uri Uri);
 
-    private readonly List<AvBitmap> queueThumbBitmaps = [];
+    private const int CoverThumbCacheCapacity = 64;
+    private readonly Dictionary<string, AvBitmap> coverThumbCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly LinkedList<string> coverThumbLru = new();
     private readonly List<AvBitmap> coverMgrThumbBitmaps = [];
+    private int queueRenderGeneration;
+    private int previewRenderGeneration;
+
+    private void ClearCoverThumbCache()
+    {
+        foreach (var bmp in coverThumbCache.Values) bmp.Dispose();
+        coverThumbCache.Clear();
+        coverThumbLru.Clear();
+    }
+
+    private AvBitmap? TryGetCachedThumb(string cacheKey)
+    {
+        if (!coverThumbCache.TryGetValue(cacheKey, out var bmp)) return null;
+        coverThumbLru.Remove(cacheKey);
+        coverThumbLru.AddFirst(cacheKey);
+        return bmp;
+    }
+
+    private void PutCachedThumb(string cacheKey, AvBitmap bmp)
+    {
+        if (coverThumbCache.TryGetValue(cacheKey, out var existing))
+        {
+            if (ReferenceEquals(existing, bmp)) return;
+            coverThumbLru.Remove(cacheKey);
+            coverThumbCache[cacheKey] = bmp;
+            coverThumbLru.AddFirst(cacheKey);
+            // 避免正在显示的位图被同步释放，旧条目留给 GC
+            return;
+        }
+        coverThumbCache[cacheKey] = bmp;
+        coverThumbLru.AddFirst(cacheKey);
+        while (coverThumbLru.Count > CoverThumbCacheCapacity && coverThumbLru.Last is { } oldest)
+        {
+            coverThumbLru.RemoveLast();
+            if (coverThumbCache.Remove(oldest.Value, out var evicted))
+            {
+                // 延迟由 GC 处理，避免列表滚动中异步引用触发 ObjectDisposedException
+                _ = evicted;
+            }
+        }
+    }
+
+    private Android.Hardware.Usb.UsbDevice? activeMtpDevice;
+
+    private Android.Hardware.Usb.UsbDevice? ActiveUsbDevice => activeUsb?.Device ?? activeMtpDevice;
+
+    private bool HasActiveUsbPermission =>
+        ActiveUsbDevice is { } dev && AndroidUsbSerialManager.HasPermission(dev);
+
+    private void SyncActiveUsbHandle(DeviceChoice? chosen)
+    {
+        if (chosen is null)
+        {
+            activeUsb = null;
+            activeMtpDevice = null;
+            return;
+        }
+        activeUsb = usbEntries.FirstOrDefault(u => string.Equals(u.PortKey, chosen.Port, StringComparison.OrdinalIgnoreCase));
+        if (activeUsb is not null)
+        {
+            activeMtpDevice = null;
+            return;
+        }
+        if (chosen.Port.StartsWith("MTP::", StringComparison.Ordinal))
+            activeMtpDevice = AndroidUsbMtpManager.FindMtpDevice(chosen.Id);
+        else
+            activeMtpDevice = null;
+    }
 
     private void RefreshDevices(bool requestPermission)
     {
         if (busy) return;
         string? prevPort = session.PortName;
-        bool prevHasPerm = activeUsb?.HasPermission ?? false;
+        bool prevHasPerm = HasActiveUsbPermission;
         usbEntries = AndroidUsbSerialManager.RefreshDevices();
+        AndroidUsbMtpManager.RefreshMtpDevices();
 
         bool selectionChanged = false;
         updatingUi = true;
@@ -51,8 +122,8 @@ public sealed partial class MainView
                 int targetIdx = keepIdx >= 0 ? keepIdx : 0;
                 DevicePicker.SelectedIndex = targetIdx;
                 var chosen = discoveredDevices[targetIdx];
-                activeUsb = usbEntries.FirstOrDefault(u => string.Equals(u.PortKey, chosen.Port, StringComparison.OrdinalIgnoreCase));
-                if (keepIdx < 0 || activeUsb?.HasPermission != prevHasPerm)
+                SyncActiveUsbHandle(chosen);
+                if (keepIdx < 0 || HasActiveUsbPermission != prevHasPerm)
                 {
                     session.SelectDevice(chosen, manualProgrammer);
                     selectionChanged = true;
@@ -61,7 +132,7 @@ public sealed partial class MainView
             else
             {
                 DevicePicker.SelectedIndex = -1;
-                activeUsb = null;
+                SyncActiveUsbHandle(null);
                 if (prevPort is not null)
                 {
                     session.SelectDevice(null);
@@ -72,7 +143,9 @@ public sealed partial class MainView
         finally { updatingUi = false; }
 
         UpdateUsbHeaderTexts();
+        UpdateCapabilityDrivenUi();
         UpdateGbLinkBootButtonVisibility();
+        UpdatePortPanelVisibility();
         if (selectionChanged)
         {
             InvalidateWorkspaceMutation();
@@ -106,6 +179,8 @@ public sealed partial class MainView
             session.SelectDevice(discoveredDevices[DevicePicker.SelectedIndex], manualProgrammer);
         InvalidateWorkspaceMutation();
         RefreshProfiles();
+        UpdateUsbHeaderTexts();
+        UpdateCapabilityDrivenUi();
         UpdateGbLinkBootButtonVisibility();
         RenderQueue();
         RefreshSaveGameList();
@@ -114,6 +189,17 @@ public sealed partial class MainView
     private void UpdateGbLinkBootButtonVisibility()
     {
         BtnBootGbLink.IsVisible = session.Module is GbLinkProgrammer && session.IsGb;
+        UpdatePortPanelVisibility();
+    }
+
+    private void UpdatePortPanelVisibility()
+    {
+        bool autoExpand = discoveredDevices.Count > 1 || manualProgrammer is not null || BtnBootGbLink.IsVisible;
+        bool visible = portPanelManualExpanded || autoExpand;
+        PortPickerPanel.IsVisible = visible;
+        BtnTogglePortPanel.Content = visible
+            ? TM("btn_ports_hide", "Hide ▴")
+            : TM("btn_ports_show", "Ports ▾");
     }
 
     private async Task BootGbLinkAsync()
@@ -236,7 +322,8 @@ public sealed partial class MainView
 
     private void UpdateUsbHeaderTexts()
     {
-        if (activeUsb is null)
+        var dev = ActiveUsbDevice;
+        if (dev is null)
         {
             ConnBadge.Text = TM("conn_offline", "Offline");
             UpdateConnDot(connected: false, pending: false);
@@ -245,10 +332,49 @@ public sealed partial class MainView
             return;
         }
 
-        ConnBadge.Text = activeUsb.HasPermission ? TM("conn_connected", "Connected") : TM("conn_pending", "Pending");
-        UpdateConnDot(connected: activeUsb.HasPermission, pending: !activeUsb.HasPermission);
-        DeviceTitle.Text = activeUsb.ProductName;
-        DeviceHint.Text = $"{activeUsb.Module?.DisplayName(activeUsb.DeviceId) ?? TM("usb_unknown_model", "Unknown model")} · {activeUsb.PortKey}";
+        bool hasPerm = HasActiveUsbPermission;
+        ConnBadge.Text = hasPerm ? TM("conn_connected", "Connected") : TM("conn_pending", "Pending");
+        UpdateConnDot(connected: hasPerm, pending: !hasPerm);
+
+        string displayProduct = activeUsb?.ProductName ?? (session.IsMtpSession ? "WaterLink Chimera" : dev.ProductName ?? "USB");
+        string devId = activeUsb?.DeviceId ?? AndroidUsbMtpManager.BuildDeviceKey(dev);
+        string portLabel = activeUsb?.PortKey ?? "USB MTP";
+        string moduleName = session.Module?.DisplayName(devId)
+            ?? activeUsb?.Module?.DisplayName(devId)
+            ?? TM("usb_unknown_model", "Unknown model");
+        string fwSuffix = session.ActiveCapabilities.FirmwareVersion is { } fw
+            ? $" · {TMf("usb_fw_fmt", "FW v{0}", fw)}"
+            : "";
+
+        DeviceTitle.Text = displayProduct;
+        DeviceHint.Text = session.IsMtpSession
+            ? $"{moduleName}{fwSuffix} · {TM("cap_mtp_hint", "USB MTP mode: file-level CHDR v2 management.")}"
+            : $"{moduleName}{fwSuffix} · {portLabel}";
+    }
+
+    private void UpdateCapabilityDrivenUi()
+    {
+        var caps = session.ActiveCapabilities;
+        bool mtp = caps.UsesMtpObjectStorage || session.IsMtpSession;
+        var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+        bool isReadOnly = bundle?.Nor.IsReadOnly == true || session.IsOfficialGba || session.IsOfficialGbc;
+
+        if (!busy)
+        {
+            ProgrammerPicker.IsEnabled = !mtp;
+            ModePicker.IsEnabled = !mtp && caps.SupportsGba && caps.SupportsGb;
+            ProfilePicker.IsEnabled = !mtp;
+            CapacityPicker.IsEnabled = !mtp && !session.IsGb && !session.IsSingle;
+            BtnMaintain.IsEnabled = !mtp && !isReadOnly;
+            BtnStartBurn.IsEnabled = !isReadOnly && (session.HasContent || session.Changed);
+            BtnExportImage.IsEnabled = !isReadOnly && session.HasContent;
+            BtnScanRomDir.IsEnabled = !isReadOnly;
+            BtnPickSingleRom.IsEnabled = !isReadOnly;
+        }
+        bool liveSupported = caps.SupportsCameraLiveView;
+        CamLiveCapHint.IsVisible = !liveSupported;
+        BtnCamCaptureOnce.IsEnabled = !busy && liveSupported;
+        BtnCamStream.IsEnabled = camCaptureCts is not null || (!busy && liveSupported);
     }
 
     private async Task RefreshAndAuthorizeUsbAsync()
@@ -257,33 +383,63 @@ public sealed partial class MainView
         busy = false;
         try { RefreshDevices(false); }
         finally { busy = prevBusy; }
-        if (activeUsb is null)
+        var dev = ActiveUsbDevice;
+        if (dev is null)
         {
             AddLog(TM("usb_not_detected", "No compatible USB OTG programmer detected."));
             return;
         }
-        if (!activeUsb.HasPermission)
+        string displayName = activeUsb?.ProductName ?? (session.IsMtpSession ? "WaterLink Chimera" : dev.ProductName ?? "USB");
+        if (!HasActiveUsbPermission)
         {
-            AddLog(TMf("usb_req_perm", "Requesting USB permission for {0}…", activeUsb.ProductName));
-            bool ok = await AndroidUsbSerialManager.RequestPermissionAsync(activeUsb.Device);
+            AddLog(TMf("usb_req_perm", "Requesting USB permission for {0}…", displayName));
+            bool ok = await AndroidUsbSerialManager.RequestPermissionAsync(dev);
             busy = false;
             try { RefreshDevices(false); }
             finally { busy = prevBusy; }
             AddLog(ok ? TM("usb_perm_ok", "USB permission granted.") : TM("usb_perm_denied", "USB permission denied."));
+            if (!ok) return;
         }
-        else
+
+        // 授权后执行主动枚举与 CH340/碳酸钙握手，补齐运行时固件信息与能力画像
+        var activeChoices = await Task.Run(() => session.Discover(active: true));
+        if (activeChoices.Count > 0)
         {
-            AddLog(TMf("usb_connected_log", "Connected: {0}", activeUsb.ProductName));
+            string? currentPort = session.PortName;
+            var match = currentPort is null
+                ? activeChoices[0]
+                : activeChoices.FirstOrDefault(c => string.Equals(c.Port, currentPort, StringComparison.OrdinalIgnoreCase)) ?? activeChoices[0];
+            updatingUi = true;
+            try
+            {
+                discoveredDevices = activeChoices;
+                DevicePicker.ItemsSource = activeChoices.Select(d => d.Description).ToArray();
+                int idx = activeChoices.ToList().IndexOf(match);
+                DevicePicker.SelectedIndex = idx;
+                SyncActiveUsbHandle(match);
+                session.SelectDevice(match, manualProgrammer);
+            }
+            finally { updatingUi = false; }
         }
+        if (session.PortName is not null && !session.IsMtpSession)
+        {
+            try { await Task.Run(() => session.Connect()); }
+            catch (Exception ex) { AddLog(ex.Message); }
+        }
+        UpdateUsbHeaderTexts();
+        UpdateCapabilityDrivenUi();
+        UpdateGbLinkBootButtonVisibility();
+        AddLog(TMf("usb_connected_log", "Connected: {0}", displayName));
     }
 
     private async Task EnsureReadyForHardwareAsync()
     {
-        if (activeUsb is null)
+        var dev = ActiveUsbDevice;
+        if (dev is null)
             throw new InvalidOperationException(TM("usb_need_connect", "Connect a programmer via OTG and tap Refresh / Auth first."));
-        if (!activeUsb.HasPermission)
+        if (!HasActiveUsbPermission)
         {
-            bool granted = await AndroidUsbSerialManager.RequestPermissionAsync(activeUsb.Device);
+            bool granted = await AndroidUsbSerialManager.RequestPermissionAsync(dev);
             if (!granted) throw new UnauthorizedAccessException(TM("usb_need_perm", "USB permission not granted."));
             bool savedBusy = busy;
             busy = false;
@@ -305,10 +461,11 @@ public sealed partial class MainView
     {
         if (updatingUi || busy || DevicePicker.SelectedIndex < 0 || DevicePicker.SelectedIndex >= discoveredDevices.Count) return;
         var chosen = discoveredDevices[DevicePicker.SelectedIndex];
-        activeUsb = usbEntries.FirstOrDefault(u => string.Equals(u.PortKey, chosen.Port, StringComparison.OrdinalIgnoreCase));
+        SyncActiveUsbHandle(chosen);
         session.SelectDevice(chosen, manualProgrammer);
         InvalidateWorkspaceMutation();
         UpdateUsbHeaderTexts();
+        UpdateCapabilityDrivenUi();
         RefreshProfiles();
         UpdateGbLinkBootButtonVisibility();
         RenderQueue();
@@ -359,8 +516,22 @@ public sealed partial class MainView
         var target = visibleProfiles[ProfilePicker.SelectedIndex];
         session.ManualProfile = true;
         session.SelectProfile(target);
+        // 对齐桌面端 WaterLinkMultiNor ↔ 640 MiB 自动联动
+        if (target == Form1.BurnProfileMode.WaterLinkMultiNor)
+            session.CapacityMiB = 640;
+        else if (session.CapacityMiB == 640)
+            session.CapacityMiB = 128;
+        int capIdx = Array.IndexOf(OfflineCapacitiesMiB, session.CapacityMiB);
+        if (capIdx >= 0)
+        {
+            updatingUi = true;
+            CapacityPicker.SelectedIndex = capIdx;
+            updatingUi = false;
+        }
         InvalidateWorkspaceMutation();
         selectedRowIndex = -1;
+        UpdateCartInfoText();
+        UpdateCapabilityDrivenUi();
         RenderQueue();
         RefreshSaveGameList();
     }
@@ -387,49 +558,195 @@ public sealed partial class MainView
 
     private void UpdateCartInfoText()
     {
-        if (session.Scan is not { } scan)
+        var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+        if (session.Scan is null)
         {
             CartInfoText.Text = TM("cart_offline_info", "Cartridge info: Offline mode (queue ROMs and covers now, flash when connected)");
-            return;
         }
-        string modeName = session.IsGb ? "GB/GBC" : "GBA";
-        string menuInfo = session.HasMenu ? session.MenuName : TM("cart_no_menu", "No menu / Single");
-        string secInfo = scan.Geometry.SectorSizeBytes > 0
-            ? TMf("cart_sector_kib", "{0} KiB sectors", scan.Geometry.SectorSizeBytes / 1024)
-            : TM("cart_sector_unknown", "Unknown sector");
-        CartInfoText.Text = TMf("cart_info_fmt",
-            "{0} · {1} · NOR {2}\nCapacity {3} · {4} · Menu: {5} · Games: {6}",
-            modeName, scan.ChipName, scan.RawNorIdHex, scan.CapacitySummary, secInfo, menuInfo, session.GameCount);
+        else
+        {
+            var model = CartridgeHardwareInfoBuilder.Build(
+                session.Scan,
+                session.ActiveIdentity,
+                isOnline: session.PortName is not null,
+                hasCartResponse: session.HasCartResponse);
+            CartInfoText.Text = model.CompactSummary;
+        }
+
+        if (bundle is not null)
+        {
+            CartStrategyPills.Children.Clear();
+            bool isReadOnly = bundle.Nor.IsReadOnly || session.IsOfficialGba || session.IsOfficialGbc;
+            if (isReadOnly)
+                AddStrategyPill(TM("pill_readonly", "Read-Only Official"), warn: true);
+
+            AddStrategyPill($"NOR: {bundle.Nor.Strategy}", warn: false);
+            AddStrategyPill($"{TC("cfg_lbl_save", "Save")}: {bundle.SaveIo.Strategy}", warn: false);
+            if (bundle.Config.IsAvailable || bundle.Config.Strategy != CartridgeConfigStrategy.None)
+                AddStrategyPill($"{TC("cfg_lbl_config", "Config")}: {bundle.Config.Strategy}", warn: false);
+            bool isDelayedOff = bundle.Power.Mode == CartridgePowerMode.DelayedPowerOff;
+            AddStrategyPill(CartridgePowerFormatter.FormatSummary(bundle.Power), warn: isDelayedOff);
+            CartStrategyPills.IsVisible = true;
+        }
+        else
+        {
+            CartStrategyPills.Children.Clear();
+            CartStrategyPills.IsVisible = false;
+        }
+
+        bool hasConfig = bundle?.Config.IsAvailable == true;
+        CartConfigRow.IsVisible = hasConfig;
+        if (hasConfig)
+            CartConfigSummaryText.Text = CartridgeConfigSummaryFormatter.FormatSummary(bundle, selectedHapticBankValidation);
+
+        var gpio = CartridgeGpioSummaryBuilder.Build(bundle, session.IsPocketCamera);
+        GpioQuickCard.IsVisible = gpio.IsVisible;
+        if (gpio.IsVisible)
+        {
+            GpioQuickTitle.Text = gpio.Title;
+            GpioQuickPrimary.Text = gpio.Primary;
+            GpioQuickSecondary.Text = gpio.Secondary;
+            BtnGpioQuickAction.Content = !session.IsPocketCamera && bundle?.Config.IsAvailable == true && !gpio.HasGyro && !gpio.HasClock
+                ? TM("btn_cart_config", "Config…")
+                : TM("gpio_open_tools", "Open Tools");
+        }
+    }
+
+    private void AddStrategyPill(string text, bool warn)
+    {
+        var pill = new Border();
+        pill.Classes.Add("strategy-pill");
+        if (warn) pill.Classes.Add("warn");
+        pill.Child = new TextBlock
+        {
+            Text = text,
+            FontSize = 10,
+            FontWeight = warn ? FontWeight.SemiBold : FontWeight.Medium,
+            Foreground = warn ? new SolidColorBrush(AvColor.FromRgb(180, 83, 9)) : null,
+            Opacity = warn ? 1.0 : 0.88,
+        };
+        CartStrategyPills.Children.Add(pill);
+    }
+
+    private void OpenQueueMoreModal()
+    {
+        if (busy) return;
+        bool canCovers = session.CanBatchMatchCovers && !session.IsGb && !session.IsMix && !session.IsSingle;
+        ShowModal(TM("queue_more_title", "Workspace Tools"), body =>
+        {
+            var btnMatch = new AvButton
+            {
+                Content = TM("btn_match_covers", "Match Covers"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                Padding = new Thickness(12, 9),
+                IsEnabled = canCovers,
+            };
+            btnMatch.Click += async (_, _) =>
+            {
+                CloseModal();
+                await RunSafe(() => MatchMissingCoversAsync(includeCleared: true));
+            };
+            body.Children.Add(btnMatch);
+
+            var btnManage = new AvButton
+            {
+                Content = TM("btn_manage_covers", "Covers…"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                Padding = new Thickness(12, 9),
+                IsEnabled = canCovers,
+            };
+            btnManage.Click += (_, _) =>
+            {
+                CloseModal();
+                OpenCoverManagerModal();
+            };
+            body.Children.Add(btnManage);
+
+            var btnSyncMenu = new AvButton
+            {
+                Content = TM("btn_sync_menu", "Sync GBA Menus…"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                Padding = new Thickness(12, 9),
+            };
+            btnSyncMenu.Click += async (_, _) =>
+            {
+                CloseModal();
+                await RunSafe(SyncGbaMenusAsync, showProgress: true);
+            };
+            body.Children.Add(btnSyncMenu);
+
+            var btnClear = new AvButton
+            {
+                Content = TM("btn_clear", "Clear"),
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                Padding = new Thickness(12, 9),
+                IsEnabled = session.HasContent,
+            };
+            btnClear.Classes.Add("danger");
+            btnClear.Click += async (_, _) =>
+            {
+                CloseModal();
+                if (busy || !session.HasContent) return;
+                bool ok = await ShowConfirmAsync(
+                    TM("clear_ws_title", "Clear Workspace"),
+                    TM("clear_ws_msg", "Remove all items from the current workspace?"),
+                    destructive: true);
+                if (!ok || busy) return;
+                session.Clear();
+                activeWorkspacePaths.Clear();
+                InvalidateWorkspaceMutation();
+                selectedRowIndex = -1;
+                RenderQueue();
+                RefreshSaveGameList();
+                AddLog(TM("clear_ws_done", "Workspace cleared."));
+            };
+            body.Children.Add(btnClear);
+        }, (TM("btn_close", "Close"), "", CloseModal));
     }
 
     private void RenderPreview()
     {
-        try
+        int gen = ++previewRenderGeneration;
+        int idx = selectedRowIndex >= 0 ? selectedRowIndex : 0;
+        string menuName = session.MenuName;
+
+        _ = Task.Run(() =>
         {
-            int idx = selectedRowIndex >= 0 ? selectedRowIndex : 0;
-            byte[]? png = session.PreviewPng(idx);
-            if (png is null || png.Length == 0)
+            byte[]? png = null;
+            try { png = session.PreviewPng(idx); }
+            catch { }
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
-                PreviewCard.IsVisible = false;
-                DisposeBitmap(MenuPreviewImage);
-                return;
-            }
-            DisposeBitmap(MenuPreviewImage);
-            using var ms = new MemoryStream(png);
-            MenuPreviewImage.Source = new AvBitmap(ms);
-            PreviewTitleText.Text = TMf("preview_title_fmt", "Menu Preview · {0}", session.MenuName);
-            PreviewCard.IsVisible = true;
-        }
-        catch
-        {
-            PreviewCard.IsVisible = false;
-        }
+                if (gen != previewRenderGeneration) return;
+                try
+                {
+                    if (png is null || png.Length == 0)
+                    {
+                        PreviewCard.IsVisible = false;
+                        DisposeBitmap(MenuPreviewImage);
+                        return;
+                    }
+                    DisposeBitmap(MenuPreviewImage);
+                    using var ms = new MemoryStream(png);
+                    MenuPreviewImage.Source = new AvBitmap(ms);
+                    PreviewTitleText.Text = TMf("preview_title_fmt", "Menu Preview · {0}", menuName);
+                    PreviewCard.IsVisible = true;
+                }
+                catch
+                {
+                    PreviewCard.IsVisible = false;
+                }
+            });
+        });
     }
 
     private void RenderQueue()
     {
-        foreach (var bmp in queueThumbBitmaps) bmp.Dispose();
-        queueThumbBitmaps.Clear();
+        int gen = ++queueRenderGeneration;
 
         var rows = session.Rows().ToList();
         var cap = session.GetCapacitySummary();
@@ -455,6 +772,19 @@ public sealed partial class MainView
             QueueCapText.Classes.Set("over-capacity", false);
         }
 
+        if (cap.CapacityBytes > 0)
+        {
+            double pct = Math.Clamp((double)cap.AllocatedTotalBytes * 100.0 / cap.CapacityBytes, 0, 100);
+            QueueCapBar.Value = pct;
+            QueueCapBar.Classes.Set("over", cap.IsOverCapacity);
+            QueueCapBar.Classes.Set("warn", !cap.IsOverCapacity && pct >= 85.0);
+            QueueCapBar.IsVisible = true;
+        }
+        else
+        {
+            QueueCapBar.IsVisible = false;
+        }
+
         foreach (var row in rows)
         {
             var card = new Border();
@@ -476,28 +806,48 @@ public sealed partial class MainView
                 ClipToBounds = true,
             };
             string? coverPath = row.Index >= 0 && !session.IsGb && !session.IsMix ? session.GetCurrentCoverFilePath(row.Index) : null;
+            thumb.Child = new TextBlock
+            {
+                Text = row.Number,
+                FontSize = 12,
+                FontWeight = FontWeight.Bold,
+                FontFamily = new FontFamily("monospace"),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
             if (!string.IsNullOrWhiteSpace(coverPath) && File.Exists(coverPath))
             {
-                try
+                string key;
+                try { key = $"{coverPath}|{File.GetLastWriteTimeUtc(coverPath).Ticks}"; }
+                catch { key = coverPath; }
+
+                if (TryGetCachedThumb(key) is { } cachedBmp)
                 {
-                    using var fs = File.OpenRead(coverPath);
-                    var bmp = AvBitmap.DecodeToWidth(fs, 84);
-                    queueThumbBitmaps.Add(bmp);
-                    thumb.Child = new AvImage { Source = bmp, Stretch = Stretch.UniformToFill };
+                    thumb.Child = new AvImage { Source = cachedBmp, Stretch = Stretch.UniformToFill };
                 }
-                catch { }
-            }
-            if (thumb.Child is null)
-            {
-                thumb.Child = new TextBlock
+                else
                 {
-                    Text = row.Number,
-                    FontSize = 12,
-                    FontWeight = FontWeight.Bold,
-                    FontFamily = new FontFamily("monospace"),
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                };
+                    var capturedPath = coverPath;
+                    var capturedKey = key;
+                    var capturedThumb = thumb;
+                    _ = Task.Run(() =>
+                    {
+                        AvBitmap? decoded = null;
+                        try
+                        {
+                            using var fs = File.OpenRead(capturedPath);
+                            decoded = AvBitmap.DecodeToWidth(fs, 84);
+                        }
+                        catch { }
+                        if (decoded is null) return;
+                        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                        {
+                            PutCachedThumb(capturedKey, decoded);
+                            if (gen != queueRenderGeneration) return;
+                            capturedThumb.Child = new AvImage { Source = decoded, Stretch = Stretch.UniformToFill };
+                        });
+                    });
+                }
             }
             grid.Children.Add(thumb);
 
@@ -590,6 +940,7 @@ public sealed partial class MainView
 
         RenderPreview();
         UpdateCartInfoText();
+        UpdateCapabilityDrivenUi();
     }
 
     private void OpenMenuChooserModal()
@@ -702,8 +1053,11 @@ public sealed partial class MainView
     private void OpenGameActionModal(GameRow row)
     {
         int index = row.Index;
-        bool editable = !session.IsRtc && session.Profile != Form1.BurnProfileMode.Vfhram;
-        GameOptions? opts = session.IsFixed || session.IsMix ? null : session.Options(index);
+        var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+        bool isReadOnly = bundle?.Nor.IsReadOnly == true || session.IsOfficialGba || session.IsOfficialGbc;
+        bool canMove = !isReadOnly && !session.IsMtpSession && !session.IsFixed;
+        bool editable = !isReadOnly && !session.IsRtc && session.Profile != Form1.BurnProfileMode.Vfhram;
+        GameOptions? opts = isReadOnly || session.IsFixed || session.IsMix ? null : session.Options(index);
 
         TextBox titleBox = new() { Text = row.Title, Watermark = TM("edit_title_watermark", "Game title") };
         AvCheckBox chkWait = new() { Content = TM("edit_waitcnt", "Apply WAITCNT patch"), IsChecked = opts?.Waitcnt == true, IsVisible = opts is not null && !session.IsGb && !row.Installed };
@@ -713,6 +1067,41 @@ public sealed partial class MainView
         AvCheckBox chkDed = new() { Content = TM("edit_dedicated", "Dedicated save banks"), IsChecked = opts?.Dedicated == true, IsVisible = opts?.CanEditSave == true };
         chkSram.IsCheckedChanged += (_, _) => { if (chkSram.IsChecked == true) chkFlash.IsChecked = false; };
         chkFlash.IsCheckedChanged += (_, _) => { if (chkFlash.IsChecked == true) chkSram.IsChecked = false; };
+
+        var modalButtons = new List<(string Label, string Style, Action OnClick)>();
+        if (!isReadOnly)
+        {
+            modalButtons.Add((TM("btn_remove", "Remove"), "danger", () =>
+            {
+                CloseModal();
+                if (busy) return;
+                try { InvalidateWorkspaceMutation(); session.Remove(index); selectedRowIndex = -1; RenderQueue(); RefreshSaveGameList(); }
+                catch (Exception ex) { ShowNoticeModal(TM("menu_remove_failed", "Remove Failed"), ex.Message); }
+            }));
+        }
+        modalButtons.Add((TM("btn_cancel", "Cancel"), "", CloseModal));
+        if (editable || opts is not null)
+        {
+            modalButtons.Add((TM("btn_save", "Save"), "primary", () =>
+            {
+                CloseModal();
+                try
+                {
+                    GameOptions? updated = opts is null ? null : opts with
+                    {
+                        Waitcnt = chkWait.IsChecked == true,
+                        Sram = chkSram.IsChecked == true,
+                        Flash = chkFlash.IsChecked == true,
+                        Batteryless = chkBatt.IsChecked == true,
+                        Dedicated = chkDed.IsChecked == true,
+                    };
+                    if (editable) session.Edit(index, titleBox.Text ?? row.Title, updated);
+                    RenderQueue();
+                    RefreshSaveGameList();
+                }
+                catch (Exception ex) { ShowNoticeModal(TM("edit_save_failed", "Save Failed"), ex.Message); }
+            }));
+        }
 
         ShowModal($"#{row.Number} · {row.Title}", body =>
         {
@@ -727,21 +1116,27 @@ public sealed partial class MainView
             if (chkBatt.IsVisible) body.Children.Add(chkBatt);
             if (chkDed.IsVisible) body.Children.Add(chkDed);
 
-            var moveRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*"), ColumnSpacing = 6 };
-            var btnUp = new AvButton { Content = TM("edit_up", "Up"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
-            var btnDown = new AvButton { Content = TM("edit_down", "Down"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
-            var btnRep = new AvButton { Content = TM("edit_replace_rom", "Replace ROM"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
-            btnUp.Click += (_, _) => { CloseModal(); if (busy) return; InvalidateWorkspaceMutation(); session.Move(index, -1); RenderQueue(); };
-            btnDown.Click += (_, _) => { CloseModal(); if (busy) return; InvalidateWorkspaceMutation(); session.Move(index, 1); RenderQueue(); };
-            btnRep.Click += (_, _) => { CloseModal(); if (busy) return; pendingReplaceIndex = index; App.Activity?.OpenSingleRomPicker(); };
-            moveRow.Children.Add(btnUp);
-            Grid.SetColumn(btnDown, 1); moveRow.Children.Add(btnDown);
-            Grid.SetColumn(btnRep, 2); moveRow.Children.Add(btnRep);
-            body.Children.Add(moveRow);
+            if (!isReadOnly)
+            {
+                var moveRow = new Grid { ColumnDefinitions = new ColumnDefinitions(canMove ? "*,*,*" : "*"), ColumnSpacing = 6 };
+                if (canMove)
+                {
+                    var btnUp = new AvButton { Content = TM("edit_up", "Up"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+                    var btnDown = new AvButton { Content = TM("edit_down", "Down"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+                    btnUp.Click += (_, _) => { CloseModal(); if (busy) return; InvalidateWorkspaceMutation(); session.Move(index, -1); RenderQueue(); };
+                    btnDown.Click += (_, _) => { CloseModal(); if (busy) return; InvalidateWorkspaceMutation(); session.Move(index, 1); RenderQueue(); };
+                    moveRow.Children.Add(btnUp);
+                    Grid.SetColumn(btnDown, 1); moveRow.Children.Add(btnDown);
+                }
+                var btnRep = new AvButton { Content = TM("edit_replace_rom", "Replace ROM"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+                btnRep.Click += (_, _) => { CloseModal(); if (busy) return; pendingReplaceIndex = index; App.Activity?.OpenSingleRomPicker(); };
+                Grid.SetColumn(btnRep, canMove ? 2 : 0); moveRow.Children.Add(btnRep);
+                body.Children.Add(moveRow);
+            }
 
             var extraRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 6 };
             var btnExpRom = new AvButton { Content = TM("edit_export_rom", "Export ROM"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
-            var btnPickCov = new AvButton { Content = TM("edit_pick_cover", "Cover…"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, IsEnabled = session.CanEditCover(index) };
+            var btnPickCov = new AvButton { Content = TM("edit_pick_cover", "Cover…"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, IsEnabled = !isReadOnly && session.CanEditCover(index) };
             btnExpRom.Click += async (_, _) =>
             {
                 CloseModal();
@@ -785,41 +1180,14 @@ public sealed partial class MainView
             {
                 var saveRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 6 };
                 var btnExpSav = new AvButton { Content = TM("edit_export_save", "Export Save"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
-                var btnClrSav = new AvButton { Content = TM("edit_clear_save", "Clear Save"), Classes = { "danger" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+                var btnClrSav = new AvButton { Content = TM("edit_clear_save", "Clear Save"), Classes = { "danger" }, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, IsEnabled = !isReadOnly };
                 btnExpSav.Click += async (_, _) => { CloseModal(); await RunSafe(() => ExportSaveByIndexAsync(index, row.Title)); };
                 btnClrSav.Click += async (_, _) => { CloseModal(); await RunSafe(async () => { await Task.Run(() => session.ClearSave(index)); RenderQueue(); AddLog(TMf("edit_save_cleared", "Cleared save: {0}", row.Title)); }); };
                 saveRow.Children.Add(btnExpSav);
                 Grid.SetColumn(btnClrSav, 1); saveRow.Children.Add(btnClrSav);
                 body.Children.Add(saveRow);
             }
-        },
-        (TM("btn_remove", "Remove"), "danger", () =>
-        {
-            CloseModal();
-            if (busy) return;
-            try { InvalidateWorkspaceMutation(); session.Remove(index); selectedRowIndex = -1; RenderQueue(); RefreshSaveGameList(); }
-            catch (Exception ex) { ShowNoticeModal(TM("menu_remove_failed", "Remove Failed"), ex.Message); }
-        }),
-        (TM("btn_cancel", "Cancel"), "", CloseModal),
-        (TM("btn_save", "Save"), "primary", () =>
-        {
-            CloseModal();
-            try
-            {
-                GameOptions? updated = opts is null ? null : opts with
-                {
-                    Waitcnt = chkWait.IsChecked == true,
-                    Sram = chkSram.IsChecked == true,
-                    Flash = chkFlash.IsChecked == true,
-                    Batteryless = chkBatt.IsChecked == true,
-                    Dedicated = chkDed.IsChecked == true,
-                };
-                if (editable) session.Edit(index, titleBox.Text ?? row.Title, updated);
-                RenderQueue();
-                RefreshSaveGameList();
-            }
-            catch (Exception ex) { ShowNoticeModal(TM("edit_save_failed", "Save Failed"), ex.Message); }
-        }));
+        }, modalButtons.ToArray());
     }
 
     private async Task ScanRomTreeAndShowPickerAsync(Android.Net.Uri treeUri)
@@ -878,17 +1246,41 @@ public sealed partial class MainView
         }
 
         var selectedSet = new HashSet<ScannedRomItem>();
-        ShowModal(TMf("rom_lib_title", "ROM Library ({0} found)", found.Count), body =>
+        CancellationTokenSource? filterDebounceCts = null;
+        var visibleItems = new List<ScannedRomItem>();
+        AvButton? importBtnRef = null;
+        ShowModalWithCancel(TMf("rom_lib_title", "ROM Library ({0} found)", found.Count), body =>
         {
             var filterBox = new TextBox { Watermark = TM("rom_search_hint", "Search filename…") };
+            var countText = new TextBlock { FontSize = 11, Opacity = 0.78, VerticalAlignment = VerticalAlignment.Center };
+            var btnSelAll = new AvButton { Content = TM("rom_select_visible", "Select Shown"), Classes = { "subtle" }, Padding = new Thickness(8, 3), FontSize = 11 };
+            var btnClrSel = new AvButton { Content = TM("rom_clear_selected", "Clear"), Classes = { "subtle" }, Padding = new Thickness(8, 3), FontSize = 11 };
+            var toolRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"), ColumnSpacing = 6 };
+            toolRow.Children.Add(countText);
+            Grid.SetColumn(btnSelAll, 1); toolRow.Children.Add(btnSelAll);
+            Grid.SetColumn(btnClrSel, 2); toolRow.Children.Add(btnClrSel);
+
             var listHost = new StackPanel { Spacing = 6 };
+            void UpdateSelectionSummary()
+            {
+                countText.Text = TMf("rom_selected_count", "Selected {0} / {1}", selectedSet.Count, found.Count);
+                if (importBtnRef is null && ModalButtons.Children.Count > 0)
+                    importBtnRef = ModalButtons.Children.OfType<AvButton>().LastOrDefault();
+                if (importBtnRef is not null)
+                {
+                    importBtnRef.Content = TMf("rom_import_selected_fmt", "Import ({0})", selectedSet.Count);
+                    importBtnRef.IsEnabled = selectedSet.Count > 0;
+                }
+            }
             void Rebuild()
             {
                 listHost.Children.Clear();
+                visibleItems.Clear();
                 string kw = (filterBox.Text ?? "").Trim();
                 foreach (var item in found)
                 {
                     if (kw.Length > 0 && !item.DisplayName.Contains(kw, StringComparison.OrdinalIgnoreCase)) continue;
+                    visibleItems.Add(item);
                     var chk = new AvCheckBox
                     {
                         Content = $"{item.DisplayName} ({item.SizeBytes / 1048576d:0.##} MiB)",
@@ -900,19 +1292,50 @@ public sealed partial class MainView
                     {
                         if (chk.IsChecked == true) selectedSet.Add(capItem);
                         else selectedSet.Remove(capItem);
+                        UpdateSelectionSummary();
                     };
                     listHost.Children.Add(chk);
                 }
+                UpdateSelectionSummary();
             }
-            filterBox.TextChanged += (_, _) => Rebuild();
+            btnSelAll.Click += (_, _) =>
+            {
+                foreach (var it in visibleItems) selectedSet.Add(it);
+                Rebuild();
+            };
+            btnClrSel.Click += (_, _) =>
+            {
+                selectedSet.Clear();
+                Rebuild();
+            };
+            filterBox.TextChanged += (_, _) =>
+            {
+                try { filterDebounceCts?.Cancel(); filterDebounceCts?.Dispose(); } catch { }
+                var cts = new CancellationTokenSource();
+                filterDebounceCts = cts;
+                var ct = cts.Token;
+                _ = Task.Run(async () =>
+                {
+                    try { await Task.Delay(120, ct).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { return; }
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        if (!ct.IsCancellationRequested) Rebuild();
+                    });
+                }, ct);
+            };
             body.Children.Add(filterBox);
+            body.Children.Add(toolRow);
             body.Children.Add(listHost);
             Rebuild();
+            Avalonia.Threading.Dispatcher.UIThread.Post(UpdateSelectionSummary);
         },
-        (TM("rom_repick_dir", "Change Dir"), "", () => { CloseModal(); App.Activity?.OpenFolderPicker(MainActivity.RequestRomTreeCode); }),
-        (TM("btn_cancel", "Cancel"), "", CloseModal),
-        (TM("rom_import_selected", "Import Selected"), "primary", () =>
+        () => { try { filterDebounceCts?.Cancel(); filterDebounceCts?.Dispose(); } catch { } },
+        (TM("rom_repick_dir", "Change Dir"), "", () => { try { filterDebounceCts?.Cancel(); } catch { } CloseModal(); App.Activity?.OpenFolderPicker(MainActivity.RequestRomTreeCode); }),
+        (TM("btn_cancel", "Cancel"), "", () => { try { filterDebounceCts?.Cancel(); } catch { } CloseModal(); }),
+        (TMf("rom_import_selected_fmt", "Import ({0})", 0), "primary", () =>
         {
+            try { filterDebounceCts?.Cancel(); } catch { }
             CloseModal();
             if (selectedSet.Count == 0) return;
             _ = RunSafe(async () =>
@@ -1213,14 +1636,65 @@ public sealed partial class MainView
         }
     }
 
+    private async Task ResolveHeadAtRiskAsync()
+    {
+        if (!session.HeadAtRisk) return;
+        var tcs = new TaskCompletionSource<int>();
+        ShowModalWithCancel(
+            TM("burn_head_title", "Installed Single Game"),
+            body =>
+            {
+                body.Children.Add(new TextBlock
+                {
+                    Text = TMf("burn_head_msg", "Writing a menu will overwrite \"{0}\". Export it first?", session.HeadName),
+                    TextWrapping = TextWrapping.Wrap,
+                    FontSize = 13,
+                    LineHeight = 20,
+                });
+            },
+            () => tcs.TrySetResult(0),
+            (TM("btn_cancel", "Cancel"), "", () => { CloseModal(); tcs.TrySetResult(0); }),
+            (TM("burn_head_skip", "Skip & Continue"), "", () => { CloseModal(); tcs.TrySetResult(2); }),
+            (TM("burn_head_export", "Export ROM"), "primary", () => { CloseModal(); tcs.TrySetResult(1); }));
+
+        int answer = await tcs.Task;
+        if (answer is not (1 or 2)) throw new OperationCanceledException();
+        if (answer == 1)
+        {
+            int length = 0;
+            if (!session.AutomaticGbLinkRead)
+            {
+                int[] sizes = [512 * 1024, 1 << 20, 2 << 20, 4 << 20, 8 << 20, 16 << 20, 32 << 20];
+                var labels = sizes.Select(i => i < 1048576 ? "512 KiB" : $"{i >> 20} MiB").ToArray();
+                int picked = await ShowChoiceModalAsync(TM("rom_len_title", "Choose ROM Read Length"), labels, 3);
+                length = sizes[picked];
+            }
+            byte[] rom = await Task.Run(() => session.ReadHead(length));
+            string fileName = $"{SanitizeFileName(session.HeadName)}.gba";
+            RequestFileSave(fileName, "application/octet-stream", rom, fileName);
+        }
+    }
+
     private async Task BurnAsync()
     {
         await EnsureReadyForHardwareAsync();
+        session.EnsureWritableGbaRom();
+        var activeBundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+        if (activeBundle is { Nor.IsReadOnly: true })
+            throw new InvalidOperationException(activeBundle.Nor.ValidateRomCount(1).Error
+                ?? TM("burn_readonly_blocked", "This official cartridge has a read-only Mask ROM (ROM export and save transfer only)."));
+
         if (ChkLowBatt.IsChecked == true && App.Activity is { } act)
         {
             int batt = act.GetBatteryPercent();
             if (batt is > 0 and < 20)
                 throw new InvalidOperationException(TMf("burn_low_batt", "Battery is at {0}%. Charge your phone before burning to avoid OTG power drops.", batt));
+        }
+
+        if (session.HasMenu && session.HeadAtRisk)
+        {
+            await ResolveHeadAtRiskAsync();
+            session.AcknowledgeHead();
         }
 
         string desc = session.DescribeWrite();
@@ -1246,7 +1720,7 @@ public sealed partial class MainView
         }
         catch
         {
-            session.InvalidateAfterFailedWrite();
+            if (!session.IsMtpSession) session.InvalidateAfterFailedWrite();
             throw;
         }
         finally
@@ -1270,10 +1744,22 @@ public sealed partial class MainView
             }
         }
 
+        await TrySyncHapticAfterBurnAsync(ct);
+
+        string delayedHoldNotice = "";
+        if (activeBundle?.Power.Mode == CartridgePowerMode.DelayedPowerOff &&
+            activeBundle.Power.SaveCommitHoldMs is int holdMs && holdMs > 0)
+        {
+            int holdSec = (int)Math.Ceiling(holdMs / 1000.0);
+            delayedHoldNotice = "\n\n" + TMf("burn_delayed_poweroff_warn",
+                "⚠ This cartridge uses delayed power-off commit. Keep power connected for at least {0}s before removing!",
+                holdSec);
+        }
+
         if (skipRescanFor10V)
         {
-            string msg = TM("burn_done_no_rescan_msg", "Successfully written to cartridge. (Automatic rescan skipped to match the original 1.0V flow.)");
-            AddLog(msg);
+            string msg = TM("burn_done_no_rescan_msg", "Successfully written to cartridge. (Automatic rescan skipped to match the original 1.0V flow.)") + delayedHoldNotice;
+            AddLog(msg.Replace('\n', ' '));
             ShowNoticeModal(TM("burn_done_title", "Burn Complete"), msg);
             return;
         }
@@ -1296,26 +1782,41 @@ public sealed partial class MainView
         RefreshSaveGameList();
         if (rescanOk)
         {
-            ShowNoticeModal(TM("burn_done_title", "Burn Complete"), TM("burn_done_msg", "Successfully written to cartridge and rescanned."));
+            ShowNoticeModal(TM("burn_done_title", "Burn Complete"),
+                TM("burn_done_msg", "Successfully written to cartridge and rescanned.") + delayedHoldNotice);
         }
         else
         {
             ShowNoticeModal(TM("burn_done_title", "Burn Complete"),
-                TMf("burn_done_rescan_warn_msg", "Successfully written to cartridge, but automatic rescan failed: {0}\nPlease tap Analyze Cart manually.", rescanErr ?? ""));
+                TMf("burn_done_rescan_warn_msg", "Successfully written to cartridge, but automatic rescan failed: {0}\nPlease tap Analyze Cart manually.", rescanErr ?? "") + delayedHoldNotice);
         }
     }
 
     private void OpenMaintenanceModal()
     {
+        if (session.IsMtpSession)
+        {
+            ShowNoticeModal(TM("maint_title", "Cartridge Maintenance"),
+                TM("maint_mtp_blocked", "USB MTP mode does not support low-level NOR maintenance."));
+            return;
+        }
+        var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+        if (bundle?.Nor.IsReadOnly == true || session.IsOfficialGba || session.IsOfficialGbc)
+        {
+            ShowNoticeModal(TM("maint_title", "Cartridge Maintenance"),
+                TM("maint_readonly_blocked", "Read-only official cartridges do not support NOR maintenance."));
+            return;
+        }
         ShowModal(TM("maint_title", "Cartridge Maintenance"), body =>
         {
-            var tasks = new (Maintenance Task, string Label, string Style)[]
+            var tasks = new List<(Maintenance Task, string Label, string Style)>
             {
                 (Maintenance.UnlockPpb, TM("maint_unlock_ppb", "Unlock PPB write protection"), ""),
                 (Maintenance.EraseConfiguration, TM("maint_erase_cfg", "Erase menu configuration"), ""),
-                (Maintenance.RebuildMix, TM("maint_rebuild_mix", "Rebuild MIX directory"), ""),
-                (Maintenance.EraseNor, TM("maint_erase_nor", "Erase entire NOR (destructive)"), "danger"),
             };
+            if (session.IsMix)
+                tasks.Add((Maintenance.RebuildMix, TM("maint_rebuild_mix", "Rebuild MIX directory"), ""));
+            tasks.Add((Maintenance.EraseNor, TM("maint_erase_nor", "Erase entire NOR (destructive)"), "danger"));
             foreach (var (task, label, style) in tasks)
             {
                 var btn = new AvButton { Content = label, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, Padding = new Thickness(12, 10) };

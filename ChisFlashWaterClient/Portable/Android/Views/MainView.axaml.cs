@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Transformation;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using ChisFlashWaterClient.AndroidApp.Services;
 using ChisFlashWaterClient.AndroidApp.Usb;
 using ChisFlashWaterClient.Services;
@@ -46,11 +47,16 @@ public sealed partial class MainView : UserControl
     private bool savingFile;
     private bool updatingUi;
     private bool isBurningForeground;
+    private bool logDirty;
+    private bool portPanelManualExpanded;
     private int currentTabIndex;
     private int workspaceMutationVersion;
     private int selectedRowIndex = -1;
     private int pendingCoverEditIndex = -1;
     private int pendingReplaceIndex = -1;
+    private long lastProgressUiTickMs;
+    private long lastProgressNotifyTickMs;
+    private string lastProgressStage = "";
     private PendingFileSave? pendingSave;
     private ModalDescriptor? activeModal;
     private TopLevel? hookedTopLevel;
@@ -59,7 +65,6 @@ public sealed partial class MainView : UserControl
     private CancellationTokenSource? sensorMonitorCts;
     private CancellationTokenSource? autoCoverCts;
     private CancellationTokenSource? modalAnimCts;
-    private CancellationTokenSource? tabAnimCts;
     private UiLanguage[] availableLanguages = [];
     private ChisFlashWaterClient.Programmers.ProgrammerModule? manualProgrammer;
 
@@ -102,6 +107,11 @@ public sealed partial class MainView : UserControl
         BtnCancelOp.Click += (_, _) => activeCts?.Cancel();
 
         // Tab 0: Cart & Burn
+        BtnTogglePortPanel.Click += (_, _) =>
+        {
+            portPanelManualExpanded = !PortPickerPanel.IsVisible;
+            UpdatePortPanelVisibility();
+        };
         BtnRefreshUsb.Click += async (_, _) => await RunSafe(RefreshAndAuthorizeUsbAsync);
         DevicePicker.SelectionChanged += (_, _) => OnDeviceSelectionChanged();
         ProgrammerPicker.SelectionChanged += (_, _) => OnProgrammerSelectionChanged();
@@ -111,6 +121,16 @@ public sealed partial class MainView : UserControl
         CapacityPicker.SelectionChanged += (_, _) => OnCapacityChanged();
         BtnAnalyzeCart.Click += async (_, _) => await RunSafe(AnalyzeCartAsync);
         BtnMaintain.Click += (_, _) => OpenMaintenanceModal();
+        BtnCartConfig.Click += (_, _) => OpenCartridgeConfigModal();
+        BtnGpioQuickAction.Click += (_, _) =>
+        {
+            var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+            if (!session.IsPocketCamera && bundle?.Config.IsAvailable == true && bundle.Gpio.Gyro != CartridgeGyroKind.Present &&
+                bundle.Gpio.Clock is not (GbaClockKind.RealTime or GbaClockKind.Virtual))
+                OpenCartridgeConfigModal();
+            else
+                SwitchTab(2);
+        };
         BtnChooseMenu.Click += (_, _) => OpenMenuChooserModal();
         BtnChooseMenuQuick.Click += (_, _) => OpenMenuChooserModal();
         BtnScanRomDir.Click += (_, _) =>
@@ -123,25 +143,7 @@ public sealed partial class MainView : UserControl
             pendingReplaceIndex = -1;
             App.Activity?.OpenSingleRomPicker();
         };
-        BtnMatchCovers.Click += async (_, _) => await RunSafe(() => MatchMissingCoversAsync(includeCleared: true));
-        BtnManageCovers.Click += (_, _) => OpenCoverManagerModal();
-        BtnSyncGbaMenu.Click += async (_, _) => await RunSafe(SyncGbaMenusAsync, showProgress: true);
-        BtnClearQueue.Click += async (_, _) =>
-        {
-            if (busy || !session.HasContent) return;
-            bool ok = await ShowConfirmAsync(
-                TM("clear_ws_title", "Clear Workspace"),
-                TM("clear_ws_msg", "Remove all items from the current workspace?"),
-                destructive: true);
-            if (!ok || busy) return;
-            session.Clear();
-            activeWorkspacePaths.Clear();
-            InvalidateWorkspaceMutation();
-            selectedRowIndex = -1;
-            RenderQueue();
-            RefreshSaveGameList();
-            AddLog(TM("clear_ws_done", "Workspace cleared."));
-        };
+        BtnQueueMore.Click += (_, _) => OpenQueueMoreModal();
         BtnExportImage.Click += async (_, _) => await RunSafe(ExportImageAsync);
         BtnStartBurn.Click += async (_, _) => await RunSafe(BurnAsync);
 
@@ -162,7 +164,11 @@ public sealed partial class MainView : UserControl
         BtnReadTilt.Click += async (_, _) => await RunSafe(ReadTiltAsync);
         BtnMonitorGyro.Click += (_, _) => ToggleSensorMonitor();
         BtnQueryHaptics.Click += async (_, _) => await RunSafe(QueryHapticsAsync);
-        BtnWriteHaptics.Click += (_, _) => App.Activity?.OpenDocumentPicker(MainActivity.RequestHapticBankCode, "*/*");
+        BtnWriteHaptics.Click += (_, _) =>
+        {
+            pickingHapticForConfig = false;
+            App.Activity?.OpenDocumentPicker(MainActivity.RequestHapticBankCode, "*/*");
+        };
 
         // Tab 3: Settings
         LangPicker.SelectionChanged += (_, _) => OnLanguageChanged();
@@ -186,20 +192,35 @@ public sealed partial class MainView : UserControl
                 if (session.GetCurrentCoverFilePath(i) is { Length: > 0 } cp) keep.Add(cp);
             }
             if (!string.IsNullOrWhiteSpace(session.FontPath)) keep.Add(session.FontPath);
+            if (!string.IsNullOrWhiteSpace(selectedHapticBankPath)) keep.Add(selectedHapticBankPath);
             if (!string.IsNullOrWhiteSpace(pendingSave?.TempFilePath)) keep.Add(pendingSave.TempFilePath);
             var (removed, freed) = act.ClearTemporaryCaches(keep);
             AddLog(TMf("cache_cleared_fmt", "Cleared {0} cached file(s) ({1:0.00} MiB freed; active workspace files preserved).", removed, freed / 1048576d));
         };
-        BtnClearLog.Click += (_, _) => { logs.Clear(); LogBox.Text = ""; };
+        BtnClearLog.Click += (_, _) => { logs.Clear(); logDirty = false; LogBox.Text = ""; };
 
-        // 动效与返回键联动
+        // 动效、遮罩关闭与返回键联动
+        ModalOverlay.PointerPressed += (_, e) =>
+        {
+            if (activeModal is null) return;
+            if (e.Source is Visual v && (ReferenceEquals(v, ModalCard) || ModalCard.IsVisualAncestorOf(v)))
+                return;
+            var cancelAction = activeModal.OnCancel;
+            CloseModal();
+            cancelAction?.Invoke();
+            e.Handled = true;
+        };
         NavGrid.SizeChanged += (_, _) => UpdateNavIndicator(currentTabIndex);
         AttachedToVisualTree += (_, _) =>
         {
             UpdateNavIndicator(currentTabIndex);
             HookBackButton();
         };
-        DetachedFromVisualTree += (_, _) => UnhookBackButton();
+        DetachedFromVisualTree += (_, _) =>
+        {
+            UnhookBackButton();
+            ClearCoverThumbCache();
+        };
 
         // System events
         AndroidUsbSerialManager.DevicesChanged += () => Dispatcher.UIThread.Post(() => RefreshDevices(false));
@@ -297,9 +318,15 @@ public sealed partial class MainView : UserControl
         for (int i = 0; i < navs.Length; i++)
             navs[i].Classes.Set("nav-active", i == index);
 
+        if (index == 3 && logDirty)
+        {
+            logDirty = false;
+            LogBox.Text = string.Join("\n", logs);
+        }
+
         MainScroll.Offset = Vector.Zero;
         UpdateNavIndicator(index);
-        AnimateTabCards(tabs[Math.Clamp(index, 0, tabs.Length - 1)]);
+        AnimateTabPage(tabs[Math.Clamp(index, 0, tabs.Length - 1)]);
     }
 
     private void UpdateNavIndicator(int index)
@@ -313,50 +340,10 @@ public sealed partial class MainView : UserControl
         NavIndicator.RenderTransform = TransformOperations.Parse($"translateX({offsetX:F1}px)");
     }
 
-    private void AnimateTabCards(StackPanel tab)
+    private static void AnimateTabPage(StackPanel tab)
     {
-        try { tabAnimCts?.Cancel(); tabAnimCts?.Dispose(); } catch { }
-        var cts = new CancellationTokenSource();
-        tabAnimCts = cts;
-        var ct = cts.Token;
-
-        var cards = tab.Children.OfType<Border>().Where(b => b.Classes.Contains("card")).ToList();
-        if (cards.Count == 0) return;
-
-        foreach (var card in cards)
-        {
-            card.Opacity = 0;
-            card.RenderTransform = TransformOperations.Parse("translateY(14px)");
-        }
-
-        _ = Task.Run(async () =>
-        {
-            for (int i = 0; i < cards.Count; i++)
-            {
-                if (ct.IsCancellationRequested) break;
-                var card = cards[i];
-                if (i > 0)
-                {
-                    try { await Task.Delay(35, ct).ConfigureAwait(false); }
-                    catch (OperationCanceledException) { break; }
-                }
-                Dispatcher.UIThread.Post(() =>
-                {
-                    if (ct.IsCancellationRequested) return;
-                    card.Opacity = 1;
-                    card.RenderTransform = TransformOperations.Parse("translateY(0px)");
-                }, DispatcherPriority.Render);
-            }
-        }, ct);
-
-        ct.Register(() => Dispatcher.UIThread.Post(() =>
-        {
-            foreach (var card in cards)
-            {
-                card.Opacity = 1;
-                card.RenderTransform = TransformOperations.Parse("translateY(0px)");
-            }
-        }));
+        tab.Opacity = 0.01;
+        Dispatcher.UIThread.Post(() => tab.Opacity = 1, DispatcherPriority.Render);
     }
 
     private void SetBusyUi(bool isBusy, bool allowMonitorStop = false)
@@ -370,14 +357,13 @@ public sealed partial class MainView : UserControl
         BtnBootGbLink.IsEnabled = !isBusy;
         BtnAnalyzeCart.IsEnabled = !isBusy;
         BtnMaintain.IsEnabled = !isBusy;
+        BtnCartConfig.IsEnabled = !isBusy;
+        BtnGpioQuickAction.IsEnabled = !isBusy;
         BtnScanRomDir.IsEnabled = !isBusy;
         BtnPickSingleRom.IsEnabled = !isBusy;
         BtnChooseMenu.IsEnabled = !isBusy;
         BtnChooseMenuQuick.IsEnabled = !isBusy;
-        BtnMatchCovers.IsEnabled = !isBusy;
-        BtnManageCovers.IsEnabled = !isBusy;
-        BtnSyncGbaMenu.IsEnabled = !isBusy;
-        BtnClearQueue.IsEnabled = !isBusy;
+        BtnQueueMore.IsEnabled = !isBusy;
         BtnExportImage.IsEnabled = !isBusy;
         BtnStartBurn.IsEnabled = !isBusy;
         BtnExportSave.IsEnabled = !isBusy;
@@ -457,6 +443,7 @@ public sealed partial class MainView : UserControl
         {
             busy = false;
             SetBusyUi(false);
+            UpdateCapabilityDrivenUi();
             ShowProgressBanner(false);
             activeCts?.Dispose();
             activeCts = null;
@@ -465,25 +452,38 @@ public sealed partial class MainView : UserControl
 
     private void OnSessionProgress(TransferProgress p)
     {
-        if (!ProgressHost.IsVisible && busy) ShowProgressBanner(true);
-        ProgressStageText.Text = string.IsNullOrWhiteSpace(p.Stage) ? TM("working", "Working…") : p.Stage;
-        if (p.Percent is double pct)
-        {
-            ProgressBarMain.IsIndeterminate = false;
-            ProgressBarMain.Value = Math.Clamp(pct, 0, 100);
-        }
-        else
-        {
-            ProgressBarMain.IsIndeterminate = true;
-        }
+        long nowMs = Environment.TickCount64;
+        string stage = string.IsNullOrWhiteSpace(p.Stage) ? TM("working", "Working…") : p.Stage;
+        bool wasHidden = !ProgressHost.IsVisible && busy;
+        bool stageChanged = !string.Equals(stage, lastProgressStage, StringComparison.Ordinal);
+        bool isBoundary = p.Percent is double pctVal && (pctVal <= 0 || pctVal >= 100);
 
-        string speed = p.BytesPerSecond is double bps && bps > 0 ? $" · {bps / 1024d:0.0} KiB/s" : "";
-        ProgressDetailText.Text = $"{p.Bytes / 1048576d:0.00} MiB · {p.Elapsed:mm\\:ss}{speed}";
-
-        if (isBurningForeground && App.Activity is { } act)
+        if (wasHidden) ShowProgressBanner(true);
+        if (wasHidden || stageChanged || isBoundary || nowMs - lastProgressUiTickMs >= 60)
         {
-            int intPct = p.Percent is double d ? (int)Math.Clamp(d, 0, 100) : -1;
-            BurnForegroundService.StartOrUpdate(act, "ChisFlash Water", $"{ProgressStageText.Text}{speed}", intPct);
+            lastProgressUiTickMs = nowMs;
+            lastProgressStage = stage;
+            ProgressStageText.Text = stage;
+            if (p.Percent is double pct)
+            {
+                ProgressBarMain.IsIndeterminate = false;
+                ProgressBarMain.Value = Math.Clamp(pct, 0, 100);
+            }
+            else
+            {
+                ProgressBarMain.IsIndeterminate = true;
+            }
+
+            string speed = p.BytesPerSecond is double bps && bps > 0 ? $" · {bps / 1024d:0.0} KiB/s" : "";
+            ProgressDetailText.Text = $"{p.Bytes / 1048576d:0.00} MiB · {p.Elapsed:mm\\:ss}{speed}";
+
+            if (isBurningForeground && App.Activity is { } act &&
+                (wasHidden || stageChanged || isBoundary || nowMs - lastProgressNotifyTickMs >= 500))
+            {
+                lastProgressNotifyTickMs = nowMs;
+                int intPct = p.Percent is double d ? (int)Math.Clamp(d, 0, 100) : -1;
+                BurnForegroundService.StartOrUpdate(act, "ChisFlash Water", $"{stage}{speed}", intPct);
+            }
         }
     }
 
@@ -522,7 +522,10 @@ public sealed partial class MainView : UserControl
                 _ = RunSafe(() => ImportSaveUriAsync(uri));
                 break;
             case MainActivity.RequestHapticBankCode:
-                _ = RunSafe(() => WriteHapticsFromUriAsync(uri));
+                if (pickingHapticForConfig)
+                    _ = RunSafe(() => HandleHapticBankPickedInConfigAsync(uri));
+                else
+                    _ = RunSafe(() => WriteHapticsFromUriAsync(uri));
                 break;
             case MainActivity.RequestFontFileCode:
                 _ = RunSafe(() => ImportFontUriAsync(uri));
@@ -595,6 +598,9 @@ public sealed partial class MainView : UserControl
                 break;
             case MainActivity.RequestCoverImageCode:
                 pendingCoverEditIndex = -1;
+                break;
+            case MainActivity.RequestHapticBankCode:
+                pickingHapticForConfig = false;
                 break;
         }
     }
@@ -706,7 +712,15 @@ public sealed partial class MainView : UserControl
         string line = $"[{DateTime.Now:HH:mm:ss}] {msg}";
         logs.Insert(0, line);
         if (logs.Count > 120) logs.RemoveAt(logs.Count - 1);
-        LogBox.Text = string.Join("\n", logs);
+        if (currentTabIndex == 3)
+        {
+            logDirty = false;
+            LogBox.Text = string.Join("\n", logs);
+        }
+        else
+        {
+            logDirty = true;
+        }
     }
 
     private void ShowModal(string title, Action<StackPanel> buildBody, params (string Label, string Style, Action OnClick)[] buttons) =>

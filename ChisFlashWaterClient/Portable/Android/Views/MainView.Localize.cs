@@ -26,6 +26,8 @@ public sealed partial class MainView
         ProfilePicker.PlaceholderText = TM("profile_picker_hint", "Cartridge profile");
         BtnAnalyzeCart.Content = TM("btn_analyze", "Analyze Cart");
         BtnMaintain.Content = TM("btn_maintain", "Tools…");
+        BtnCartConfig.Content = TM("btn_cart_config", "Config…");
+        BtnGpioQuickAction.Content = TM("gpio_open_tools", "Open Tools");
         PreviewTitleText.Text = TM("preview_title", "Menu Screen Preview");
         PreviewHintText.Text = TM("preview_hint", "Tap a game row below to preview and edit title, patches or save");
         BtnChooseMenuQuick.Content = TM("btn_choose_menu_quick", "Choose / Change Menu");
@@ -34,12 +36,10 @@ public sealed partial class MainView
         BtnScanRomDir.Content = TM("btn_scan_rom", "+ Scan Dir");
         BtnPickSingleRom.Content = TM("btn_pick_rom", "+ File");
         BtnChooseMenu.Content = TM("btn_choose_menu", "Menu");
-        BtnMatchCovers.Content = TM("btn_match_covers", "Match Covers");
-        BtnManageCovers.Content = TM("btn_manage_covers", "Covers…");
-        BtnSyncGbaMenu.Content = TM("btn_sync_menu", "Sync GBA Menus…");
-        BtnClearQueue.Content = TM("btn_clear", "Clear");
+        BtnQueueMore.Content = TM("btn_queue_more", "More…");
         BtnExportImage.Content = TM("btn_export_image", "Export Image");
         BtnStartBurn.Content = TM("btn_start_burn", "Start Burn");
+        UpdatePortPanelVisibility();
 
         // Tab 1
         LblSaveHeader.Text = TM("save_header", "Cartridge ↔ Emulator Save Sync");
@@ -67,6 +67,7 @@ public sealed partial class MainView
         BtnCamRestore.Content = TM("cam_btn_restore", "Restore");
         BtnCamImportImg.Content = TM("cam_btn_import_img", "Import Phone Photo to Current Slot");
         ExpCamLive.Header = TM("cam_live_header", "Live View (Carbonate / LK Mode)");
+        CamLiveCapHint.Text = TM("cap_camera_live_hint", "Live View requires Carbonate / LK programmer.");
         CamBrightLabel.Text = TMf("cam_bright_fmt", "Bright {0}", (int)CamBrightSlider.Value);
         CamContrastLabel.Text = TMf("cam_contrast_fmt", "Contrast {0}", (int)CamContrastSlider.Value);
         CamSharpen.Content = TM("cam_sharpen", "Sharpen");
@@ -124,6 +125,8 @@ public sealed partial class MainView
         UpdateDirLabels();
         UpdateCoverSourceButton();
         UpdateUsbHeaderTexts();
+        UpdateCartInfoText();
+        UpdateCapabilityDrivenUi();
         RefreshCameraPalettes();
     }
 

@@ -37,6 +37,7 @@ internal static class AndroidUsbSerialManager
         usbManager = (UsbManager?)appContext.GetSystemService(Context.UsbService);
 
         ProgrammerPorts.CustomEnumerator = EnumerateProgrammerPorts;
+        AndroidUsbMtpManager.Initialize(usbManager);
         SerialLinkFactory.GetPortNamesOverride = () =>
         {
             lock (Sync) return DeviceMap.Keys.ToArray();
@@ -125,6 +126,8 @@ internal static class AndroidUsbSerialManager
         return result;
     }
 
+    public static bool HasPermission(UsbDevice device) => usbManager?.HasPermission(device) == true;
+
     public static async Task<bool> RequestPermissionAsync(UsbDevice device)
     {
         if (usbManager is null || appContext is null) return false;
@@ -182,6 +185,7 @@ internal static class AndroidUsbSerialManager
             else if (intent.Action is UsbManager.ActionUsbDeviceAttached or UsbManager.ActionUsbDeviceDetached)
             {
                 RefreshDevices();
+                AndroidUsbMtpManager.RefreshMtpDevices();
                 DevicesChanged?.Invoke();
             }
         }

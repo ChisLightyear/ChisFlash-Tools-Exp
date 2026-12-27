@@ -995,7 +995,45 @@ void CheckExternalLocalization(MainWindow mainWindow, string[] checkArgs)
             }
         }
         Check(offending.Count == 0, $"Portable/Android 存在硬编码中文：{string.Join(", ", offending.Take(10))}");
+
+        // 静态门禁：校验 Android 端已对齐核心积木化能力
+        var androidFiles = Directory.EnumerateFiles(androidDir, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) &&
+                        !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+            .Select(File.ReadAllText)
+            .ToArray();
+        string allAndroid = string.Join("\n", androidFiles);
+        string[] requiredTokens =
+        [
+            "CartridgeModuleResolver",
+            "CartridgeHardwareInfoBuilder",
+            "CartridgePowerFormatter",
+            "CartridgeConfigSummaryFormatter",
+            "CartridgeGpioSummaryBuilder",
+            "ActiveIdentity",
+            "ActiveCapabilities",
+            "VirtualClockConfigStrategy",
+            "HapticBankV2ConfigStrategy",
+            "AndroidUsbMtpManager",
+        ];
+        foreach (string token in requiredTokens)
+            Check(allAndroid.Contains(token, StringComparison.Ordinal), $"Portable/Android 缺少积木化对齐引用：{token}");
     }
+
+    // 校验共享核心展示模型 CartridgePresentationModel
+    var offlineModel = CartridgeHardwareInfoBuilder.Build(null,
+        new CartridgeIdentity(CartridgeCategory.None, CartridgePlatform.GBA, CartridgeConfidence.Unknown, false, null, null, null, "—", null, GbcMapperSubtype.Unknown, null, null, null, null),
+        isOnline: false, hasCartResponse: false);
+    Check(!offlineModel.IsReadOnly && !offlineModel.IsMtp && offlineModel.Field1Label == "NOR ID", "CartridgeHardwareInfoBuilder 离线模型异常");
+    var vclockBundle = CartridgeModuleResolver.ResolveById("virtual-dual-rtc-1.1v");
+    if (vclockBundle is not null)
+    {
+        string pSummary = CartridgePowerFormatter.FormatSummary(vclockBundle.Power);
+        string cSummary = CartridgeConfigSummaryFormatter.FormatSummary(vclockBundle, null);
+        Check(!string.IsNullOrWhiteSpace(pSummary) && !string.IsNullOrWhiteSpace(cSummary), "CartridgePowerFormatter / CartridgeConfigSummaryFormatter 输出为空");
+    }
+    var camSummary = CartridgeGpioSummaryBuilder.Build(null, isPocketCamera: true);
+    Check(camSummary.IsVisible && camSummary.IsPocketCamera, "CartridgeGpioSummaryBuilder PocketCamera 摘要异常");
 
     // 校验跨平台自动更新版本解析、8 平台资产匹配与桌面端 Help 菜单存在性
     var v47Tag = ClientReleaseUpdate.ParseVersion("v2.046-r47");

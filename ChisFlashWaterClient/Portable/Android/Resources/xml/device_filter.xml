@@ -7,6 +7,8 @@
   <usb-device vendor-id="1155" product-id="22336" />
   <!-- CAFE:4001  WaterLink / DMG02 -->
   <usb-device vendor-id="51966" product-id="16385" />
+  <!-- CAFE:4020  WaterLink Chimera MTP -->
+  <usb-device vendor-id="51966" product-id="16416" />
   <!-- 1A86:7523  CH340 / GBxCart RW v1.3 / v1.4 / GBFlash -->
   <usb-device vendor-id="6790" product-id="29987" />
   <!-- 16C0:27DD  GBFlash CDC -->

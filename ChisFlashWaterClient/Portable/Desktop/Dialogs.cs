@@ -796,33 +796,11 @@ public sealed partial class MainWindow
         session.SetNesConfiguration(index, game, selected);
     }
 
-    private string FormatConfigSummary(CartridgeModuleBundle? bundle)
-    {
-        if (bundle is null || !bundle.Config.IsAvailable) return "";
-        if (bundle.Config is HapticBankV2ConfigStrategy haptic)
-        {
-            if (selectedHapticBankValidation is { IsValid: true } ok)
-                return TfClient("cfg_summary_haptic_ready", "Config: {0}-slot haptics ready", ok.SlotCount);
-            if (selectedHapticBankValidation is { IsValid: false })
-                return TClient("cfg_summary_haptic_invalid", "Config: invalid haptic bank");
-            return TfClient("cfg_summary_haptic_empty", "Config: {0}-slot haptics (none)", haptic.ExpectedSlotCount);
-        }
-        if (bundle.Config is VirtualClockConfigStrategy)
-            return TClient("cfg_summary_dual_rtc", "Config: Dual RTC (export .sav)");
-        return TfClient("cfg_summary_configured", "Config: {0}", bundle.Config.ConfigKind);
-    }
+    private string FormatConfigSummary(CartridgeModuleBundle? bundle) =>
+        CartridgeConfigSummaryFormatter.FormatSummary(bundle, selectedHapticBankValidation);
 
-    private static string FormatPowerSummary(CartridgePowerPolicy power)
-    {
-        string v = power.VoltageVolts is { } volts ? $"{volts:0.#}V" : TClient("cfg_power_voltage_unset", "Voltage unset");
-        return power.Mode switch
-        {
-            CartridgePowerMode.DelayedPowerOff =>
-                TfClient("cfg_power_delayed_off", "{0} · Delayed off ({1}ms boot / {2}ms hold)", v, power.BootSettleMs ?? 0, power.SaveCommitHoldMs ?? 0),
-            CartridgePowerMode.OnDemand => TfClient("cfg_power_on_demand", "{0} · On-demand power", v),
-            _ => TfClient("cfg_power_mode_unset", "{0} · Power mode unset", v),
-        };
-    }
+    private static string FormatPowerSummary(CartridgePowerPolicy power) =>
+        CartridgePowerFormatter.FormatSummary(power);
 
     internal Window BuildCartridgeConfigDialog(CartridgeModuleBundle bundle)
     {

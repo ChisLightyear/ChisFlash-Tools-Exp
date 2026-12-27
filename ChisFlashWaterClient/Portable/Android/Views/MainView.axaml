@@ -40,22 +40,25 @@
         <StackPanel x:Name="MainScrollContent" Spacing="12" Margin="12">
 
           <!-- Tab 0: Cart & Burn -->
-          <StackPanel x:Name="TabCart" Spacing="12">
+          <StackPanel x:Name="TabCart" Classes="tab-page" Spacing="12">
             <Border Classes="card">
               <StackPanel Spacing="9">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                   <StackPanel>
                     <TextBlock x:Name="DeviceTitle" Text="No USB programmer connected" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
                     <TextBlock x:Name="DeviceHint" Text="Connect a programmer via OTG and tap Refresh / Auth" FontSize="11" Opacity="0.72" TextWrapping="Wrap" />
                   </StackPanel>
-                  <Button Grid.Column="1" x:Name="BtnRefreshUsb" Content="Refresh / Auth" Classes="subtle" VerticalAlignment="Center" />
+                  <Button Grid.Column="1" x:Name="BtnTogglePortPanel" Content="Ports ▾" Classes="subtle" VerticalAlignment="Center" Padding="8,5" />
+                  <Button Grid.Column="2" x:Name="BtnRefreshUsb" Content="Refresh / Auth" Classes="subtle" VerticalAlignment="Center" />
                 </Grid>
 
-                <ComboBox x:Name="DevicePicker" HorizontalAlignment="Stretch" PlaceholderText="Select programmer port" />
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <ComboBox x:Name="ProgrammerPicker" HorizontalAlignment="Stretch" PlaceholderText="Programmer model" />
-                  <Button Grid.Column="1" x:Name="BtnBootGbLink" Content="Boot GB-Link" Classes="subtle" IsVisible="False" />
-                </Grid>
+                <StackPanel x:Name="PortPickerPanel" Spacing="8" IsVisible="False">
+                  <ComboBox x:Name="DevicePicker" HorizontalAlignment="Stretch" PlaceholderText="Select programmer port" />
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <ComboBox x:Name="ProgrammerPicker" HorizontalAlignment="Stretch" PlaceholderText="Programmer model" />
+                    <Button Grid.Column="1" x:Name="BtnBootGbLink" Content="Boot GB-Link" Classes="subtle" IsVisible="False" />
+                  </Grid>
+                </StackPanel>
 
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                   <ComboBox x:Name="ModePicker" SelectedIndex="0" Width="106">
@@ -79,7 +82,26 @@
                 </Grid>
 
                 <Border CornerRadius="8" Padding="10,8" Background="{DynamicResource SystemControlBackgroundBaseLowBrush}">
-                  <TextBlock x:Name="CartInfoText" Text="Cartridge info: Offline mode (queue ROMs and covers now, flash when connected)" FontSize="12" TextWrapping="Wrap" />
+                  <StackPanel Spacing="5">
+                    <TextBlock x:Name="CartInfoText" Text="Cartridge info: Offline mode (queue ROMs and covers now, flash when connected)" FontSize="12" TextWrapping="Wrap" />
+                    <WrapPanel x:Name="CartStrategyPills" Orientation="Horizontal" IsVisible="False" />
+                    <Grid x:Name="CartConfigRow" IsVisible="False" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,2,0,0">
+                      <TextBlock x:Name="CartConfigSummaryText" Text="" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+                      <Button Grid.Column="1" x:Name="BtnCartConfig" Content="Config…" Classes="subtle" Padding="10,4" FontSize="11" />
+                    </Grid>
+                  </StackPanel>
+                </Border>
+
+                <!-- GPIO / Peripheral Quick Card -->
+                <Border x:Name="GpioQuickCard" IsVisible="False" CornerRadius="8" Padding="10,8" Background="{DynamicResource SystemControlBackgroundBaseLowBrush}" BorderThickness="1" BorderBrush="#26006951">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                      <TextBlock x:Name="GpioQuickTitle" Text="" FontSize="11" FontWeight="SemiBold" Opacity="0.78" />
+                      <TextBlock x:Name="GpioQuickPrimary" Text="" FontSize="14" FontWeight="SemiBold" />
+                      <TextBlock x:Name="GpioQuickSecondary" Text="" FontSize="11" Opacity="0.72" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Button Grid.Column="1" x:Name="BtnGpioQuickAction" Content="Open Tools" Classes="subtle" VerticalAlignment="Center" Padding="10,5" FontSize="11" />
+                  </Grid>
                 </Border>
 
                 <!-- Menu Preview -->
@@ -99,27 +121,24 @@
             <!-- Workspace Queue -->
             <Border Classes="card">
               <StackPanel Spacing="9">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBlock x:Name="LblQueueTitle" Text="Workspace Queue" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
-                  <TextBlock Grid.Column="1" x:Name="QueueCapText" Text="0 games · 0 / 128 MiB" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
-                </Grid>
+                <StackPanel Spacing="5">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBlock x:Name="LblQueueTitle" Text="Workspace Queue" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    <TextBlock Grid.Column="1" x:Name="QueueCapText" Text="0 games · 0 / 128 MiB" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  </Grid>
+                  <ProgressBar x:Name="QueueCapBar" Classes="cap-bar" Minimum="0" Maximum="100" Value="0" IsVisible="False" />
+                </StackPanel>
 
                 <StackPanel x:Name="QueueHost" Spacing="7" />
 
                 <TextBlock x:Name="QueueEmptyText" Text="Workspace is empty. Tap + Scan Dir to pick from a ROM folder, or + File for a single ROM/ZIP." FontSize="12" Opacity="0.65" TextWrapping="Wrap" />
 
-                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
+                <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="6">
                   <Button x:Name="BtnScanRomDir" Content="+ Scan Dir" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                   <Button Grid.Column="1" x:Name="BtnPickSingleRom" Content="+ File" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                   <Button Grid.Column="2" x:Name="BtnChooseMenu" Content="Menu" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="3" x:Name="BtnQueueMore" Content="More…" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                 </Grid>
-
-                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
-                  <Button x:Name="BtnMatchCovers" Content="Match Covers" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="1" x:Name="BtnManageCovers" Content="Covers…" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                  <Button Grid.Column="2" x:Name="BtnSyncGbaMenu" Content="Sync GBA Menus…" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                </Grid>
-                <Button x:Name="BtnClearQueue" Content="Clear" Classes="subtle" HorizontalAlignment="Right" />
 
                 <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
                   <Button x:Name="BtnExportImage" Content="Export Image" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="0,9" />
@@ -130,7 +149,7 @@
           </StackPanel>
 
           <!-- Tab 1: Saves -->
-          <StackPanel x:Name="TabSaves" Spacing="12" IsVisible="False">
+          <StackPanel x:Name="TabSaves" Classes="tab-page" Spacing="12" IsVisible="False">
             <Border Classes="card">
               <StackPanel Spacing="9">
                 <TextBlock x:Name="LblSaveHeader" Text="Cartridge ↔ Emulator Save Sync" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
@@ -166,7 +185,7 @@
           </StackPanel>
 
           <!-- Tab 2: Tools (Pocket Camera + RTC + Gyro + Haptics) -->
-          <StackPanel x:Name="TabPeripherals" Spacing="12" IsVisible="False">
+          <StackPanel x:Name="TabPeripherals" Classes="tab-page" Spacing="12" IsVisible="False">
             <Border Classes="card">
               <StackPanel Spacing="9">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
@@ -208,6 +227,7 @@
 
                 <Expander x:Name="ExpCamLive" Header="Live View (Carbonate / LK Mode)" HorizontalAlignment="Stretch">
                   <StackPanel Spacing="8" Margin="0,6,0,0">
+                    <TextBlock x:Name="CamLiveCapHint" IsVisible="False" Text="Live View requires Carbonate / LK programmer." FontSize="11" Opacity="0.72" TextWrapping="Wrap" />
                     <Border CornerRadius="8" Background="#14181E" Padding="6" MinHeight="120">
                       <Image x:Name="CamLiveImage" MaxWidth="224" MaxHeight="196" Stretch="Uniform" HorizontalAlignment="Center" />
                     </Border>
@@ -269,7 +289,7 @@
           </StackPanel>
 
           <!-- Tab 3: Settings & Log -->
-          <StackPanel x:Name="TabSettings" Spacing="12" IsVisible="False">
+          <StackPanel x:Name="TabSettings" Classes="tab-page" Spacing="12" IsVisible="False">
             <Border Classes="card">
               <StackPanel Spacing="10">
                 <TextBlock x:Name="LblSettingsTitle" Text="General Settings" FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" />
