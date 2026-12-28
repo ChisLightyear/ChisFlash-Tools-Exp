@@ -98,6 +98,8 @@ public sealed partial class MainWindow : Window
                 await ShowReleaseNotesOnFirstLaunchAsync();
                 if (AppConfigService.LoadClientAutoUpdate())
                     _ = CheckForUpdatesAsync(showResult: false);
+                if (AppConfigService.LoadGbaMenuAutoSync())
+                    _ = AutoSyncGbaMenuAsync();
             }
         };
         logTimer.Tick += (_, _) => FlushLog();
@@ -112,6 +114,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             CancelAutoOnlineCoverFetch();
+            CancelAutoGbaMenuSync();
             logTimer.Stop();
             rtcTimer.Stop();
             (Preview.Source as IDisposable)?.Dispose();

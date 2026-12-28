@@ -40,6 +40,8 @@ public static class Chm1MenuBuilder
             Version = source.Version,
             BatteryPresent = battery,
             SramBankType = 1,
+            SettingsMagic = source.SettingsMagic,
+            SettingsFlags = source.SettingsFlags,
             LastBootMenuIndex = source.LastBootMenuIndex,
             LastBootSaveIndex = battery ? source.LastBootSaveIndex : (byte)0xFF,
             LastBootSaveType = battery ? source.LastBootSaveType : (byte)0,

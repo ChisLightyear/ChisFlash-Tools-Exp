@@ -59,12 +59,23 @@ public sealed partial class MainWindow
             return;
         }
         if (!session.CanHaveMenu) throw new InvalidOperationException(TClient("desk_select_multicart", "Select a multicart profile."));
-        int choice = await Choose(TClient("desk_choose_menu_title", "Choose menu"), session.IsGb ? ["English", "中文"] :
-            ["NS", "NS Lite", "LK", TClient("desk_custom_menu", "Custom menu…")]);
-        string? custom = choice == 3 ? (await Pick(TClient("desk_choose_menu_title", "Choose menu"), false, "gba"))[0] : null;
+        if (session.IsGb)
+        {
+            int gbChoice = await Choose(TClient("desk_choose_menu_title", "Choose menu"), ["English", "中文"]);
+            await Task.Run(() => session.ChooseMenu(gbChoice, null));
+            return;
+        }
+        var menus = session.AvailableGbaMenus();
+        var options = menus.Select(m => m.DisplayName).Append(TClient("desk_custom_menu", "Custom menu…")).ToList();
+        int choice = await Choose(TClient("desk_choose_menu_title", "Choose menu"), options);
+        bool isCustom = choice == menus.Count;
+        string? custom = isCustom ? (await Pick(TClient("desk_choose_menu_title", "Choose menu"), false, "gba"))[0] : null;
         bool acknowledge = session.HeadAtRisk;
         if (acknowledge) await ResolveHead();
-        await Task.Run(() => session.ChooseMenu(choice, custom));
+        if (isCustom)
+            await Task.Run(() => session.ChooseMenu(3, custom));
+        else
+            await Task.Run(() => session.ChooseGbaMenu(menus[choice]));
         if (acknowledge) session.AcknowledgeHead();
     }
 
@@ -352,12 +363,30 @@ public sealed partial class MainWindow
 
     private async Task SyncMenu()
     {
+        CancelAutoGbaMenuSync();
         var token = operation!.Token;
         var releases = await Services.GbaMenuSync.GetReleasesAsync(token);
-        int selected = await Choose(TClient("desk_sync_menu_title", "Choose NS and NS Lite release"),
-            releases.Select(r => r.Tag + (r.IsPrerelease ? " · Preview" : "")).ToList());
-        await Services.GbaMenuSync.SyncAsync(releases[selected], cancellationToken: token);
-        AddLog(TClient("desk_menus_synced", "Menus synced. Select a menu again to use the new version.") + " " + releases[selected].Tag);
+        if (releases.Count == 0)
+            throw new InvalidOperationException(T("ui", "sync_gba_menu_empty", "No published release contains valid GBA menu files."));
+        string current = Services.GbaMenuSync.GetActiveTag()
+            ?? Services.GbaMenuSync.GetBundledTag()
+            ?? T("ui", "sync_gba_menu_bundled", "Bundled menus");
+        string title = $"{TClient("desk_sync_menu_title", "Choose GBA menu release")} ({Tf("ui", "sync_gba_menu_current", "Current: {0}", current)})";
+        var options = new List<string> { T("ui", "sync_gba_menu_latest_all", "Sync latest (all menus)") };
+        options.AddRange(releases.Select(r => $"{r.Tag} ({r.EffectiveAssets.Count})" + (r.IsPrerelease ? " · Preview" : "")));
+        int selected = await Choose(title, options);
+        if (selected == 0)
+        {
+            var summary = await Services.GbaMenuSync.SyncLatestAsync(cancellationToken: token);
+            if (summary is null)
+                AddLog(T("ui", "sync_gba_menu_up_to_date", "All GBA menus are already up to date."));
+            else
+                AddLog(TClient("desk_menus_synced", "Menus synced. Select a menu again to use the new version.") + $" {summary.Tag} ({summary.FormatDetails()})");
+            return;
+        }
+        var target = releases[selected - 1];
+        var result = await Services.GbaMenuSync.SyncAsync(target, cancellationToken: token);
+        AddLog(TClient("desk_menus_synced", "Menus synced. Select a menu again to use the new version.") + $" {result.Tag} ({result.FormatDetails()})");
     }
 
     private async Task ProgramCard()

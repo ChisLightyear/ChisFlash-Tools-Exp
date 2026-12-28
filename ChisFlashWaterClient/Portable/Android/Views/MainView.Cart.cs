@@ -304,6 +304,7 @@ public sealed partial class MainView
 
     private async Task SyncGbaMenusAsync()
     {
+        CancelAutoGbaMenuSync();
         var ct = activeCts?.Token ?? CancellationToken.None;
         AddLog(TM("menu_sync_checking", "Fetching GBA menu releases…"));
         var releases = await GbaMenuSync.GetReleasesAsync(ct);
@@ -312,10 +313,17 @@ public sealed partial class MainView
             ShowNoticeModal(TM("menu_sync_title", "Sync GBA Menus"), TM("menu_sync_none", "No GBA menu releases found."));
             return;
         }
-        var labels = releases.Select(r => r.IsPrerelease ? $"{r.Tag} (beta)" : r.Tag).ToArray();
-        int idx = await ShowChoiceModalAsync(TM("menu_sync_title", "Sync GBA Menus"), labels, 0);
-        await GbaMenuSync.SyncAsync(releases[idx], cancellationToken: ct);
-        string msg = TMf("menu_sync_done", "Synced GBA menu release: {0}", releases[idx].Tag);
+        var labels = new List<string> { TM("menu_sync_latest_all", "Sync latest (all menus)") };
+        labels.AddRange(releases.Select(r =>
+            TMf("menu_sync_count_fmt", "{0} ({1} menus)", r.Tag + (r.IsPrerelease ? " (beta)" : ""), r.EffectiveAssets.Count)));
+        int idx = await ShowChoiceModalAsync(TM("menu_sync_title", "Sync GBA Menus"), labels.ToArray(), 0);
+        GbaMenuSyncSummary? summary = idx == 0
+            ? await GbaMenuSync.SyncLatestAsync(cancellationToken: ct)
+            : await GbaMenuSync.SyncAsync(releases[idx - 1], cancellationToken: ct);
+        UpdateMenuVersionLabel();
+        string msg = summary is null
+            ? TM("menu_sync_up_to_date", "All GBA menus are already up to date.")
+            : TMf("menu_sync_done", "Synced GBA menu release: {0}", $"{summary.Tag} ({summary.FormatDetails()})");
         AddLog(msg);
         ShowNoticeModal(TM("menu_sync_title", "Sync GBA Menus"), msg);
     }
@@ -965,9 +973,17 @@ public sealed partial class MainView
             return;
         }
 
+        var gbaMenus = session.IsGb ? [] : session.AvailableGbaMenus();
         string[] options = session.IsGb
             ? [TM("menu_gbc_en", "English menu"), TM("menu_gbc_zh", "Chinese menu")]
-            : [TM("menu_gba_ns", "NS universal menu (covers)"), TM("menu_gba_nslite", "NS Lite menu (covers)"), TM("menu_gba_lk", "LK classic menu (background)")];
+            : gbaMenus.Select(m => m.FileName.Equals(GbaMenuSync.NsAsset, StringComparison.OrdinalIgnoreCase)
+                ? TM("menu_gba_ns", "NS universal menu (covers)")
+                : m.FileName.Equals(GbaMenuSync.NsLiteAsset, StringComparison.OrdinalIgnoreCase)
+                    ? TM("menu_gba_nslite", "NS Lite menu (covers)")
+                    : m.FileName.Equals(GbaMenuSync.LkAsset, StringComparison.OrdinalIgnoreCase) ||
+                      m.FileName.Equals(GbaMenuSync.WlAsset, StringComparison.OrdinalIgnoreCase)
+                        ? TM("menu_gba_lk", "LK classic menu (background)")
+                        : m.DisplayName).ToArray();
         var bodyActions = new List<(string Label, string Style, Action OnClick)> { (TM("btn_cancel", "Cancel"), "", CloseModal) };
         if (session.HasMenu)
             bodyActions.Add((TM("menu_remove", "Remove Menu"), "danger", () =>
@@ -997,7 +1013,10 @@ public sealed partial class MainView
                                 destructive: true);
                             if (!ok) return;
                         }
-                        await Task.Run(() => session.ChooseMenu(choice));
+                        if (session.IsGb)
+                            await Task.Run(() => session.ChooseMenu(choice));
+                        else
+                            await Task.Run(() => session.ChooseGbaMenu(gbaMenus[choice]));
                         if (ack) session.AcknowledgeHead();
                         RenderQueue();
                         AddLog(TMf("menu_applied", "Applied menu: {0}", session.MenuName));

@@ -1,4 +1,22 @@
-﻿2.046 r48 - 2026-12-25
+﻿2.046 r50 - 2026-12-28
+
+- Restored automatic online GBA menu sync on startup across all 8 platforms (Windows, Linux, macOS and Android) with **Automatically Sync Menus** toggles and current-version display (`Resources` menu on desktop, `Settings` tab on Android).
+- Upgraded `GbaMenuSync` to dynamic catalog sync (`menu-cache/catalog.json` + legacy `active-release.txt` compatibility): fetches any valid `.gba` menu asset published on `ChisLightyear/ChisFlash-Multicart-Menus` per file (supporting hotfix releases and automatically adding new theme menus such as `nacOS`, `Nindows 95`, `Nindows XP` to the picker), deduplicates legacy filenames, ignores non-menu assets, and self-heals missing files.
+- Restored bundled `menu_NS.gba` and `menu_NSLite.gba` to English-default `v2026.11.30-r6` in both Client and Builder, and included `Assets/menu-version.txt` in all desktop packages and Android assets.
+- Preserved NS menu settings (`SettingsMagic = 0x53`, `SettingsFlags`) in the KUMA status sector across all cartridge write/rebuild paths, and initialized unset NS / NS Lite status sectors to match the client UI language (English `0x1F`, Chinese `0x0F`).
+- Merged Android modular cartridge capability parity, native USB MTP management (`UsbBulkMtpClient` / `AndroidUsbMtpManager`) for WaterLink Chimera, and UI smoothness improvements (`0c9a5b1`).
+
+The desktop client passed 1,131 offline checks (including dynamic multi-menu sync, status-sector language preservation, i18n parity, zero hardcoded CJK scan, and 8-platform update matching).
+
+- 恢复全 8 平台（Windows / Linux / macOS / Android）启动自动在线同步 GBA 菜单，并补齐自动同步开关与当前版本显示（桌面端位于「资源」菜单，Android 端位于「设置」页）。
+- 将 `GbaMenuSync` 升级为动态全量目录同步（`menu-cache/catalog.json`，兼容旧版 `active-release.txt`）：按文件拉取 `ChisLightyear/ChisFlash-Multicart-Menus` 发布的全部有效 `.gba` 菜单（支持热修增量发布，仓库新增的 `nacOS`、`Nindows 95`、`Nindows XP` 等菜单会自动加入选择器），自动归并历史别名、忽略非菜单附件并支持单文件缺失自愈。
+- 将客户端与合卡器随包内置的 `menu_NS.gba` / `menu_NSLite.gba` 恢复为默认英文的 `v2026.11.30-r6`，并在全部 7 个桌面包与 Android APK 中补齐 `Assets/menu-version.txt`。
+- 修复写卡时清零 KUMA 状态扇区导致 NS 菜单设置丢失的问题：全路径保留 `SettingsMagic (0x53)` 与 `SettingsFlags`，新卡/未设置时按当前上位机界面语言自动初始化（英文 `0x1F`，中文 `0x0F`）。
+- 合入 Android 端积木化卡带能力对齐、水线 Chimera 原生 USB MTP 直管（`UsbBulkMtpClient` / `AndroidUsbMtpManager`）及界面流畅度优化（`0c9a5b1`）。
+
+桌面版通过 1,131 项离线检查（含动态多菜单同步、状态扇区语言保留、双语一致性、Android 零硬编码中文及 8 平台自动更新匹配）。
+
+2.046 r48 - 2026-12-25
 
 - Full in-app auto-update and in-place upgrades across all 8 platforms (Windows `.zip`, Linux & macOS `.tar.gz` including `.app/Contents/` and `0755` executable permission restore, Android `.apk` download & `FileProvider` install prompt). Added the **Help** menu and first-launch release notes dialog on the Avalonia desktop client.
 - Complete Android bilingual localization (English / Chinese): added 341 synchronized keys under `[mobile]`, eliminated all hardcoded CJK strings across `Portable/Android/`, and added a permanent automated check in `ChisFlash.DesktopChecks`.

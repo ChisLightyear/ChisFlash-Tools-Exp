@@ -181,11 +181,17 @@ try
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
             var createSnapshotMethod = typeof(Form1).GetMethod("CreateWorkspaceSnapshot",
                 System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-            var buildMetadataMethod = typeof(Form1).GetMethod("BuildWorkspaceMetadataPlan",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
             var snapshot1 = createSnapshotMethod.Invoke(postBurn, null)!;
-            var plannedListType = typeof(List<>).MakeGenericType(typeof(Form1).GetNestedType("PlannedWorkspaceImport",
-                System.Reflection.BindingFlags.NonPublic)!);
+            var plannedItemType = typeof(Form1).GetNestedType("PlannedWorkspaceImport",
+                System.Reflection.BindingFlags.NonPublic)!;
+            var plannedListType = typeof(List<>).MakeGenericType(plannedItemType);
+            var buildMetadataMethod = typeof(Form1).GetMethod("BuildWorkspaceMetadataPlan",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+                null,
+                [typeof(WaterCartScanResult), typeof(IReadOnlyList<>).MakeGenericType(snapshot1.GetType().GetGenericArguments()[0]),
+                 typeof(IReadOnlyList<>).MakeGenericType(plannedItemType), typeof(Mode)],
+                null)
+                ?? throw new InvalidOperationException("BuildWorkspaceMetadataPlan overload not found");
             var emptyPlanned = Activator.CreateInstance(plannedListType)!;
             var meta1 = buildMetadataMethod.Invoke(postBurn, [scan, snapshot1, emptyPlanned, Mode.BeggarFram])!;
             byte[] menuArea1 = burnedImage[..scan.MenuConfig.Status.ItemListAddress];
@@ -640,6 +646,7 @@ try
     CheckExternalLocalization(window, args);
 CheckOnlineCoverCatalog(window, args);
 CheckCapacityOverflowDetection(window, args);
+    CheckGbaMenuSyncAndLanguage(window);
 
     // 全部 34 条卡带的 NOR / 存档 IO / 配置 / 供电 策略仿真、CHDR v2 与正版卡协议校验
     CheckCartridgeStrategySimulation();
@@ -945,6 +952,282 @@ void CheckCfd8HapticsProtocol(MainWindow mainWindow, string[] checkArgs)
         frame.Save(Path.Combine(checkArgs[0], "config-12l-cfd8-zh.png"));
     }
     cfgDlg.Close();
+}
+
+void CheckGbaMenuSyncAndLanguage(MainWindow mainWindow)
+{
+    // 1. 内置菜单资产与版本标记一致性校验
+    string clientAssets = Path.Combine(AppContext.BaseDirectory, "Assets");
+    string menuVersionPath = Path.Combine(clientAssets, "menu-version.txt");
+    Check(File.Exists(menuVersionPath), "输出目录缺少 Assets/menu-version.txt");
+    string? bundledTag = GbaMenuSync.GetBundledTag();
+    Check(!string.IsNullOrWhiteSpace(bundledTag), "GbaMenuSync.GetBundledTag() 返回空");
+    static Version? ParseMenuVer(string? tag) =>
+        Version.TryParse(tag?.TrimStart('v').Replace("-r", "."), out var v) ? v : null;
+    Check(ParseMenuVer(bundledTag) >= ParseMenuVer("v2026.11.30-r6"),
+        $"内置菜单版本过旧：{bundledTag}（期望 >= v2026.11.30-r6）");
+
+    byte[] nsBytes = File.ReadAllBytes(Path.Combine(clientAssets, "menu_NS.gba"));
+    byte[] nsLiteBytes = File.ReadAllBytes(Path.Combine(clientAssets, "menu_NSLite.gba"));
+    string nsTitle = System.Text.Encoding.ASCII.GetString(nsBytes, 0xA0, 12).TrimEnd('\0');
+    string nsLiteTitle = System.Text.Encoding.ASCII.GetString(nsLiteBytes, 0xA0, 12).TrimEnd('\0');
+    string nsLiteAscii = System.Text.Encoding.ASCII.GetString(nsLiteBytes);
+    Check(nsTitle == "NS MULTIMENU" && GbaMenuRomService.HasUniversalMenuSignature(nsBytes),
+        $"menu_NS.gba 异常：title='{nsTitle}'");
+    Check(nsLiteTitle == "NS LITE MENU" && GbaMenuRomService.HasSimplifiedNsMenuSignature(nsLiteBytes) &&
+          nsLiteAscii.Contains("USE ROM BUILDER", StringComparison.Ordinal) &&
+          nsLiteAscii.Contains("ADD GAMES VIA USB", StringComparison.Ordinal),
+        $"menu_NSLite.gba 异常：title='{nsLiteTitle}'");
+
+    string repoRoot = Path.GetFullPath(Path.Combine(LanguageService.LanguagesDirectory, "..", ".."));
+    string builderAssets = Path.Combine(repoRoot, "GbaMultiMenuBuilder", "Assets");
+    if (Directory.Exists(builderAssets))
+    {
+        Check(nsBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(builderAssets, "menu_NS.gba"))),
+            "GbaMultiMenuBuilder/Assets/menu_NS.gba 与客户端不一致");
+        Check(nsLiteBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(builderAssets, "menu_NSLite.gba"))),
+            "GbaMultiMenuBuilder/Assets/menu_NSLite.gba 与客户端不一致");
+    }
+
+    // 2. GbaMenuSync 动态多菜单离线模拟测试（多 Release 按文件取最新、自动新增主题菜单、热修增量、损坏自愈、别名去重）
+    string tempCache = Path.Combine(Path.GetTempPath(), "chis-menu-sync-check-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        byte[] lkBytes = File.ReadAllBytes(Path.Combine(clientAssets, "lk_multimenu.gba"));
+        byte[] wlBytes = File.ReadAllBytes(Path.Combine(clientAssets, "wl_magic_menu.gba"));
+        byte[] CloneWithTitle(byte[] source, string title)
+        {
+            byte[] copy = source.ToArray();
+            GbaRomHeaderTitle.Write(copy, title);
+            return copy;
+        }
+        byte[] nacOsR7 = CloneWithTitle(nsBytes, "NACOS R7");
+        byte[] nacOsR8 = CloneWithTitle(nsBytes, "NACOS X");
+        byte[] nindows95 = CloneWithTitle(nsBytes, "NINDOWS 95");
+        byte[] nindowsXp = CloneWithTitle(nsBytes, "NINDOWS XP");
+        byte[] nsR6 = CloneWithTitle(nsBytes, "NS MULTIMENU");
+
+        const string fakeReleaseJson = """
+        [
+          {
+            "tag_name": "v2026.12.28-r8",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+              {"name": "menu_nacOS.gba", "browser_download_url": "https://example.invalid/r8/menu_nacOS.gba"},
+              {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/r8/SHA256SUMS.txt"}
+            ]
+          },
+          {
+            "tag_name": "v2026.12.27-r7",
+            "draft": false,
+            "prerelease": false,
+            "assets": [
+              {"name": "menu_NS.gba", "browser_download_url": "https://example.invalid/r7/menu_NS.gba"},
+              {"name": "menu_NSLite.gba", "browser_download_url": "https://example.invalid/r7/menu_NSLite.gba"},
+              {"name": "menu_nacOS.gba", "browser_download_url": "https://example.invalid/r7/menu_nacOS.gba"},
+              {"name": "menu_Nindows_95.gba", "browser_download_url": "https://example.invalid/r7/menu_Nindows_95.gba"},
+              {"name": "menu_Nindows_XP.gba", "browser_download_url": "https://example.invalid/r7/menu_Nindows_XP.gba"},
+              {"name": "lk_multimenu.gba", "browser_download_url": "https://example.invalid/r7/lk_multimenu.gba"},
+              {"name": "wl_magic_menu.gba", "browser_download_url": "https://example.invalid/r7/wl_magic_menu.gba"},
+              {"name": "bundle.zip", "browser_download_url": "https://example.invalid/r7/bundle.zip"}
+            ]
+          },
+          {
+            "tag_name": "v2026.11.30-r6",
+            "draft": false,
+            "prerelease": true,
+            "assets": [
+              {"name": "universal_menu.gba", "browser_download_url": "https://example.invalid/r6/universal_menu.gba"},
+              {"name": "simplified_ns_menu.gba", "browser_download_url": "https://example.invalid/r6/simplified_ns_menu.gba"},
+              {"name": "lk_multimenu_wl.gba", "browser_download_url": "https://example.invalid/r6/lk_multimenu_wl.gba"}
+            ]
+          }
+        ]
+        """;
+        var mockFiles = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["/r8/menu_nacOS.gba"] = nacOsR8,
+            ["/r7/menu_NS.gba"] = nsBytes,
+            ["/r7/menu_NSLite.gba"] = nsLiteBytes,
+            ["/r7/menu_nacOS.gba"] = nacOsR7,
+            ["/r7/menu_Nindows_95.gba"] = nindows95,
+            ["/r7/menu_Nindows_XP.gba"] = nindowsXp,
+            ["/r7/lk_multimenu.gba"] = lkBytes,
+            ["/r7/wl_magic_menu.gba"] = wlBytes,
+            ["/r6/universal_menu.gba"] = nsR6,
+            ["/r6/simplified_ns_menu.gba"] = nsLiteBytes,
+            ["/r6/lk_multimenu_wl.gba"] = wlBytes,
+        };
+        using var handler = new FakeMenuHttpHandler(fakeReleaseJson, mockFiles);
+        using var http = new System.Net.Http.HttpClient(handler);
+
+        // 历史别名归并去重验证
+        var parsedReleases = Task.Run(() => GbaMenuSync.GetReleasesAsync(CancellationToken.None, http)).GetAwaiter().GetResult();
+        var r6Release = parsedReleases.Single(r => r.Tag == "v2026.11.30-r6");
+        Check(r6Release.EffectiveAssets.Select(a => a.CanonicalFileName).SequenceEqual(
+                  new[] { "lk_multimenu.gba", "menu_NS.gba", "menu_NSLite.gba", "wl_magic_menu.gba" }
+                      .Where(n => n != "lk_multimenu.gba")
+                      .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)),
+            $"历史别名归并失败：[{string.Join(", ", r6Release.EffectiveAssets.Select(a => a.CanonicalFileName))}]");
+
+        // 全量同步：一次拉齐 7 个菜单（nacOS 取 r8，其余取 r7），3 新增 + 4 更新
+        var synced = Task.Run(() => GbaMenuSync.SyncLatestAsync(tempCache, http, CancellationToken.None, "v2026.11.30-r6"))
+            .GetAwaiter().GetResult();
+        Check(synced is not null && synced.Tag == "v2026.12.28-r8" &&
+              synced.AddedFiles.Count == 3 && synced.UpdatedFiles.Count == 4,
+            $"动态全量同步结果异常：{synced?.Tag} added={synced?.AddedFiles.Count} updated={synced?.UpdatedFiles.Count}");
+        Check(synced!.AddedFiles.Contains("menu_nacOS.gba") &&
+              synced.AddedFiles.Contains("menu_Nindows_95.gba") &&
+              synced.AddedFiles.Contains("menu_Nindows_XP.gba"),
+            "AddedFiles 缺少新增主题菜单");
+
+        // 验证 nacOS 实际落盘的是 r8 热修版而非 r7
+        string? nacOsPath = GbaMenuSync.TryGetSyncedMenuPath("menu_nacOS.gba", tempCache);
+        Check(nacOsPath is not null && WaterCartScanner.DecodeGbaHeaderTitle(File.ReadAllBytes(nacOsPath)) == "NACOS X",
+            "menu_nacOS.gba 未取到最新的 r8 热修版本");
+
+        // 二次同步返回 null（零重复下载）
+        var upToDate = Task.Run(() => GbaMenuSync.SyncLatestAsync(tempCache, http, CancellationToken.None, "v2026.11.30-r6"))
+            .GetAwaiter().GetResult();
+        Check(upToDate is null, "所有菜单均已最新时 SyncLatestAsync 应返回 null");
+
+        // 动态目录列表校验（两种布局均含 6 项，且排除 multiboot 工具）
+        foreach (bool wl in new[] { false, true })
+        {
+            var available = GbaMenuSync.GetAvailableMenus(wl, tempCache);
+            var names = available.Select(m => m.DisplayName).ToArray();
+            Check(names.SequenceEqual(["NS", "NS Lite", "nacOS", "Nindows 95", "Nindows XP", "LK"]),
+                $"动态菜单列表异常 (wl={wl})：[{string.Join(", ", names)}]");
+            Check(!available.Any(m => m.FileName.Contains("dumper", StringComparison.OrdinalIgnoreCase) ||
+                                      m.FileName.Contains("switch-to-gbc", StringComparison.OrdinalIgnoreCase)),
+                "非菜单 multiboot 工具被误列为菜单");
+        }
+
+        // 选择动态新增菜单 nacOS 验证 Session 集成
+        var nacOsEntry = GbaMenuSync.GetAvailableMenus(false, tempCache).Single(m => m.DisplayName == "nacOS");
+        using (var pickSession = new Form1 { Confirm = _ => true })
+        {
+            pickSession.SelectProfile(Mode.BeggarFram);
+            pickSession.ChooseGbaMenu(nacOsEntry);
+            Check(pickSession.HasMenu && pickSession.MenuName == "nacOS" && pickSession.CanBatchMatchCovers,
+                $"ChooseGbaMenu(nacOS) 状态异常：HasMenu={pickSession.HasMenu}, MenuName='{pickSession.MenuName}', Covers={pickSession.CanBatchMatchCovers}");
+        }
+
+        // 删除单个新菜单文件后应自动检测缺失并补齐
+        string xpPath = GbaMenuSync.TryGetSyncedMenuPath("menu_Nindows_XP.gba", tempCache)!;
+        File.Delete(xpPath);
+        Check(GbaMenuSync.TryGetSyncedMenuPath("menu_Nindows_XP.gba", tempCache) is null,
+            "删除 menu_Nindows_XP.gba 后 TryGetSyncedMenuPath 应返回 null");
+        var repaired = Task.Run(() => GbaMenuSync.SyncLatestAsync(tempCache, http, CancellationToken.None, "v2026.11.30-r6"))
+            .GetAwaiter().GetResult();
+        Check(repaired is not null && repaired.AddedFiles.Contains("menu_Nindows_XP.gba") &&
+              GbaMenuSync.TryGetSyncedMenuPath("menu_Nindows_XP.gba", tempCache) is not null,
+            "删除单个新菜单后 SyncLatestAsync 未能自动补齐");
+
+        // 手动同步旧 Release 不得删除已同步的其他新增菜单
+        var r6Only = new GbaMenuRelease("v2026.11.30-r6", true,
+            [r6Release.EffectiveAssets.Single(a => a.CanonicalFileName == GbaMenuSync.NsAsset)]);
+        var r6Result = Task.Run(() => GbaMenuSync.SyncAsync(r6Only, tempCache, http, CancellationToken.None))
+            .GetAwaiter().GetResult();
+        Check(r6Result.Tag == "v2026.11.30-r6" &&
+              GbaMenuSync.TryGetSyncedMenuPath("menu_nacOS.gba", tempCache) is not null &&
+              GbaMenuSync.TryGetSyncedMenuPath("menu_Nindows_95.gba", tempCache) is not null,
+            "同步旧 Release 后误删了其他已同步的新菜单");
+    }
+    finally
+    {
+        try { if (Directory.Exists(tempCache)) Directory.Delete(tempCache, recursive: true); } catch { }
+    }
+
+    // 3. 桌面端 Resources 菜单与 Android/Desktop 自动同步静态门禁
+    var menuControl = mainWindow.FindControl<Menu>("Commands");
+    Check(menuControl is not null, "桌面端缺少 Commands 菜单");
+    var allMenuHeaders = menuControl!.Items.OfType<MenuItem>()
+        .SelectMany(g => (g.ItemsSource as System.Collections.IEnumerable)?.OfType<MenuItem>() ?? [])
+        .Select(m => m.Header?.ToString() ?? "")
+        .ToArray();
+    string manualSyncText = LocalizedText.T("client", "desk_menu_sync_gba", "Sync GBA menus…");
+    string autoSyncText = LocalizedText.T("ui", "auto_sync_gba_menu", "Automatically Sync Menus");
+    Check(allMenuHeaders.Any(h => h.Contains(manualSyncText, StringComparison.Ordinal)),
+        $"桌面端菜单缺少手动同步项：{manualSyncText}");
+    Check(allMenuHeaders.Any(h => h.Contains(autoSyncText, StringComparison.Ordinal)),
+        $"桌面端菜单缺少自动同步开关：{autoSyncText}");
+
+    string portableRoot = Path.GetFullPath(Path.Combine(LanguageService.LanguagesDirectory, "..", "Portable"));
+    foreach (string sub in new[] { "Desktop", "Android" })
+    {
+        string dir = Path.Combine(portableRoot, sub);
+        if (!Directory.Exists(dir)) continue;
+        string combined = string.Join("\n", Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories)
+            .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) &&
+                        !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+            .Select(File.ReadAllText));
+        foreach (string required in new[] { "SyncLatestAsync", "LoadGbaMenuAutoSync", "SaveGbaMenuAutoSync" })
+            Check(combined.Contains(required, StringComparison.Ordinal), $"Portable/{sub} 缺少自动菜单同步调用：{required}");
+    }
+
+    // 4. 状态扇区 NS 设置保留与默认语言初始化单测
+    byte[] rawStatus = new byte[0x20000];
+    rawStatus.AsSpan(0, 16).Clear();
+    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(rawStatus.AsSpan(0, 4), 0x414D554B);
+    rawStatus[4] = 1;
+    rawStatus[5] = 0;
+    rawStatus[6] = 0xFF;
+    rawStatus[7] = 0xFF;
+    rawStatus[8] = 0xFF;
+    rawStatus[9] = 0;
+    rawStatus[10] = 1;
+    rawStatus[11] = 0x53;
+    rawStatus[12] = 0x3F;
+    Check(WaterCartScanner.TryDecodeMenuFlashStatus(rawStatus, 0x0E0000, 0x20000, out var decoded),
+        "TryDecodeMenuFlashStatus 无法解析带设置字段的状态扇区");
+    Check(decoded.SettingsMagic == 0x53 && decoded.SettingsFlags == 0x3F,
+        $"TryDecodeMenuFlashStatus 未保留设置字节：{decoded.SettingsMagic:X2}/{decoded.SettingsFlags:X2}");
+
+    byte[] rebuilt = WaterMenuConfigCodec.BuildStatusSector(decoded);
+    Check(rebuilt[11] == 0x53 && rebuilt[12] == 0x3F, "WaterMenuConfigCodec.BuildStatusSector 丢失设置字节");
+
+    var normalized = WaterMagicUpgradeBuilder.NormalizeWlStatus(decoded);
+    Check(normalized.SettingsMagic == 0x53 && normalized.SettingsFlags == 0x3F, "NormalizeWlStatus 丢失设置字节");
+
+    var chm1Status = Chm1MenuBuilder.CreateStatus(decoded, [], magic: true, battery: false);
+    Check(chm1Status.SettingsMagic == 0x53 && chm1Status.SettingsFlags == 0x3F, "Chm1MenuBuilder.CreateStatus 丢失设置字节");
+
+    // 验证 CompleteMapping 保留既有 0x53/0x3F
+    byte[] fakeImage = new byte[GbaCardWritePlan.HeadBytes];
+    Array.Fill(fakeImage, (byte)0xFF);
+    nsBytes.CopyTo(fakeImage, 0);
+    byte[] fakeItem = WaterMenuConfigCodec.EncodeMenuItem(new MenuItemConfigInfo
+    {
+        Index = 0,
+        RomOffsetBlocks = 8,
+        RomSizeBlocks = 8,
+        SaveType = 0,
+        SaveIndex = 0,
+        Title = "TEST",
+    });
+    fakeItem.CopyTo(fakeImage, 0x0C0000);
+    rawStatus.CopyTo(fakeImage, 0x0E0000);
+    byte[] completed = GbaCardWritePlan.CompleteMapping(fakeImage, waterLink: true, capacityBytes: 128 << 20);
+    Check(completed[0x0E0000 + 11] == 0x53 && completed[0x0E0000 + 12] == 0x3F,
+        $"GbaCardWritePlan.CompleteMapping 丢失设置字节：{completed[0x0E0000 + 11]:X2}/{completed[0x0E0000 + 12]:X2}");
+
+    // 验证 ApplyDefaultMenuLanguageIfUnset 行为
+    var unsetEn = new MenuFlashStatusInfo();
+    WaterMenuConfigCodec.ApplyDefaultMenuLanguageIfUnset(unsetEn, english: true);
+    Check(unsetEn.SettingsMagic == 0x53 && unsetEn.SettingsFlags == 0x1F,
+        $"英文初始化结果异常：{unsetEn.SettingsMagic:X2}/{unsetEn.SettingsFlags:X2}");
+
+    var unsetZh = new MenuFlashStatusInfo();
+    WaterMenuConfigCodec.ApplyDefaultMenuLanguageIfUnset(unsetZh, english: false);
+    Check(unsetZh.SettingsMagic == 0x53 && unsetZh.SettingsFlags == 0x0F,
+        $"中文初始化结果异常：{unsetZh.SettingsMagic:X2}/{unsetZh.SettingsFlags:X2}");
+
+    var existing = new MenuFlashStatusInfo { SettingsMagic = 0x53, SettingsFlags = 0x2F };
+    WaterMenuConfigCodec.ApplyDefaultMenuLanguageIfUnset(existing, english: true);
+    Check(existing.SettingsMagic == 0x53 && existing.SettingsFlags == 0x2F,
+        $"ApplyDefaultMenuLanguageIfUnset 不应覆盖已有设置：{existing.SettingsMagic:X2}/{existing.SettingsFlags:X2}");
 }
 
 void CheckExternalLocalization(MainWindow mainWindow, string[] checkArgs)
@@ -2327,5 +2610,28 @@ sealed class FakeGbcProbeBus(
             return nonMirrorSram ? (byte)(0x10 + (addr & 0x07)) : sramFill;
         }
         return 0xFF;
+    }
+}
+
+sealed class FakeMenuHttpHandler(string releasesJson, IReadOnlyDictionary<string, byte[]> filesBySuffix) : System.Net.Http.HttpMessageHandler
+{
+    protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(
+        System.Net.Http.HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        string url = request.RequestUri?.ToString() ?? "";
+        if (url.Contains("/releases?", StringComparison.Ordinal))
+            return Task.FromResult(new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new System.Net.Http.StringContent(releasesJson, System.Text.Encoding.UTF8, "application/json"),
+            });
+        foreach (var (suffix, bytes) in filesBySuffix)
+        {
+            if (url.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+                return Task.FromResult(new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new System.Net.Http.ByteArrayContent(bytes),
+                });
+        }
+        return Task.FromResult(new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
     }
 }

@@ -9,7 +9,7 @@ public sealed partial class MainView
 
     private void LocalizeUi()
     {
-        TopSubtitle.Text = TM("subtitle", "2.046 r49 · Android ARM64");
+        TopSubtitle.Text = TM("subtitle", "2.046 r50 · Android ARM64");
         NavCart.Content = TM("nav_cart", "Cart");
         NavSaves.Content = TM("nav_saves", "Saves");
         NavPeripherals.Content = TM("nav_peripherals", "Tools");
@@ -112,7 +112,10 @@ public sealed partial class MainView
         BtnPickFont.Content = TM("settings_pick_font", "Import Font");
         LblAutoUpdate.Text = TM("settings_auto_update", "Check for updates on startup");
         BtnCheckUpdate.Content = TM("settings_check_update", "Check for Updates");
-        VersionInfoText.Text = TMf("settings_version_fmt", "Current version: {0}", App.Activity?.GetDisplayVersion() ?? "2.046 r49");
+        VersionInfoText.Text = TMf("settings_version_fmt", "Current version: {0}", App.Activity?.GetDisplayVersion() ?? "2.046 r50");
+        LblAutoSyncMenu.Text = TM("settings_auto_sync_menu", "Automatically sync GBA menus on startup");
+        BtnSyncMenus.Content = TM("settings_sync_menu_now", "Sync Menus");
+        UpdateMenuVersionLabel();
         BtnUpdateBadge.Content = TM("upd_badge_new", "Update");
         BtnClearCache.Content = TM("settings_clear_cache", "Clear SAF Cache");
         LblLogTitle.Text = TM("log_title", "Activity Log");
@@ -128,6 +131,14 @@ public sealed partial class MainView
         UpdateCartInfoText();
         UpdateCapabilityDrivenUi();
         RefreshCameraPalettes();
+    }
+
+    private void UpdateMenuVersionLabel()
+    {
+        string version = GbaMenuSync.GetActiveTag()
+            ?? GbaMenuSync.GetBundledTag()
+            ?? TM("menu_sync_bundled", "Bundled");
+        MenuVersionText.Text = TMf("settings_menu_version_fmt", "GBA menus: {0}", version);
     }
 
     private void UpdateDirLabels()

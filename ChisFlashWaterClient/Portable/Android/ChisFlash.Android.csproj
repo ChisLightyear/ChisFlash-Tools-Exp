@@ -6,8 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationId>com.chislightyear.chisflash.water</ApplicationId>
     <ApplicationTitle>ChisFlash Water</ApplicationTitle>
-    <ApplicationVersion>49</ApplicationVersion>
-    <ApplicationDisplayVersion>2.046 r49</ApplicationDisplayVersion>
+    <ApplicationVersion>50</ApplicationVersion>
+    <ApplicationDisplayVersion>2.046 r50</ApplicationDisplayVersion>
     <SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
     <AndroidSdkDirectory Condition="'$(AndroidSdkDirectory)' == '' and Exists('F:\AndroidWork\sdk')">F:\AndroidWork\sdk</AndroidSdkDirectory>
@@ -45,6 +45,7 @@
     <AndroidAsset Include="../../Languages/*.ini" Link="Languages/%(Filename)%(Extension)" />
     <AndroidAsset Include="../../save_types.ini" Link="save_types.ini" />
     <AndroidAsset Include="../../Assets/menu*.gb;../../Assets/menu*.gba;../../Assets/batteryless_payload*.bin" Link="Assets/%(Filename)%(Extension)" />
+    <AndroidAsset Include="../../Assets/menu-version.txt" Link="Assets/menu-version.txt" />
     <AndroidAsset Include="../../Assets/lk_multimenu.gba" Link="Assets/lk_multimenu.gba" />
     <AndroidAsset Include="../../Assets/wl_magic_menu.gba" Link="Assets/wl_magic_menu.gba" />
   </ItemGroup>

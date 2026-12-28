@@ -126,18 +126,45 @@ public static class GbaMenuRomService
         CompilationBuilder.WriteGbaHeaderComplement(menuRomBytes);
     }
 
+    internal static byte[] LoadCatalogMenuRom(GbaMenuCatalogEntry entry, bool usesWlLayout, out string sourcePath)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (entry.FileName.Equals(UniversalMenuFileName, StringComparison.OrdinalIgnoreCase))
+            return LoadUniversalMenuRom(out sourcePath);
+        if (entry.FileName.Equals(SimplifiedNsMenuFileName, StringComparison.OrdinalIgnoreCase))
+            return LoadSimplifiedNsMenuRom(out sourcePath);
+        if (entry.FileName.Equals(GbaMenuSync.LkAsset, StringComparison.OrdinalIgnoreCase) ||
+            entry.FileName.Equals(GbaMenuSync.WlAsset, StringComparison.OrdinalIgnoreCase))
+            return usesWlLayout
+                ? WaterMagicUpgradeBuilder.LoadMagicMenuRom(out sourcePath)
+                : WaterLegacyMenuRepairBuilder.LoadLegacyMenuRom(out sourcePath);
+
+        sourcePath = entry.FilePath;
+        byte[] menuRomBytes = File.ReadAllBytes(entry.FilePath);
+        if (!WaterCartScanner.HasValidGbaHeader(menuRomBytes))
+            throw new InvalidOperationException(
+                LocalizedText.T("error", "universal_menu_invalid_gba",
+                    "The selected GBA menu resource does not have a valid GBA ROM header."));
+        if (menuRomBytes.Length > WaterMagicUpgradeBuilder.WlItemListOffset)
+            throw new InvalidOperationException(
+                LocalizedText.Tf("error", "universal_menu_too_large",
+                    "The selected GBA menu ROM is too large and overlaps the reserved item list at 0x{0:X6}.",
+                    WaterMagicUpgradeBuilder.WlItemListOffset));
+        return SupportsCovers(menuRomBytes) ? PrepareCoverMenuRom(menuRomBytes) : menuRomBytes;
+    }
+
     private static IEnumerable<string> EnumerateUniversalMenuCandidates()
     {
-        if (GbaMenuSync.GetActiveMenuDirectory() is string active)
-            yield return Path.Combine(active, UniversalMenuFileName);
+        if (GbaMenuSync.TryGetSyncedMenuPath(UniversalMenuFileName) is string synced)
+            yield return synced;
         yield return Path.Combine(AppContext.BaseDirectory, "Assets", UniversalMenuFileName);
         yield return Path.Combine(AppContext.BaseDirectory, UniversalMenuFileName);
     }
 
     private static IEnumerable<string> EnumerateSimplifiedNsMenuCandidates()
     {
-        if (GbaMenuSync.GetActiveMenuDirectory() is string active)
-            yield return Path.Combine(active, SimplifiedNsMenuFileName);
+        if (GbaMenuSync.TryGetSyncedMenuPath(SimplifiedNsMenuFileName) is string synced)
+            yield return synced;
         yield return Path.Combine(AppContext.BaseDirectory, "Assets", SimplifiedNsMenuFileName);
         yield return Path.Combine(AppContext.BaseDirectory, SimplifiedNsMenuFileName);
     }

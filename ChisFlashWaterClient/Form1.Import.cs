@@ -1772,7 +1772,7 @@ public partial class Form1
                 autoPatchCount));
         }
 
-        WorkspaceMetadataPlan metadataPlan = BuildWorkspaceMetadataPlan(initialScan, workspaceSnapshot, plannedImports, burnProfileMode);
+        WorkspaceMetadataPlan metadataPlan = BuildWorkspaceMetadataPlan(initialScan, workspaceSnapshot, plannedImports, burnProfileMode, gbaMenuSelection);
         WorkspaceHeadAreaRewritePlan? headAreaRewritePlan = HasPendingGbaWorkspaceClear() && gbaDraftMenu is null ? null :
             BuildWorkspaceHeadAreaRewritePlan(initialScan, plannedImports, metadataPlan, burnProfileMode, gbaMenuSelection);
         if (!HasPendingGbaWorkspaceClear())
@@ -2293,7 +2293,15 @@ public partial class Form1
         WaterCartScanResult initialScan,
         IReadOnlyList<WorkspaceListRow> workspaceSnapshot,
         IReadOnlyList<PlannedWorkspaceImport> plannedImports,
-        BurnProfileMode burnProfileMode)
+        BurnProfileMode burnProfileMode) =>
+        BuildWorkspaceMetadataPlan(initialScan, workspaceSnapshot, plannedImports, burnProfileMode, GbaMenuSelection.Simplified);
+
+    private WorkspaceMetadataPlan BuildWorkspaceMetadataPlan(
+        WaterCartScanResult initialScan,
+        IReadOnlyList<WorkspaceListRow> workspaceSnapshot,
+        IReadOnlyList<PlannedWorkspaceImport> plannedImports,
+        BurnProfileMode burnProfileMode,
+        GbaMenuSelection gbaMenuSelection)
     {
         Dictionary<PendingRomImportItem, WaterRomImportPlan> plansByPending = plannedImports
             .ToDictionary(item => item.PendingItem, item => item.Plan);
@@ -2381,11 +2389,18 @@ public partial class Form1
                 LastBootSaveIndex = menuConfig.Status.LastBootSaveIndex,
                 LastBootSaveType = menuConfig.Status.LastBootSaveType,
                 SramBankType = menuConfig.Status.SramBankType,
+                SettingsMagic = menuConfig.Status.SettingsMagic,
+                SettingsFlags = menuConfig.Status.SettingsFlags,
             });
         }
         if (!preserveConfig && UsesChm1Mode(burnProfileMode))
         {
             menuConfig.Status = Chm1MenuBuilder.CreateStatus(status, indexedItems, usesWlMode, status.BatteryPresent);
+        }
+        if (gbaMenuSelection is GbaMenuSelection.Universal or GbaMenuSelection.Simplified)
+        {
+            bool english = !LocalizedText.CurrentLanguage.Code.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+            WaterMenuConfigCodec.ApplyDefaultMenuLanguageIfUnset(menuConfig.Status, english);
         }
 
         byte[] itemListSector = WaterMenuConfigCodec.BuildItemListSector(
@@ -2442,6 +2457,8 @@ public partial class Form1
             LastBootSaveIndex = 0xFF,
             LastBootSaveType = 0,
             SramBankType = source.SramBankType,
+            SettingsMagic = source.SettingsMagic,
+            SettingsFlags = source.SettingsFlags,
         };
 
     private void PrepareRetainedMenuDirectory(WaterDeviceProtocol protocol, ProgrammerKind kind, WaterCartScanResult scan,
@@ -2490,6 +2507,8 @@ public partial class Form1
             throw WaterMenuConfigCodec.DirectoryChanged();
         status.Version = previous.Version;
         status.SramBankType = previous.SramBankType;
+        status.SettingsMagic = previous.SettingsMagic;
+        status.SettingsFlags = previous.SettingsFlags;
         status.LastBootSaveIndex = status.BatteryPresent ? previous.LastBootSaveIndex : (byte)0xff;
         status.LastBootSaveType = status.BatteryPresent ? previous.LastBootSaveType : (byte)0;
         UpdateWorkspaceLastBoot(new WaterMenuConfigInfo { Items = live, Status = previous }, status, rows, plan.MenuConfig.Items);
@@ -2543,6 +2562,8 @@ public partial class Form1
             LastBootSaveIndex = batteryPresent ? source.LastBootSaveIndex : (byte)0xFF,
             LastBootSaveType = batteryPresent ? source.LastBootSaveType : (byte)0,
             SramBankType = source.SramBankType,
+            SettingsMagic = source.SettingsMagic,
+            SettingsFlags = source.SettingsFlags,
         };
     }
 

@@ -50,7 +50,7 @@ function Write-PortablePackage([string]$rid, [string]$directory) {
         $entries['ChisFlash Water.app/Contents/Resources/ChisFlash-Cartridge.icns'] = Join-Path $contents 'Resources/ChisFlash-Cartridge.icns'
     }
     foreach ($relative in @($program, 'save_types.ini', 'Languages/zh_CN.ini', 'Languages/en_US.ini',
-        'Assets/menu_NS.gba', 'Assets/menu_NSLite.gba', 'Assets/lk_multimenu.gba', 'Assets/wl_magic_menu.gba',
+        'Assets/menu_NS.gba', 'Assets/menu_NSLite.gba', 'Assets/menu-version.txt', 'Assets/lk_multimenu.gba', 'Assets/wl_magic_menu.gba',
         'Assets/menu_en.gb', 'Assets/menu_zh.gb', 'Assets/menu_legacy_en.gb', 'Assets/menu_legacy_zh.gb',
         'Assets/batteryless_payload.bin', 'Assets/batteryless_payload_flash4_compat.bin',
         'LICENSES/GB-Link-NOTICE.txt', 'LICENSES/GBA-menu-GPL-3.0.txt', 'LICENSES/Fusion-Pixel-OFL-1.1.txt',

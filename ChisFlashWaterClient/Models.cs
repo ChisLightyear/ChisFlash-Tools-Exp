@@ -89,6 +89,8 @@ public sealed class MenuFlashStatusInfo
     public byte LastBootSaveIndex { get; set; }
     public byte LastBootSaveType { get; set; }
     public byte SramBankType { get; set; }
+    public byte SettingsMagic { get; set; }
+    public byte SettingsFlags { get; set; }
     public int ItemListAddress => ExplicitItemListAddress >= 0
         ? ExplicitItemListAddress
         : StatusAddress - SectorSize;

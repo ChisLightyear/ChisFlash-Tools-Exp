@@ -880,6 +880,8 @@ public static class WaterMagicUpgradeBuilder
             LastBootSaveIndex = 0xFF,
             LastBootSaveType = 0,
             SramBankType = source.SramBankType,
+            SettingsMagic = source.SettingsMagic,
+            SettingsFlags = source.SettingsFlags,
         };
     }
 
@@ -900,6 +902,8 @@ public static class WaterMagicUpgradeBuilder
         sector[8] = status.LastBootSaveIndex;
         sector[9] = status.LastBootSaveType;
         sector[10] = status.SramBankType;
+        sector[11] = status.SettingsMagic;
+        sector[12] = status.SettingsFlags;
         return sector;
     }
 
@@ -1066,6 +1070,8 @@ public static class WaterMagicUpgradeBuilder
 
     private static IEnumerable<string> EnumerateMenuRomCandidates()
     {
+        if (GbaMenuSync.TryGetSyncedMenuPath(GbaMenuSync.WlAsset) is string synced)
+            yield return synced;
         yield return Path.Combine(AppContext.BaseDirectory, "Assets", "wl_magic_menu.gba");
         yield return Path.Combine(AppContext.BaseDirectory, "wl_magic_menu.gba");
         yield return Path.Combine(AppContext.BaseDirectory, "lk_multimenu_wl.gba");

@@ -11,6 +11,17 @@ public static class WaterMenuConfigCodec
     public const int MaxItemBytes = EntrySize * MaxEntries;
     public const int TitleCharCapacity = 0x30;
     private const uint StatusMagic = 0x414D554B;
+    public const byte MenuSettingsMagic = 0x53;
+    public const byte MenuSettingsDefaultBase = 0x0F;
+    public const byte MenuSettingEnglish = 0x10;
+
+    public static void ApplyDefaultMenuLanguageIfUnset(MenuFlashStatusInfo status, bool english)
+    {
+        ArgumentNullException.ThrowIfNull(status);
+        if (status.SettingsMagic == MenuSettingsMagic) return;
+        status.SettingsMagic = MenuSettingsMagic;
+        status.SettingsFlags = (byte)(MenuSettingsDefaultBase | (english ? MenuSettingEnglish : 0));
+    }
 
     public static string NormalizeTitle(string? title)
     {
@@ -196,6 +207,8 @@ public static class WaterMenuConfigCodec
         sector[8] = status.LastBootSaveIndex;
         sector[9] = status.LastBootSaveType;
         sector[10] = status.SramBankType;
+        sector[11] = status.SettingsMagic;
+        sector[12] = status.SettingsFlags;
         return sector;
     }
 }

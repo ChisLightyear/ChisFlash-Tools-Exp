@@ -91,6 +91,8 @@ public sealed partial class MainView : UserControl
         AddLog(TM("app_started", "ChisFlash Water Android started (sharing the desktop Form1 session engine)."));
         if (AppConfigService.LoadClientAutoUpdate())
             _ = CheckForUpdatesAsync(showUpToDate: false);
+        if (AppConfigService.LoadGbaMenuAutoSync())
+            _ = AutoSyncGbaMenuAsync();
 
         clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         clockTimer.Tick += (_, _) => RtcPhoneText.Text = TMf("rtc_phone_fmt", "Phone time: {0}", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
@@ -176,6 +178,15 @@ public sealed partial class MainView : UserControl
         BtnCoverSource.Click += (_, _) => CycleCoverSource();
         ChkWaitcnt.IsCheckedChanged += (_, _) => AppConfigService.SaveWaitcntPatchEnabled(ChkWaitcnt.IsChecked == true);
         ChkAutoUpdate.IsCheckedChanged += (_, _) => AppConfigService.SaveClientAutoUpdate(ChkAutoUpdate.IsChecked == true);
+        ChkAutoSyncMenu.IsCheckedChanged += (_, _) =>
+        {
+            if (updatingUi) return;
+            bool enabled = ChkAutoSyncMenu.IsChecked == true;
+            AppConfigService.SaveGbaMenuAutoSync(enabled);
+            if (enabled) _ = AutoSyncGbaMenuAsync();
+            else CancelAutoGbaMenuSync();
+        };
+        BtnSyncMenus.Click += async (_, _) => await RunSafe(SyncGbaMenusAsync, showProgress: true);
         BtnCheckUpdate.Click += async (_, _) => await CheckForUpdatesAsync(showUpToDate: true);
         BtnUpdateBadge.Click += async (_, _) =>
         {
@@ -218,6 +229,7 @@ public sealed partial class MainView : UserControl
         };
         DetachedFromVisualTree += (_, _) =>
         {
+            CancelAutoGbaMenuSync();
             UnhookBackButton();
             ClearCoverThumbCache();
         };
@@ -285,6 +297,7 @@ public sealed partial class MainView : UserControl
 
             ChkWaitcnt.IsChecked = AppConfigService.LoadWaitcntPatchEnabled();
             ChkAutoUpdate.IsChecked = AppConfigService.LoadClientAutoUpdate();
+            ChkAutoSyncMenu.IsChecked = AppConfigService.LoadGbaMenuAutoSync();
             ApplyThemeVariant(AppConfigService.LoadAndroidThemeMode());
             RestorePersistedDirectories();
             string? savedFont = AppConfigService.LoadGbcFontName();

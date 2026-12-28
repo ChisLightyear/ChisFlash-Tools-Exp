@@ -458,6 +458,8 @@ public static class WaterLegacyMenuRepairBuilder
             LastBootSaveIndex = source.LastBootSaveIndex,
             LastBootSaveType = source.LastBootSaveType,
             SramBankType = source.SramBankType,
+            SettingsMagic = source.SettingsMagic,
+            SettingsFlags = source.SettingsFlags,
         };
     }
 
@@ -501,6 +503,8 @@ public static class WaterLegacyMenuRepairBuilder
 
     private static IEnumerable<string> EnumerateLegacyMenuRomCandidates()
     {
+        if (GbaMenuSync.TryGetSyncedMenuPath(GbaMenuSync.LkAsset) is string synced)
+            yield return synced;
         yield return Path.Combine(AppContext.BaseDirectory, "Assets", "lk_multimenu.gba");
         yield return Path.Combine(AppContext.BaseDirectory, "lk_multimenu.gba");
         yield return Path.Combine(AppContext.BaseDirectory, "lk_multimenu_for_chisflash_01_02G.gba");

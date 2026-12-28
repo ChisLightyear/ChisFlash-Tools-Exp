@@ -302,21 +302,45 @@ internal sealed partial class Form1
             if (IsGb) return image;
             bool writeCovers = menuSelection != GbaMenuSelection.Legacy &&
                 workspaceRows.Any(row => row.PendingItem?.CoverPath is not null || row.HasCoverEdit || row.CartEntry?.MenuItem?.CoverFlags == 1);
-            if (writeCovers || workspaceRows.Any(row => row.PendingItem?.ReplacementCapacityBytes > 0))
+            bool applyNsLanguage = menuSelection != GbaMenuSelection.Legacy;
+            if (writeCovers || applyNsLanguage || workspaceRows.Any(row => row.PendingItem?.ReplacementCapacityBytes > 0))
             {
                 var config = WaterCartScanner.ScanOfflineRomImage(image).MenuConfig;
                 var entries = config.Items;
                 for (int i = 0; i < workspaceRows.Count; i++)
                     if (workspaceRows[i].PendingItem is { ReplacementCapacityBytes: > 0 } item)
                         EnsureReplacementRomFits(item, checked(entries[i].RomSizeBlocks * WaterRomImportPlanner.BlockSizeBytes));
+                byte[]? updatedItemList = null;
                 if (writeCovers)
                 {
                     // 客户端菜单已预留 GCOV 区。复用增量编辑器原位打包，并同步目录与头部。
                     var metadata = new WorkspaceMetadataPlan { MenuConfig = config };
                     PrepareWorkspaceGbaCoverImage(currentScanResult ?? layout, workspaceRows, metadata,
                         new WorkspaceHeadAreaRewritePlan { HeadAreaImage = image }, image);
-                    string code = CompilationBuilder.ComputeRomCode(image.AsSpan(config.Status.StatusAddress, 16).ToArray(),
-                        metadata.ItemListSector.AsSpan(0, entries.Count * WaterMenuConfigCodec.EntrySize).ToArray());
+                    updatedItemList = metadata.ItemListSector;
+                }
+                if (applyNsLanguage && config.IsDetected)
+                {
+                    var menuStatus = config.Status;
+                    if (sourceScan.MenuConfig.IsDetected &&
+                        sourceScan.MenuConfig.Status.SettingsMagic == WaterMenuConfigCodec.MenuSettingsMagic)
+                    {
+                        menuStatus.SettingsMagic = sourceScan.MenuConfig.Status.SettingsMagic;
+                        menuStatus.SettingsFlags = sourceScan.MenuConfig.Status.SettingsFlags;
+                    }
+                    else
+                    {
+                        bool english = !Services.LocalizedText.CurrentLanguage.Code.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+                        WaterMenuConfigCodec.ApplyDefaultMenuLanguageIfUnset(menuStatus, english);
+                    }
+                    image[menuStatus.StatusAddress + 11] = menuStatus.SettingsMagic;
+                    image[menuStatus.StatusAddress + 12] = menuStatus.SettingsFlags;
+                }
+                if (writeCovers || (applyNsLanguage && config.IsDetected))
+                {
+                    byte[] itemListBytes = (updatedItemList ?? image.AsSpan(config.Status.ItemListAddress, config.Status.SectorSize).ToArray())
+                        .AsSpan(0, entries.Count * WaterMenuConfigCodec.EntrySize).ToArray();
+                    string code = CompilationBuilder.ComputeRomCode(image.AsSpan(config.Status.StatusAddress, 16).ToArray(), itemListBytes);
                     CompilationBuilder.WriteHeaderMetadata(image, code);
                 }
             }
@@ -328,16 +352,50 @@ internal sealed partial class Form1
 
     private byte[] BuildEmptyMenu(WaterCartScanResult layout, byte[] menu)
     {
+        bool applyNsLanguage = menuSelection != GbaMenuSelection.Legacy;
+        bool english = !Services.LocalizedText.CurrentLanguage.Code.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        void ApplyStatusSettings(MenuFlashStatusInfo status)
+        {
+            if (!applyNsLanguage) return;
+            if (currentScanResult?.MenuConfig.IsDetected == true &&
+                currentScanResult.MenuConfig.Status.SettingsMagic == WaterMenuConfigCodec.MenuSettingsMagic)
+            {
+                status.SettingsMagic = currentScanResult.MenuConfig.Status.SettingsMagic;
+                status.SettingsFlags = currentScanResult.MenuConfig.Status.SettingsFlags;
+            }
+            else
+            {
+                WaterMenuConfigCodec.ApplyDefaultMenuLanguageIfUnset(status, english);
+            }
+        }
         if (UsesChm1Mode(Profile))
         {
             byte[] blank = new byte[GbaCardWritePlan.HeadBytes];
             Array.Fill(blank, (byte)0xff);
-            return Chm1MenuBuilder.BuildHead(blank, menu, layout, true, IsBatteryPresentForSelectedMode(Profile), true);
+            byte[] head = Chm1MenuBuilder.BuildHead(blank, menu, layout, true, IsBatteryPresentForSelectedMode(Profile), true);
+            if (applyNsLanguage)
+            {
+                var status = new MenuFlashStatusInfo { StatusAddress = Chm1Layout.StatusOffset };
+                ApplyStatusSettings(status);
+                head[status.StatusAddress + 11] = status.SettingsMagic;
+                head[status.StatusAddress + 12] = status.SettingsFlags;
+            }
+            return head;
         }
         if (!UsesWaterLinkTargetMode(Profile))
-            return WaterLegacyMenuRepairBuilder.BuildInstallPlan(menu, GbaWorkspaceClearPlan.BuildClearedScanResult(layout),
-                IsBatteryPresentForSelectedMode(Profile)).HeadAreaImage;
+        {
+            var plan = WaterLegacyMenuRepairBuilder.BuildInstallPlan(menu, GbaWorkspaceClearPlan.BuildClearedScanResult(layout),
+                IsBatteryPresentForSelectedMode(Profile));
+            if (applyNsLanguage)
+            {
+                ApplyStatusSettings(plan.InstalledMenuConfig.Status);
+                plan.HeadAreaImage[plan.InstalledMenuConfig.Status.StatusAddress + 11] = plan.InstalledMenuConfig.Status.SettingsMagic;
+                plan.HeadAreaImage[plan.InstalledMenuConfig.Status.StatusAddress + 12] = plan.InstalledMenuConfig.Status.SettingsFlags;
+            }
+            return plan.HeadAreaImage;
+        }
         var config = BuildEmptyWaterLinkMenuConfig();
+        ApplyStatusSettings(config.Status);
         var items = WaterMenuConfigCodec.BuildItemListSector([], config.Status.ItemListAddress, config.Status.SectorSize);
         var mapping = WaterMagicUpgradeBuilder.BuildMappingSector(Array.Empty<WlRomMapRecordInfo>(), WaterWlMappingCodec.GetBucketCount(layout.Geometry.DeviceSizeBytes),
             Profile == BurnProfileMode.WaterLinkMultiNor || WaterWlMappingCodec.IsChimeraConfiguration(layout));

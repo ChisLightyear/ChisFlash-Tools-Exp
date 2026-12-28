@@ -5,7 +5,7 @@
     <Builder>../../../GbaMultiMenuBuilder</Builder>
     <AvaloniaVersion>11.3.23</AvaloniaVersion>
     <VersionPrefix>2.0.46</VersionPrefix>
-    <ClientRevision>48</ClientRevision>
+    <ClientRevision>50</ClientRevision>
     <VersionSuffix>beta.$(ClientRevision)</VersionSuffix>
     <FileVersion>$(VersionPrefix).$(ClientRevision)</FileVersion>
     <InformationalVersion>2.046 r$(ClientRevision) Beta</InformationalVersion>
@@ -24,6 +24,7 @@
   </ItemGroup>
   <ItemGroup>
     <Content Include="../../Assets/menu*.gb;../../Assets/menu*.gba;../../Assets/batteryless_payload*.bin" Link="Assets/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../Assets/menu-version.txt" Link="Assets/menu-version.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../Assets/lk_multimenu.gba" Link="Assets/lk_multimenu.gba" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../Assets/wl_magic_menu.gba" Link="Assets/wl_magic_menu.gba" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../Assets/GB-Link-NOTICE.txt;$(Builder)/Fc/Mesen-LICENSE" Link="LICENSES/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

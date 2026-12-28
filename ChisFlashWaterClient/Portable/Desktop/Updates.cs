@@ -7,6 +7,40 @@ public sealed partial class MainWindow
 {
     private ClientReleaseUpdate? availableUpdate;
     private bool checkingForUpdates;
+    private CancellationTokenSource? automaticGbaMenuSync;
+
+    private void CancelAutoGbaMenuSync()
+    {
+        if (automaticGbaMenuSync is null) return;
+        try { automaticGbaMenuSync.Cancel(); } catch { }
+        automaticGbaMenuSync = null;
+    }
+
+    private async Task AutoSyncGbaMenuAsync()
+    {
+        if (!AppConfigService.LoadGbaMenuAutoSync() || automaticGbaMenuSync is { IsCancellationRequested: false }) return;
+
+        using var cancellation = new CancellationTokenSource();
+        automaticGbaMenuSync = cancellation;
+        try
+        {
+            var summary = await GbaMenuSync.SyncLatestAsync(cancellationToken: cancellation.Token).ConfigureAwait(false);
+            if (summary is not null)
+                Dispatcher.UIThread.Post(() =>
+                    AddLog(Tf("ui", "sync_gba_menu_done", "Menu sync complete: {0}", $"{summary.Tag} ({summary.FormatDetails()})")));
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException
+            or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException or UnauthorizedAccessException)
+        {
+            Dispatcher.UIThread.Post(() =>
+                AddLog(Tf("ui", "auto_sync_gba_menu_failed", "Automatic menu sync failed: {0}", ex.Message)));
+        }
+        finally
+        {
+            if (automaticGbaMenuSync == cancellation) automaticGbaMenuSync = null;
+        }
+    }
 
     private static string T(string section, string key, string fallback) => LocalizedText.T(section, key, fallback);
     private static string Tf(string section, string key, string fallback, params object[] args) => LocalizedText.Tf(section, key, fallback, args);

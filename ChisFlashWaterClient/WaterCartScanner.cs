@@ -3256,6 +3256,8 @@ public static class WaterCartScanner
         statusInfo.LastBootSaveIndex = payload[8];
         statusInfo.LastBootSaveType = payload[9];
         statusInfo.SramBankType = payload[10];
+        statusInfo.SettingsMagic = payload[11];
+        statusInfo.SettingsFlags = payload[12];
         return true;
     }
 
@@ -3577,6 +3579,8 @@ public static class WaterCartScanner
                 LastBootSaveIndex = source.Status.LastBootSaveIndex,
                 LastBootSaveType = source.Status.LastBootSaveType,
                 SramBankType = source.Status.SramBankType,
+                SettingsMagic = source.Status.SettingsMagic,
+                SettingsFlags = source.Status.SettingsFlags,
             },
             Items = source.Items
                 .Select(WaterMenuConfigCodec.Clone)

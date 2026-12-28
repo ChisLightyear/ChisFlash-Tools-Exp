@@ -80,7 +80,17 @@ internal sealed partial class Form1
         : IsMtpSession ? Scan?.MtpMenuFileName ?? ""
         : currentScanResult?.ChdrDirectory is { } chdr ? chdr.MenuFileName ?? LocalizedText.T("client", "chdr_label", "CHDR v2")
         : currentScanResult?.IsSimplifiedNsGbaMenuDetected == true ? "NS Lite"
-        : currentScanResult?.IsUniversalGbaMenuDetected == true ? "NS" : "LK";
+        : currentScanResult?.IsUniversalGbaMenuDetected == true ? ResolveInstalledNsMenuName(currentScanResult) : "LK";
+
+    private static string ResolveInstalledNsMenuName(WaterCartScanResult scan)
+    {
+        string? header = scan.Games.FirstOrDefault(g => g.IsMenu)?.Title?.Trim();
+        if (!string.IsNullOrWhiteSpace(header) &&
+            !header.Equals("NS MULTIMENU", StringComparison.OrdinalIgnoreCase) &&
+            !header.Equals("LK MULTIMENU", StringComparison.OrdinalIgnoreCase))
+            return header;
+        return "NS";
+    }
 
     private void ClearInstalled()
     {
@@ -386,6 +396,32 @@ internal sealed partial class Form1
         gbcFreeMenuDraft = null;
         gbaSingleCartSource = null;
         gbaSingleGameRemoved = gbaMenuRemoved = gbcFreeMenuHidden = true;
+        changed = true;
+    }
+
+    internal IReadOnlyList<GbaMenuCatalogEntry> AvailableGbaMenus() =>
+        GbaMenuSync.GetAvailableMenus(UsesWlTargetPlanningMode(Profile));
+
+    internal void ChooseGbaMenu(GbaMenuCatalogEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        if (!CanHaveMenu) throw new InvalidOperationException(ShellText("请先选择合卡卡型。", "Select a multicart profile."));
+        if (IsFixed || IsGb) throw new InvalidOperationException(ShellText("请选择 GBA 合卡卡型。", "Select a GBA multicart profile."));
+
+        byte[] menu = IsMtpSession
+            ? File.ReadAllBytes(entry.FilePath)
+            : GbaMenuRomService.LoadCatalogMenuRom(entry, UsesWlTargetPlanningMode(Profile), out _);
+        if (menu.Length > GbaCardWritePlan.HeadBytes || !WaterCartScanner.HasValidGbaHeader(menu))
+            throw new InvalidDataException(ShellText("请选择兼容的 GBA 菜单。", "Select a compatible GBA menu."));
+        menuSelection = GbaMenuRomService.HasSimplifiedNsMenuSignature(menu) ? GbaMenuSelection.Simplified :
+            GbaMenuRomService.SupportsCovers(menu) ? GbaMenuSelection.Universal : GbaMenuSelection.Legacy;
+        gbaDraftMenu = menu;
+        gbaDraftMenuName = entry.DisplayName;
+        if (!IsMtpSession && GetSingleGameAtRisk() is not null)
+        {
+            workspaceRows.RemoveAll(row => !row.IsPending && row.CartEntry?.StartBucket == 0);
+            foreach (var row in workspaceRows.Where(row => row.CartEntry?.StartBucket == 0)) row.CartEntry = null;
+        }
         changed = true;
     }
 

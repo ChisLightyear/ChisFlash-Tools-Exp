@@ -104,6 +104,19 @@ public sealed partial class MainWindow
             if (availableUpdate is { } pending) await PromptInstallUpdateAsync(pending);
             else await CheckForUpdatesAsync(showResult: true);
         };
+        bool autoSyncMenuEnabled = AppConfigService.LoadGbaMenuAutoSync();
+        var autoSyncGbaMenuItem = new MenuItem
+        {
+            Header = (autoSyncMenuEnabled ? "✓ " : "") + T("ui", "auto_sync_gba_menu", "Automatically Sync Menus"),
+        };
+        autoSyncGbaMenuItem.Click += (_, _) =>
+        {
+            bool next = !autoSyncMenuEnabled;
+            AppConfigService.SaveGbaMenuAutoSync(next);
+            BuildMenus();
+            if (next) _ = AutoSyncGbaMenuAsync();
+            else CancelAutoGbaMenuSync();
+        };
         var openGithubItem = new MenuItem { Header = T("updates", "release_notes_github", "View releases on GitHub") };
         openGithubItem.Click += (_, _) => OpenReleasesPage(ClientReleaseUpdate.ReleasesPage);
         string helpHeader = availableUpdate is not null
@@ -130,6 +143,7 @@ public sealed partial class MainWindow
                 Command(TClient("desk_menu_batch_online_cover", "Match missing covers"), BatchFetchOnlineCovers, true),
                 Command(TClient("desk_menu_online_cover_source", "Online cover source…"), ChooseOnlineCoverSource),
                 Command(TClient("desk_menu_sync_gba", "Sync GBA menus…"), SyncMenu, true),
+                autoSyncGbaMenuItem,
                 Command(TClient("desk_menu_change_bg", "Change LK background…"), ChooseBackground),
                 Command(TClient("desk_menu_choose_font", "Choose GB / MIX font…"), ChooseFont)),
             Group(helpHeader, checkUpdateItem, autoUpdateItem, new Separator(), openGithubItem),

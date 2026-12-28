@@ -7,6 +7,43 @@ public sealed partial class MainView
 {
     private ClientReleaseUpdate? availableUpdate;
     private bool checkingForUpdates;
+    private CancellationTokenSource? autoMenuSyncCts;
+
+    private void CancelAutoGbaMenuSync()
+    {
+        if (autoMenuSyncCts is null) return;
+        try { autoMenuSyncCts.Cancel(); } catch { }
+        autoMenuSyncCts = null;
+    }
+
+    private async Task AutoSyncGbaMenuAsync()
+    {
+        if (!AppConfigService.LoadGbaMenuAutoSync() || autoMenuSyncCts is { IsCancellationRequested: false }) return;
+
+        using var cts = new CancellationTokenSource();
+        autoMenuSyncCts = cts;
+        try
+        {
+            var summary = await GbaMenuSync.SyncLatestAsync(cancellationToken: cts.Token).ConfigureAwait(false);
+            if (summary is not null)
+                Dispatcher.UIThread.Post(() =>
+                {
+                    AddLog(TMf("menu_auto_sync_done", "GBA menus auto-synced: {0}", $"{summary.Tag} ({summary.FormatDetails()})"));
+                    UpdateMenuVersionLabel();
+                });
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException
+            or System.Text.Json.JsonException or InvalidOperationException or KeyNotFoundException or UnauthorizedAccessException)
+        {
+            Dispatcher.UIThread.Post(() =>
+                AddLog(TMf("menu_auto_sync_failed", "Automatic GBA menu sync failed: {0}", ex.Message)));
+        }
+        finally
+        {
+            if (autoMenuSyncCts == cts) autoMenuSyncCts = null;
+        }
+    }
 
     private async Task CheckForUpdatesAsync(bool showUpToDate)
     {
@@ -17,7 +54,7 @@ public sealed partial class MainView
             if (showUpToDate)
                 AddLog(TM("upd_checking", "Checking for updates…"));
 
-            string displayVer = App.Activity?.GetDisplayVersion() ?? "2.046 r49";
+            string displayVer = App.Activity?.GetDisplayVersion() ?? "2.046 r50";
             Version? currentVersion = ClientReleaseUpdate.ParseVersion(displayVer);
             if (currentVersion is null)
             {
@@ -57,7 +94,7 @@ public sealed partial class MainView
 
     private Task PromptInstallAndroidUpdateAsync(ClientReleaseUpdate update)
     {
-        string displayVer = App.Activity?.GetDisplayVersion() ?? "2.046 r48";
+        string displayVer = App.Activity?.GetDisplayVersion() ?? "2.046 r50";
         ShowModal(
             TM("upd_available_title", "Update Available"),
             body =>

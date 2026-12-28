@@ -761,6 +761,8 @@ public static class WaterRomImportPlanner
                 LastBootSaveIndex = status.LastBootSaveIndex,
                 LastBootSaveType = status.LastBootSaveType,
                 SramBankType = status.SramBankType,
+                SettingsMagic = status.SettingsMagic,
+                SettingsFlags = status.SettingsFlags,
             },
             Items = indexedItems
                 .Select(WaterMenuConfigCodec.Clone)

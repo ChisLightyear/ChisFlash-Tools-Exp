@@ -146,7 +146,11 @@ internal static class CartridgeHardwareInfoBuilder
         string cardMenu = scan?.IsChdrDetected == true ? TClient("chdr_label", "CHDR v2") :
             scan is null || scan.IsNorProbeOnly ? "—" : scan.IsFcMbcxContent ? "MIX" :
             scan.HasBeggarMaxDirectoryHeaders ? "MBCX" : scan.IsSimplifiedNsGbaMenuDetected ? "NS Lite" :
-            scan.IsUniversalGbaMenuDetected ? "NS" : scan.MenuConfig.IsDetected ? "LK" : TClient("desk_not_detected", "Not detected");
+            scan.IsUniversalGbaMenuDetected ? (scan.Games.FirstOrDefault(g => g.IsMenu)?.Title?.Trim() is { Length: > 0 } menuHeader &&
+                !menuHeader.Equals("NS MULTIMENU", StringComparison.OrdinalIgnoreCase) &&
+                !menuHeader.Equals("LK MULTIMENU", StringComparison.OrdinalIgnoreCase)
+                ? menuHeader : "NS")
+            : scan.MenuConfig.IsDetected ? "LK" : TClient("desk_not_detected", "Not detected");
         string cardGames = scan is null || scan.IsNorProbeOnly && !scan.HasGbaHeaderScan ? "—" :
             scan.Games.Count(g => !g.IsMenu).ToString();
         string connStatus = !isOnline ? TClient("desk_conn_offline", "Offline") :
