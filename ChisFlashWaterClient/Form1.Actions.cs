@@ -1101,8 +1101,8 @@ public partial class Form1
                 SelectedSaveStorageKind.BeggarMaxRamSlot => ReadBeggarMaxSave(protocol, target.Entry, exportLengthBytes),
                 SelectedSaveStorageKind.BatterylessRomTail => ReadRomRangeFromDevice(protocol, programmerKind, target.SaveAddress, exportLengthBytes),
                 SelectedSaveStorageKind.BeggarChipRam or SelectedSaveStorageKind.BeggarFram or SelectedSaveStorageKind.BeggarFlash =>
-                    TransferGbaNativeSave(protocol, target.Kind, exportLengthBytes),
-                SelectedSaveStorageKind.GbcPhysicalRam => TransferGbcPhysicalSave(protocol, target.SaveAddress, exportLengthBytes),
+                    TransferGbaNativeSave(protocol, target.Kind, exportLengthBytes, trackProgress: true),
+                SelectedSaveStorageKind.GbcPhysicalRam => TransferGbcPhysicalSave(protocol, target.SaveAddress, exportLengthBytes, trackProgress: true),
                 _ => throw new InvalidOperationException("Unsupported save export target."),
             };
         }
@@ -1563,9 +1563,13 @@ public partial class Form1
                 bytesRead += length;
                 AdvanceMeasuredProgress(length, 0, detail);
             }
+            bool directLinear = protocol.GbLinkGba is null &&
+                (long)startAddress + byteCount <= ChisFlash10Image.CapacityBytes &&
+                RomRangeReader.UsesDirectLinearGbaAddressing(currentScanResult, IsGbaSingleProfile(GetSelectedBurnProfileMode()));
             if (!RomRangeReader.TryReadGbaExport(currentScanResult, startAddress, data, protocol.TryReadRom,
                 () => TryReadRomRangeForProgrammer(protocol, programmerKind, startAddress, data, onRead: ReportRead),
-                ReportRead))
+                ReportRead,
+                allowDirectLinear: directLinear))
             {
                 throw new InvalidOperationException(Tf("error", "read_save_range_failed",
                     "Failed to read save data at 0x{0:X6}.", startAddress + (uint)bytesRead));
@@ -1586,21 +1590,40 @@ public partial class Form1
         ProgrammerKind programmerKind,
         WaterCartEntry entry)
     {
+        const int ReadChunkBytes = 4096;
         int logicalBucketCount = Math.Max(1, entry.LogicalBucketCount);
         byte[] romData = Enumerable.Repeat((byte)0xFF, logicalBucketCount * WaterCartScanner.BucketSizeBytes).ToArray();
         IReadOnlyList<int> physicalBuckets = entry.PhysicalBuckets;
-        long totalBytes = checked((long)physicalBuckets.Count * WaterCartScanner.BucketSizeBytes);
+        int bucketCount = Math.Min(logicalBucketCount, physicalBuckets.Count);
+        long totalBytes = checked((long)bucketCount * WaterCartScanner.BucketSizeBytes);
+        int totalUnits = Math.Max(1, (int)((totalBytes + ReadChunkBytes - 1) / ReadChunkBytes));
 
-        BeginMeasuredProgress(T("ui", "export_rom", "Export ROM"), totalBytes, physicalBuckets.Count);
+        BeginMeasuredProgress(T("ui", "export_rom", "Export ROM"), totalBytes, totalUnits);
+        int selectedBucket = -1;
         try
         {
-            for (int index = 0; index < logicalBucketCount && index < physicalBuckets.Count; index++)
+            byte[] bucketData = new byte[WaterCartScanner.BucketSizeBytes];
+            for (int index = 0; index < bucketCount; index++)
             {
                 int bucket = physicalBuckets[index];
                 uint startAddress = checked((uint)(bucket * WaterCartScanner.BucketSizeBytes));
-                byte[] bucketData = ReadRomRangeFromDevice(protocol, programmerKind, startAddress, WaterCartScanner.BucketSizeBytes);
+                string detail = BuildProgressDetailText($"ROM {bucket:00}", "progress_phase_read", "Read");
+                if (!ReadRomRangeWithSelectedBucket(
+                        protocol,
+                        programmerKind,
+                        startAddress,
+                        bucketData,
+                        ref selectedBucket,
+                        onRead: count => AdvanceMeasuredProgress(count, Math.Max(1, (count + ReadChunkBytes - 1) / ReadChunkBytes), detail)))
+                {
+                    throw new InvalidOperationException(Tf(
+                        "error",
+                        "read_save_range_failed",
+                        "Failed to read save data at 0x{0:X6}.",
+                        startAddress));
+                }
+
                 Buffer.BlockCopy(bucketData, 0, romData, index * WaterCartScanner.BucketSizeBytes, bucketData.Length);
-                AdvanceMeasuredProgress(bucketData.Length, 1, BuildProgressDetailText($"ROM {bucket:00}", "progress_phase_read", "Read"));
             }
 
             CompleteMeasuredProgress(T("ui", "export_rom", "Export ROM"));
@@ -1610,6 +1633,10 @@ public partial class Form1
         {
             AbortMeasuredProgress();
             throw;
+        }
+        finally
+        {
+            RestoreGbaBatchBank(protocol, selectedBucket, reportFailure: false);
         }
     }
 
@@ -1877,10 +1904,11 @@ public partial class Form1
     }
 
     private byte[] ReadRomRangeInWindow(WaterDeviceProtocol protocol, ProgrammerKind programmerKind,
-        uint startAddress, int byteCount, ref int selectedBucket, CancellationToken cancellationToken = default)
+        uint startAddress, int byteCount, ref int selectedBucket, CancellationToken cancellationToken = default,
+        Action<int>? onRead = null)
     {
         byte[] data = new byte[byteCount];
-        if (!ReadRomRangeWithSelectedBucket(protocol, programmerKind, startAddress, data, ref selectedBucket, cancellationToken: cancellationToken))
+        if (!ReadRomRangeWithSelectedBucket(protocol, programmerKind, startAddress, data, ref selectedBucket, onRead: onRead, cancellationToken: cancellationToken))
         {
             throw new InvalidOperationException(Tf(
                 "error",
@@ -1926,10 +1954,10 @@ public partial class Form1
             case SelectedSaveStorageKind.BeggarChipRam:
             case SelectedSaveStorageKind.BeggarFram:
             case SelectedSaveStorageKind.BeggarFlash:
-                TransferGbaNativeSave(protocol, target.Kind, saveData.Length, saveData);
+                TransferGbaNativeSave(protocol, target.Kind, saveData.Length, saveData, trackProgress: true);
                 break;
             case SelectedSaveStorageKind.GbcPhysicalRam:
-                TransferGbcPhysicalSave(protocol, target.SaveAddress, saveData.Length, saveData);
+                TransferGbcPhysicalSave(protocol, target.SaveAddress, saveData.Length, saveData, trackProgress: true);
                 break;
             case SelectedSaveStorageKind.WaterLinkLogicalSlot:
                 {
@@ -2742,7 +2770,7 @@ public partial class Form1
     }
 
     private byte[] ReadBeggarChipSave(WaterDeviceProtocol protocol, int saveSizeBytes,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Action<int>? onChunk = null)
     {
         byte[] data = new byte[saveSizeBytes];
         int bankSizeBytes = 0x10000;
@@ -2765,7 +2793,7 @@ public partial class Form1
 
                 int currentBankSize = Math.Min(bankSizeBytes, saveSizeBytes - offset);
                 byte[] bankData = new byte[currentBankSize];
-                if (!protocol.TryReadRamRange(0, bankData, 4096, Timeout.Infinite, cancellationToken))
+                if (!protocol.TryReadRamRange(0, bankData, 4096, Timeout.Infinite, cancellationToken, onRead: onChunk))
                 {
                     throw new InvalidOperationException(Tf(
                         "error",
@@ -2786,7 +2814,8 @@ public partial class Form1
         return data;
     }
 
-    private void WriteBeggarChipSave(WaterDeviceProtocol protocol, byte[] saveData, CancellationToken cancellationToken)
+    private void WriteBeggarChipSave(WaterDeviceProtocol protocol, byte[] saveData, CancellationToken cancellationToken,
+        Action<int>? onChunk = null)
     {
         const int BankSizeBytes = 0x10000;
         const int ChunkSizeBytes = 4096;
@@ -2825,6 +2854,8 @@ public partial class Form1
                             bank,
                             offset));
                     }
+
+                    onChunk?.Invoke(writeLength);
                 }
             }
         }
@@ -5431,7 +5462,8 @@ public partial class Form1
             T("ui", "erase_config", "Erase Config"),
             (long)sectorSize * sectorCount,
             sectorCount);
-        ProgramNorSegments(protocol, programmerKind, scanResult.Geometry, [segment]);
+        ProgramNorSegments(protocol, programmerKind, scanResult.Geometry, [segment],
+            directLegacyAddress: RomRangeReader.UsesDirectLinearGbaAddressing(scanResult, IsGbaSingleProfile(GetSelectedBurnProfileMode())));
         CompleteGbaRomProgress(protocol);
     }
 
@@ -6367,7 +6399,7 @@ public partial class Form1
         }
 
         ushort bufferWriteBytes = GetEffectiveBufferWriteBytes(geometry);
-        BeginMeasuredProgressPhase(sectors.Count, true, T("value", "progress_phase_erase", "Erase"));
+        BeginMeasuredProgressPhase(sectors.Count, true, T("value", "progress_phase_erase", "Erase"), (long)sectors.Count * sectorSize);
 
         long erasePhaseStart = Stopwatch.GetTimestamp();
         try
@@ -6399,9 +6431,18 @@ public partial class Form1
             }
 
             protocol.RomTiming.FinishErase(erasePhaseStart);
-            int sectorsToWrite = sectors.Count(sector => !IsAllBytes(sector.Data, 0xFF));
+            int sectorsToWrite = 0;
+            long totalWriteBytes = 0;
+            int totalWriteChunks = 0;
+            foreach (var sector in sectors)
+            {
+                if (IsAllBytes(sector.Data, 0xFF)) continue;
+                sectorsToWrite++;
+                totalWriteBytes += sector.Data.Length;
+                totalWriteChunks += Math.Max(1, (sector.Data.Length + NorProgramChunkSizeBytes - 1) / NorProgramChunkSizeBytes);
+            }
             if (sectorsToWrite > 0)
-                BeginMeasuredProgressPhase(sectorsToWrite, false, T("value", "progress_phase_write", "Write"));
+                BeginMeasuredProgressPhase(totalWriteChunks, false, T("value", "progress_phase_write", "Write"), totalWriteBytes);
             long writePhaseStart = Stopwatch.GetTimestamp();
             foreach (var sector in sectors)
             {
@@ -6423,14 +6464,11 @@ public partial class Form1
                     AppendLog(Tf("log", "write_sector", "Write {0}: 0x{1:X6}", label, sectorAddress));
                 }
 
+                string writeDetail = BuildProgressDetailText(label, "progress_phase_write", "Write");
                 ProgramNorSectorChunks(protocol, programmerKind, sectorAddress, sectorData, bufferWriteBytes,
-                    label, segmentOffset: 0, emitLogs, cancellationToken, ref selectedBucket);
+                    label, segmentOffset: 0, emitLogs, cancellationToken, ref selectedBucket,
+                    onChunkWritten: chunkBytes => AdvanceMeasuredProgress(chunkBytes, 1, writeDetail));
 
-                cancellationToken.ThrowIfCancellationRequested();
-                AdvanceMeasuredProgress(
-                    sectorData.Length,
-                    1,
-                    BuildProgressDetailText(label, "progress_phase_write", "Write"));
                 cancellationToken.ThrowIfCancellationRequested();
             }
             protocol.RomTiming.FinishProgram(writePhaseStart, (long)sectors.Count * sectorSize, (long)sectorsToWrite * sectorSize);
@@ -6632,7 +6670,8 @@ public partial class Form1
         CancellationToken cancellationToken,
         ref int selectedBucket,
         bool directLegacyAddress = false,
-        bool originalBeggarWindow = false)
+        bool originalBeggarWindow = false,
+        Action<int>? onChunkWritten = null)
     {
         bool usesLegacyBanks = programmerKind == ProgrammerKind.BeggarLegacy && !directLegacyAddress;
         // 原版普通合卡以 32 MiB 选窗，F4 携带完整字节地址。选窗缓存始终使用 4 MiB 块号。
@@ -6666,6 +6705,7 @@ public partial class Form1
             byte[] chunk = sectorData.AsSpan(offset, length).ToArray();
             if (!protocol.TryProgramRom(writeAddress, chunk, bufferWriteBytes, Timeout.Infinite))
                 throw WriteFailure(absoluteAddress, offset, length);
+            onChunkWritten?.Invoke(length);
             offset += length;
         }
 

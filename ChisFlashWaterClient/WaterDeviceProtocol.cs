@@ -462,7 +462,7 @@ public sealed class WaterDeviceProtocol : IDisposable
         Bus.TryReadFramSave(byteAddress, buffer);
 
     public bool TryReadRamRange(uint byteAddress, byte[] buffer, int chunkSize = 4096, int timeoutMsPerChunk = Timeout.Infinite,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Action<int>? onRead = null)
     {
         if (buffer.Length == 0)
             return true;
@@ -479,6 +479,7 @@ public sealed class WaterDeviceProtocol : IDisposable
                 return false;
 
             Buffer.BlockCopy(chunk, 0, buffer, offset, readLength);
+            onRead?.Invoke(readLength);
         }
 
         return true;

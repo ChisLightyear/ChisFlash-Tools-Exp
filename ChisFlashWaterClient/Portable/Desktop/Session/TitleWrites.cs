@@ -31,7 +31,7 @@ internal sealed partial class Form1
             }
             if (!TrySelectBeggarMaxRomBank(protocol, 0, ref bank)) throw new IOException("Could not restore ROM bank 0.");
             ActiveMbc5AppliedLayout = mbc5ScannedSaveLayout = ActiveMbc5Layout.Snapshot();
-            CompleteMeasuredProgress(label);
+            CompleteGbaRomProgress(protocol);
             return;
         }
 
@@ -53,7 +53,7 @@ internal sealed partial class Form1
             GameBoyRomHeaderService.WriteFixedSlotRomTitle(rom.AsSpan(0, length), title);
             BeginMeasuredProgress(label, sectorSize * 2L, 2);
             RewriteBeggarMaxSector(protocol, 0, rom[..sectorSize], geometry.CopyForWrite(geometry.DeviceSizeBytes, sectorSize), label, token);
-            CompleteMeasuredProgress(label);
+            CompleteGbaRomProgress(protocol);
         }
         else if (kind == ProgrammerKind.BeggarLegacy)
         {

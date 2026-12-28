@@ -18,4 +18,9 @@ internal sealed class GbaRomTiming
         ImageBytes += imageBytes;
         ProgrammedBytes += programmedBytes;
     }
+
+    internal void RecordSkippedImageBytes(long imageBytes)
+    {
+        if (imageBytes > 0) ImageBytes += imageBytes;
+    }
 }

@@ -37,6 +37,8 @@ public sealed partial class MainView
         await EnsureReadyForHardwareAsync();
         int? requestedBytes = await ResolveExportSaveLengthAsync(index);
         var ct = activeCts?.Token ?? CancellationToken.None;
+        BeginSessionOperation();
+        SetProgressIndeterminate(TM("btn_export_save", "Export Save"));
         byte[] bytes = await Task.Run(() => session.ExportSave(index, requestedBytes, ct), ct);
         string ext = session.IsMix ? "json" : "sav";
         string fileName = $"{SanitizeFileName(title)}.{ext}";
@@ -92,6 +94,7 @@ public sealed partial class MainView
         string name = act.GetDisplayName(uri, "save.sav");
         string tempPath = await act.CopyUriToCacheAsync(uri, name, "saves");
         var ct = activeCts?.Token ?? CancellationToken.None;
+        BeginSessionOperation();
         await Task.Run(() => session.ImportSave(row.Index, tempPath, ct), ct);
         SaveStatusText.Text = TMf("save_imported_log", "Imported save: {0} → {1}", name, row.Title);
         AddLog(SaveStatusText.Text);
@@ -156,7 +159,7 @@ public sealed partial class MainView
 
             var writeBtn = new AvButton { Content = TM("save_btn_write", "Write"), Classes = { "subtle" }, VerticalAlignment = VerticalAlignment.Center };
             var capUri = uri;
-            writeBtn.Click += async (_, _) => await RunSafe(() => ImportSaveUriAsync(capUri), showProgress: true);
+            writeBtn.Click += async (_, _) => await RunSafe(() => ImportSaveUriAsync(capUri));
             Grid.SetColumn(writeBtn, 1); g.Children.Add(writeBtn);
 
             card.Child = g;

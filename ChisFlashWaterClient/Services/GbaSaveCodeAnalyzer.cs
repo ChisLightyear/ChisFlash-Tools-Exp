@@ -69,9 +69,21 @@ public static class GbaSaveCodeAnalyzer
         if (native >= 0 && SramPatchService.DetectFlash1MDriver(rom) is { } driver)
             return new(DetectedSaveTypeKind.Flash1M, driver) { SizeBytes = 0x20000, CodeEvidence = "FLASH1M_SDK_DRIVER" };
 
-        return native >= 0
-            ? new(DetectedSaveTypeKind.Flash, null) { CodeEvidence = "FLASH_BANK_AND_ID" }
-            : null;
+        if (native >= 0)
+            return new(DetectedSaveTypeKind.Flash, null) { CodeEvidence = "FLASH_BANK_AND_ID" };
+
+        // 兜底：无标准标签的现代 GCC 设备表 / 手写 JEDEC 驱动识别。
+        if (GbaGenericFlashSramPatchService.DetectPatchTarget(rom) is { } genericId)
+        {
+            bool is128K = genericId.StartsWith("FLASH1M", StringComparison.OrdinalIgnoreCase);
+            return new(is128K ? DetectedSaveTypeKind.Flash1M : DetectedSaveTypeKind.Flash512, genericId)
+            {
+                SizeBytes = is128K ? 0x20000 : 0x10000,
+                CodeEvidence = is128K ? "GENERIC_FLASH1M_DRIVER" : "GENERIC_FLASH512_DRIVER",
+            };
+        }
+
+        return null;
     }
 
     private static int Paired(ReadOnlySpan<byte> rom, byte[] first, byte[] second)

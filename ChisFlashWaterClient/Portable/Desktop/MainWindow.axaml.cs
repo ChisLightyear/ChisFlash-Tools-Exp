@@ -30,6 +30,7 @@ public sealed partial class MainWindow : Window
     private bool logChanged;
     private bool canCancel;
     private bool closeAfterOperation;
+    private long activeOperationId;
     private CancellationTokenSource? operation;
     private readonly IReadOnlyList<UiLanguage> languages;
     private readonly string themeConfigPath;
@@ -331,6 +332,12 @@ public sealed partial class MainWindow : Window
         Status.Text = TClient("desk_cancelling", "Cancelling…");
     }
 
+    private void BeginSessionOperation()
+    {
+        session.BeginOperation();
+        activeOperationId = session.OperationId;
+    }
+
     private async Task Run(Func<Task> action, bool cancellable = false)
     {
         if (busy) return;
@@ -338,12 +345,13 @@ public sealed partial class MainWindow : Window
         operation = source;
         pendingCompletionNotice = null;
         ClearCompletionNotice();
-        session.BeginOperation();
+        BeginSessionOperation();
         SetWorking(true, cancellable);
         try
         {
             await action();
-            if (session.EraseSpeed > 0) AddLog(TClient("desk_erase_speed", "Erase speed") + $" · {session.EraseSpeed:F2} MiB/s");
+            if (session.BuildPostOperationSpeedSummaryLog() is { } speedSummary)
+                session.Log(speedSummary);
             if (pendingCompletionNotice is { } notice)
             {
                 ApplyFooterNotice(notice);
@@ -405,16 +413,13 @@ public sealed partial class MainWindow : Window
     private void ShowProgress(TransferProgress value)
     {
         if (!busy || operation?.IsCancellationRequested == true) return;
+        if (value.OperationId != 0 && value.OperationId != activeOperationId) return;
         Meter.IsIndeterminate = !value.Percent.HasValue;
         Meter.Value = value.Percent ?? 0;
         Status.Text = value.Stage;
-        string speedText = "";
-        if (value.BytesPerSecond is > 0 and var bps)
-        {
-            speedText = bps >= 1048576.0
-                ? $"{bps / 1048576.0:F2} MiB/s    "
-                : $"{bps / 1024.0:F1} KiB/s    ";
-        }
+        string speedText = value.BytesPerSecond is > 0 and var bps
+            ? Form1.FormatThroughput(bps) + "    "
+            : "";
         Rate.Text = speedText + (value.Percent.HasValue ? $"{value.Percent:F0}%" : "");
     }
 

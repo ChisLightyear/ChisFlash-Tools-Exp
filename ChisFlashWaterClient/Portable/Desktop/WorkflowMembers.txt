@@ -194,6 +194,7 @@ KnownGbaSourceLength
 
 [Form1.GbaCardWrite.cs]
 GbaScanAfterWrite
+WriteLegacyGbaRomWithLogs
 ProgramLegacyGbaTitleSector
 CreateGbaConversionRequest
 GbaConversionGame
@@ -422,8 +423,6 @@ ShellText
 
 [Form1.Progress.cs]
 FinishLegacyRomSectorErase
-CompleteLegacyGbaRomProgress
-CompleteGbaRomProgress
 GetProgressSectorSize
 CountRewriteSectorProgressUnits
 CountRewriteSectorProgressWorkBytes

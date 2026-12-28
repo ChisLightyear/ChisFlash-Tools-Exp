@@ -405,6 +405,7 @@ public sealed partial class MainWindow
         }
         if (!await Confirm(description, true)) throw new OperationCanceledException();
         var token = operation!.Token;
+        BeginSessionOperation();
         var burnWatch = System.Diagnostics.Stopwatch.StartNew();
         try { await Task.Run(() => session.Burn(token)); }
         catch
@@ -452,15 +453,8 @@ public sealed partial class MainWindow
 
         burnWatch.Stop();
         TimeSpan burnElapsed = burnWatch.Elapsed;
-        long burnBytes = session.OperationBytes;
         string elapsedText = $"{burnElapsed.TotalSeconds:F1}s";
-        string rateDetail = elapsedText;
-        if (burnBytes > 0 && burnElapsed.TotalSeconds >= 0.05)
-        {
-            double bps = burnBytes / burnElapsed.TotalSeconds;
-            string speedStr = bps >= 1048576.0 ? $"{bps / 1048576.0:F2} MiB/s" : $"{bps / 1024.0:F1} KiB/s";
-            rateDetail = $"{elapsedText} · {speedStr}";
-        }
+        string rateDetail = session.FormatBurnFooterRateDetail(burnElapsed);
         string rateText = TfClient("desk_burn_rate_done", "Done · {0}", rateDetail);
 
         // 烧录完成后自动执行一次重新扫描（保留当前卡型，重扫失败不覆盖烧录成功状态）。
@@ -515,6 +509,7 @@ public sealed partial class MainWindow
         };
         if (!await Confirm($"{session.PortName} · {session.Scan.ChipName}\n{impact}", true)) throw new OperationCanceledException();
         var token = operation!.Token;
+        BeginSessionOperation();
         try { await Task.Run(() => session.Maintain(action, token)); }
         catch { session.InvalidateAfterFailedWrite(); throw; }
         AddLog(TClient("desk_maint_done", "Cartridge maintenance complete."));

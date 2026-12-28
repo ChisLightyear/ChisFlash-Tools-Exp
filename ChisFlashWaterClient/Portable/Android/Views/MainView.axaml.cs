@@ -56,6 +56,7 @@ public sealed partial class MainView : UserControl
     private int pendingReplaceIndex = -1;
     private long lastProgressUiTickMs;
     private long lastProgressNotifyTickMs;
+    private long activeOperationId;
     private string lastProgressStage = "";
     private PendingFileSave? pendingSave;
     private ModalDescriptor? activeModal;
@@ -419,6 +420,70 @@ public sealed partial class MainView : UserControl
         }
     }
 
+    private static string FormatProgressBytes(long bytes) => bytes switch
+    {
+        <= 0 => "",
+        >= 1048576 => $"{bytes / 1048576d:0.00} MiB",
+        >= 1024 => $"{bytes / 1024d:0.0} KiB",
+        _ => $"{bytes} B",
+    };
+
+    private void SetProgressIndeterminate(string stage, string detail = "")
+    {
+        lastProgressStage = stage;
+        ProgressStageText.Text = stage;
+        ProgressBarMain.IsIndeterminate = true;
+        ProgressDetailText.Text = detail;
+        ShowProgressBanner(true);
+    }
+
+    private async Task RunWithForegroundKeepAliveAsync(
+        string initialDetail,
+        Func<Task> work,
+        int initialPercent = -1,
+        bool vibrateOnSuccess = false,
+        Func<string>? completionDetail = null)
+    {
+        var activity = App.Activity;
+        bool succeeded = false;
+        isBurningForeground = true;
+        if (activity is not null)
+        {
+            activity.SetKeepScreenOn(true);
+            BurnForegroundService.StartOrUpdate(activity, "ChisFlash Water", initialDetail, initialPercent);
+        }
+
+        try
+        {
+            await work();
+            succeeded = true;
+        }
+        finally
+        {
+            isBurningForeground = false;
+            if (activity is not null)
+            {
+                activity.SetKeepScreenOn(false);
+                if (succeeded && completionDetail is not null)
+                {
+                    if (vibrateOnSuccess) BurnForegroundService.VibrateDone(activity);
+                    BurnForegroundService.Stop(activity, "ChisFlash Water", completionDetail());
+                }
+                else
+                {
+                    if (succeeded && vibrateOnSuccess) BurnForegroundService.VibrateDone(activity);
+                    BurnForegroundService.Stop(activity);
+                }
+            }
+        }
+    }
+
+    private void BeginSessionOperation()
+    {
+        session.BeginOperation();
+        activeOperationId = session.OperationId;
+    }
+
     private async Task RunSafe(Func<Task> action, bool showProgress = false)
     {
         if (busy)
@@ -432,6 +497,7 @@ public sealed partial class MainView : UserControl
         SetBusyUi(true);
         activeCts?.Dispose();
         activeCts = new CancellationTokenSource();
+        BeginSessionOperation();
         if (showProgress)
         {
             ProgressBarMain.IsIndeterminate = true;
@@ -465,6 +531,7 @@ public sealed partial class MainView : UserControl
 
     private void OnSessionProgress(TransferProgress p)
     {
+        if (p.OperationId != 0 && p.OperationId != activeOperationId) return;
         long nowMs = Environment.TickCount64;
         string stage = string.IsNullOrWhiteSpace(p.Stage) ? TM("working", "Working…") : p.Stage;
         bool wasHidden = !ProgressHost.IsVisible && busy;
@@ -487,15 +554,27 @@ public sealed partial class MainView : UserControl
                 ProgressBarMain.IsIndeterminate = true;
             }
 
-            string speed = p.BytesPerSecond is double bps && bps > 0 ? $" · {bps / 1024d:0.0} KiB/s" : "";
-            ProgressDetailText.Text = $"{p.Bytes / 1048576d:0.00} MiB · {p.Elapsed:mm\\:ss}{speed}";
+            string speedText = p.BytesPerSecond is double bps && bps > 0
+                ? TransferMetricsTracker.FormatThroughput(bps)
+                : "";
+            var parts = new List<string>(4);
+            if (p.Percent is double pctNum)
+                parts.Add($"{Math.Clamp(pctNum, 0, 100):0}%");
+            string sizeText = FormatProgressBytes(p.Bytes);
+            if (sizeText.Length > 0)
+                parts.Add(sizeText);
+            parts.Add(TransferMetricsTracker.FormatElapsed(p.Elapsed));
+            if (speedText.Length > 0)
+                parts.Add(speedText);
+            ProgressDetailText.Text = string.Join(" · ", parts);
 
             if (isBurningForeground && App.Activity is { } act &&
                 (wasHidden || stageChanged || isBoundary || nowMs - lastProgressNotifyTickMs >= 500))
             {
                 lastProgressNotifyTickMs = nowMs;
                 int intPct = p.Percent is double d ? (int)Math.Clamp(d, 0, 100) : -1;
-                BurnForegroundService.StartOrUpdate(act, "ChisFlash Water", $"{stage}{speed}", intPct);
+                string notifySpeed = speedText.Length > 0 ? $" · {speedText}" : "";
+                BurnForegroundService.StartOrUpdate(act, "ChisFlash Water", $"{stage}{notifySpeed}", intPct);
             }
         }
     }

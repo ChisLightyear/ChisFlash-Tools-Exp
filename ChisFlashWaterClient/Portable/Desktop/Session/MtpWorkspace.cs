@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using GbaMultiMenuBuilder.Services;
 
 namespace ChisFlashWaterClient;
@@ -15,14 +16,13 @@ internal sealed partial class Form1
             : throw new InvalidOperationException(MtpCartridgeSession.Text("mtp_installed"));
     }
 
-    private Action<int> MtpProgress(long bytes)
+    private Action<int> MtpProgress(long bytes, Action<int>? onChunk = null)
     {
-        long done = 0;
-        BeginMeasuredProgress("USB MTP", bytes, 10000);
+        BeginMeasuredProgress("USB MTP", bytes, 0);
         return count =>
         {
-            done += count;
-            units = (int)Math.Min(10000, done * 10000 / Math.Max(1, bytes));
+            onChunk?.Invoke(count);
+            AdvanceMeasuredProgress(count, 0);
             ReportTransferredBytes(count);
         };
     }
@@ -69,15 +69,21 @@ internal sealed partial class Form1
         }
         token.ThrowIfCancellationRequested();
         using var client = MtpDeviceDiscovery.Open(scan.MtpDeviceId!);
+        long writeStart = Stopwatch.GetTimestamp();
+        long writtenBytes = 0;
         try
         {
-            currentScanResult = MtpCartridgeSession.CommitWorkspaceChanges(client, plan, AppendLog, MtpProgress(plan.Bytes), token);
+            currentScanResult = MtpCartridgeSession.CommitWorkspaceChanges(
+                client, plan, AppendLog, MtpProgress(plan.Bytes, n => writtenBytes += n), token);
         }
         catch when (plan.WriteStarted)
         {
             InvalidateAfterFailedWrite();
             throw;
         }
+        TimeSpan writeElapsed = Stopwatch.GetElapsedTime(writeStart);
+        if (writtenBytes > 0)
+            Metrics.RecordRomTransfer(plan.Bytes > 0 ? plan.Bytes : writtenBytes, writtenBytes, TimeSpan.Zero, writeElapsed);
         ResetWorkspace();
         LoadInstalled(currentScanResult);
         CompleteMeasuredProgress();

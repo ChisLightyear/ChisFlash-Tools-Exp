@@ -1520,6 +1520,7 @@ public partial class Form1 : DpiAwareForm
         var scan = !analyzing && string.Equals(lastScannedPortName, protocol.PortName, StringComparison.OrdinalIgnoreCase)
             ? currentScanResult : null;
         if (scan is not null && (scan.IsChwq || scan.StandardWaterLinkId is not null || scan.IsVfhram || scan.IsBeggarMaxGbcMode)) return;
+        if (scan is not null && RomRangeReader.UsesDirectLinearGbaAddressing(scan, IsGbaSingleProfile(GetSelectedBurnProfileMode()))) return;
         string id = string.IsNullOrWhiteSpace(entry.PnpDeviceId) ? entry.PortName : entry.PnpDeviceId;
         string gbLinkHint = entry.Module is GbLinkProgrammer
             ? ShellText("请保持 GBA 开机，拔出再插回卡带即可给卡带重新上电。", "Keep the GBA on. Remove and reinsert the cartridge to power-cycle it.") + "\n\n"

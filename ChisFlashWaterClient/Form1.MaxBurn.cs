@@ -159,7 +159,7 @@ public partial class Form1
                 AdvanceMeasuredProgress(sectorSize, 1, BuildProgressDetailText(item.FileName, "progress_phase_erase", "Erase"));
             }
         }
-        CompleteMeasuredProgress(title);
+        CompleteGbaRomProgress(protocol);
 
         var result = BuildScanAfterNorErase(scan, entireNor: false);
         result.Games.Add(entry.HeaderGame!);
@@ -851,7 +851,7 @@ public partial class Form1
                 }
             }
 
-            CompleteMeasuredProgress(T("ui", "queue_burn", "Start Burn"));
+            CompleteGbaRomProgress(protocol);
         }
         catch (Exception ex) when (migrationStarted)
         {
@@ -1296,11 +1296,13 @@ public partial class Form1
 
         if (IsAllBytes(sectorData, 0xFF))
         {
+            protocol.RomTiming.RecordSkippedImageBytes(sectorData.Length);
             return;
         }
 
         protocol.GbcProgramLimit = geometry.ByteProgramLimit;
         ushort bufferWriteBytes = GetEffectiveBufferWriteBytes(geometry);
+        long writeStart = System.Diagnostics.Stopwatch.GetTimestamp();
         int offset = 0;
         while (offset < sectorData.Length)
         {
@@ -1330,6 +1332,7 @@ public partial class Form1
 
             offset += writeLength;
         }
+        protocol.RomTiming.FinishProgram(writeStart, sectorData.Length, sectorData.Length);
 
         cancellationToken.ThrowIfCancellationRequested();
         AdvanceMeasuredProgress(
@@ -1402,6 +1405,7 @@ public partial class Form1
             {
                 selectedBank = -1;
                 link.Erase(sectorAddress);
+                protocol.RomTiming.FinishErase(eraseStart);
                 FinishLandscapeErase(eraseStart, sectorSize);
                 afterSectorErased?.Invoke(sectorAddress);
                 continue;
@@ -1435,6 +1439,7 @@ public partial class Form1
                 Thread.Sleep(BeggarMaxSectorErasePollDelayMs);
             }
             cancellationToken.ThrowIfCancellationRequested();
+            protocol.RomTiming.FinishErase(eraseStart);
             FinishLandscapeErase(eraseStart, sectorSize);
             afterSectorErased?.Invoke(sectorAddress);
         }

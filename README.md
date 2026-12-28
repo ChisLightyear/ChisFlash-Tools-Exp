@@ -4,54 +4,52 @@ ChisFlash Water manages games, menus and saves on ChisFlash cartridges. Chis Mul
 
 ## Download
 
-**[Download ChisFlash Water Client 2.046 r50 for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r50/ChisFlash-Water-2.046-r50-Beta-win-x64.zip)**
+**[Download ChisFlash Water Client 2.046 r51 for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r51/ChisFlash-Water-2.046-r51-Beta-win-x64.zip)**
 
-**Android** · [ARM64 APK](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r50/ChisFlash-Water-2.046-r50-Beta-android-arm64.apk)
+**Android** · [ARM64 APK](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r51/ChisFlash-Water-2.046-r51-Beta-android-arm64.apk)
 
-**Windows** · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r50/ChisFlash-Water-2.046-r50-Beta-win-arm64.zip)
+**Windows** · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r51/ChisFlash-Water-2.046-r51-Beta-win-arm64.zip)
 
-**Linux** · [x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r50/ChisFlash-Water-2.046-r50-Beta-linux-x64.tar.gz) · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r50/ChisFlash-Water-2.046-r50-Beta-linux-arm64.tar.gz) · [ARM32 (ARMv7)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r50/ChisFlash-Water-2.046-r50-Beta-linux-arm.tar.gz)
+**Linux** · [x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r51/ChisFlash-Water-2.046-r51-Beta-linux-x64.tar.gz) · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r51/ChisFlash-Water-2.046-r51-Beta-linux-arm64.tar.gz) · [ARM32 (ARMv7)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r51/ChisFlash-Water-2.046-r51-Beta-linux-arm.tar.gz)
 
-**macOS** · [Intel](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r50/ChisFlash-Water-2.046-r50-Beta-osx-x64.tar.gz) · [Apple silicon](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r50/ChisFlash-Water-2.046-r50-Beta-osx-arm64.tar.gz)
+**macOS** · [Intel](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r51/ChisFlash-Water-2.046-r51-Beta-osx-x64.tar.gz) · [Apple silicon](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r51/ChisFlash-Water-2.046-r51-Beta-osx-arm64.tar.gz)
 
-[Release notes for r50](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r50) · [Android r49](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r49) · [Previous release (r48)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r48) · [Changelog](CHANGELOG.txt)
+[Release notes for r51](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r51) · [Previous release (r50)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r50) · [Android r49](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r49) · [Changelog](CHANGELOG.txt)
 
 [Download the English GBA game index (CSV)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/raw/refs/heads/main/docs/gba-game-index.csv) — look up games by four-character code, title and version.
 
 ## Latest update
 
-**Water Client 2.046 r50 · December 28, 2026**
+**Water Client 2.046 r51 · December 28, 2026**
 
-- **Dynamic online GBA menu sync across all 8 platforms**:
-  - Restored startup automatic menu sync on Windows, Linux, macOS and Android (previously missing on the Avalonia desktop and Android clients), with **Automatically Sync Menus** toggles and current-version display (`Resources` menu on desktop, `Settings` tab on Android).
-  - Upgraded `GbaMenuSync` to a dynamic catalog (`menu-cache/catalog.json`, compatible with legacy `active-release.txt`): discovers and downloads any valid `.gba` menu asset published on `ChisLightyear/ChisFlash-Multicart-Menus` per file, supports hotfix releases, deduplicates legacy aliases, ignores non-menu assets, self-heals missing files, and lists newly synced menus (such as `nacOS`, `Nindows 95`, `Nindows XP`) automatically in the menu picker.
-- **English-default bundled NS menus & language preservation**:
-  - Restored bundled `menu_NS.gba` and `menu_NSLite.gba` to `v2026.11.30-r6` (fixes the r45/r48 regression that reverted to the Chinese-default R4 build) and packaged `Assets/menu-version.txt` in all desktop and Android releases.
-  - Preserved NS menu settings (`SettingsMagic = 0x53`, `SettingsFlags`) in the KUMA status sector across all cartridge write/rebuild paths, and initialized unset NS / NS Lite carts to match the client UI language.
-- **Android parity & native USB MTP**:
-  - Merged modular cartridge capability alignment, native USB MTP management for WaterLink Chimera (`UsbBulkMtpClient` / `AndroidUsbMtpManager`), and UI smoothness polish.
-- **All-platform auto-update retained (r48+)**:
-  - Windows `.zip`, Linux/macOS `.tar.gz` (in-place replacement, `0755` executable restore, `config.ini` preserved), and Android `.apk` (`FileProvider` same-key upgrade) all continue to match `ChisFlash-Water-*-Beta-<rid>.*`.
+- **Generic GBA FLASH 1M → SRAM save patching**:
+  - Added static Thumb/JEDEC control-flow analysis (`GbaGenericFlashSramPatchService`) to patch homebrew/hack FLASH 1M ROMs (such as *Diablo*) without relying on hardcoded game lists, with dominance-checked bank-switch rewrites preventing blank-cart/empty-save corruption.
+- **Unified transfer metrics, logs & real-cartridge fixes**:
+  - Extracted `TransferMetricsTracker` to separate protocol bytes, phase progress bytes, image range, and actual NOR programmed bytes (excluding skipped `0xFF` sectors); restored per-sector erase/write logs and fixed post-burn rescan overwriting erase/write speed summaries.
+  - Enabled direct linear GBA addressing for 32 MiB single, 1.0V, and official GBA carts; restored Bank 0 after 128 KiB flashcart FLASH save transfers; fixed progress stalls on `CHM1`/multicart ROM exports, single-sector writes, `clear-head`, and menu archive save transfers.
+- **Android progress & wake-lock polish**:
+  - Added percentage and adaptive byte units (`B` / `KiB` / `MiB`) to the progress banner; extended foreground keep-alive through 1.2L haptic sync, post-burn rescan, and large ROM exports; added explicit rescanning state; and reset timers after confirmation/size dialogs and cache copies.
+- **All-platform auto-update & dynamic menu sync retained (r48–r50)**:
+  - All 8 platforms keep startup dynamic GBA menu catalog sync (`ChisFlash-Multicart-Menus`), English-default bundled NS menus with KUMA language preservation, Android native USB MTP, and in-place auto-updates.
 
-The desktop client passed **1,131 offline checks** (including dynamic multi-menu sync, status-sector language preservation, i18n parity, zero hardcoded CJK scan, 8-platform update matching, and `.zip`/`.tar.gz` extraction & path-traversal tests). Real-hardware verification of in-app upgrades, Android OTG, and Raspberry Pi OS (`linux-arm` / `linux-arm64`) is still pending.
+The desktop client passed **1,228 offline checks** and real-hardware regression tests on GBA 32 MiB single (`MX29GL256E/F`), GBC 32 MiB `MBCX · RTC`, GBA 32 MiB `S29GL256S` 1.0V virtual 128 KiB FLASH, and 128 MiB `S29GL01GS` `CHM1` fragment-managed multicart cartridges. Android Release built with 0 warnings / 0 errors (on-device Android OTG and Raspberry Pi OS verification pending).
 
 Download the package for your system and extract the entire folder. On Windows, run `ChisFlash.Desktop.exe`. On Linux, run `./ChisFlash.Desktop`. On macOS, open `ChisFlash Water.app` (unsigned / not notarized). On Android, install the `.apk` (Android 8.0+ / API 26+, ARM64).
 
 <details>
 <summary>中文</summary>
 
-- **全 8 平台恢复并升级动态在线 GBA 菜单同步**：
-  - 恢复 Windows / Linux / macOS / Android 启动自动同步 GBA 菜单，并补齐自动同步开关与当前版本显示（桌面端位于「资源」菜单，Android 端位于「设置」页）。
-  - 将 `GbaMenuSync` 升级为动态全量目录同步（`menu-cache/catalog.json`，兼容旧版 `active-release.txt`）：按文件拉取 `ChisLightyear/ChisFlash-Multicart-Menus` 发布的全部有效 `.gba` 菜单，支持热修增量发布、历史别名去重、忽略非菜单附件与单文件缺失自愈，新发布的菜单（如 `nacOS`、`Nindows 95`、`Nindows XP`）会自动出现在菜单选择器中。
-- **随包 NS 菜单恢复英文默认版并保留语言设置**：
-  - 将随包 `menu_NS.gba` / `menu_NSLite.gba` 恢复至 `v2026.11.30-r6`（修复 r45/r48 误回退到中文默认旧 R4 的问题），并在全平台发布包中补齐 `Assets/menu-version.txt`。
-  - 全写卡路径保留 KUMA 状态扇区中的 NS 菜单设置（`SettingsMagic = 0x53`、`SettingsFlags`），新卡/未设置时按当前上位机界面语言自动初始化。
-- **Android 积木化能力对齐与原生 USB MTP**：
-  - 合入水线 Chimera 原生 USB MTP 直管（`UsbBulkMtpClient` / `AndroidUsbMtpManager`）、模块化卡带能力对齐及界面流畅度优化。
-- **全平台自动更新完整保留（r48 起）**：
-  - Windows `.zip`、Linux/macOS `.tar.gz`（原地替换、恢复 `0755` 权限、保留 `config.ini`）与 Android `.apk`（同密钥 `FileProvider` 覆盖升级）均继续匹配 `ChisFlash-Water-*-Beta-<rid>.*`。
+- **通用 GBA FLASH 1M → SRAM 存档补丁升级**：
+  - 新增基于静态 Thumb/JEDEC 控制流分析的通用补丁引擎（`GbaGenericFlashSramPatchService`），无需硬编码游戏库即可泛用支持 `Diablo` 等自制/改版 ROM；补齐切页改写支配性检查，消除空卡/无存档路径误写 Bank 1 或非法地址的问题。
+- **统一传输统计、烧录日志与实卡专项修复**：
+  - 抽取 `TransferMetricsTracker` 状态机，严格区分协议字节、阶段逻辑字节、镜像范围与实际写入 NOR 字节（不含跳空 `0xFF`）；补齐分段擦除/写入日志，修复烧录后自动重扫顶掉速率汇总与底部速率口径误差。
+  - 32 MiB 单卡 / 1.0V / 正版 GBA 启用直连线性寻址；烧录卡 128 KiB FLASH 存档读写结束自动切回 Bank 0；修复 `CHM1`/合卡分桶导出、单扇区/存档槽写入、`clear-head` 卡 `0%` 跳 `100%`（或台阶跳 `50%`），并补齐菜单存档槽导出与芯片 SRAM 读写的完整进度生命周期。
+- **Android 端进度与防息屏体验优化**：
+  - 进度详情栏补齐百分比数字与自适应字节单位（`B` / `KiB` / `MiB`）；前台防息屏保活完整覆盖烧录、1.2L 震动库同步、自动重扫及大 ROM 导出；重扫期间显式切为「正在重扫」；修正弹窗选长度/确认与缓存复制后的计时起点。
+- **完整保留 r48–r50 全部既有功能**：
+  - 全 8 平台继续保留动态在线 GBA 菜单同步（`ChisFlash-Multicart-Menus`）、随包英文默认 NS 菜单与 KUMA 语言保留、Android 原生 USB MTP 与应用内原地自动更新。
 
-桌面版通过 **1,131 项离线检查**。各平台在线原地升级、Android OTG 实卡与树莓派真机（`linux-arm` / `linux-arm64`）仍待实测验证。
+桌面版通过 **1,228 项离线检查**，并在实机完成 GBA 32 MiB 单卡（`MX29GL256E/F`）、GBC 32 MiB `MBCX · RTC` 单卡、GBA 32 MiB `S29GL256S` 1.0V 虚拟 128 KiB FLASH 卡与 128 MiB `S29GL01GS` `CHM1` 碎片管理合卡的全链路回归测试；Android Release 构建 0 警告 0 错误（Android OTG 真机与树莓派仍待实测）。
 
 请按系统选择对应安装包。Windows 运行 `ChisFlash.Desktop.exe`，Linux 运行 `./ChisFlash.Desktop`，macOS 打开 `ChisFlash Water.app`（未签名/公证），Android 侧载安装 `.apk`（Android 8.0+ / API 26+，ARM64）。
 
@@ -60,6 +58,7 @@ Download the package for your system and extract the entire folder. On Windows, 
 <details>
 <summary>Previous versions / 历史版本</summary>
 
+- [v2.046-r50](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r50)
 - [v2.046-r49 (Android)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r49)
 - [v2.046-r48](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r48)
 - [v2.046-r47](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r47)

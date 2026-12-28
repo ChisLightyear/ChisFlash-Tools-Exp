@@ -16,7 +16,15 @@ internal sealed class StepProgress<T>(Action<T> report) : IProgress<T>
 internal sealed partial class Form1
 {
     private IProgress<FcProgress> MixProgress => new StepProgress<FcProgress>(p =>
-        Progress(new(p.Message, p.Percent, transferred, timer.Elapsed)));
+    {
+        if (!string.IsNullOrWhiteSpace(p.Message) &&
+            !string.Equals(p.Message, lastMixLoggedMessage, StringComparison.Ordinal))
+        {
+            lastMixLoggedMessage = p.Message;
+            AppendLog(p.Message);
+        }
+        Progress(new(p.Message, p.Percent, Metrics.TransferredBytes, Metrics.Elapsed, null, Metrics.OperationId));
+    });
 
     internal void Import(IReadOnlyList<string> paths, int? replace = null)
     {
@@ -295,7 +303,7 @@ internal sealed partial class Form1
                 request = CreateGbaConversionRequest(layout, Profile, menuPath, output, assignedGames);
             }
             var result = builder.Build(request, new StepProgress<BuildProgressInfo>(p =>
-                Progress(new(p.Message, p.Percent, transferred, timer.Elapsed))), token, T);
+                Progress(new(p.Message, p.Percent, Metrics.TransferredBytes, Metrics.Elapsed, null, Metrics.OperationId))), token, T);
             if (result.SkippedTitles.Count > 0)
                 throw new InvalidDataException(ShellText("空间不足，未能放入全部游戏。", "Not all games fit on this cartridge."));
             byte[] image = File.ReadAllBytes(result.OutputPath);

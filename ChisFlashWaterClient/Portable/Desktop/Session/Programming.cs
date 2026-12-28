@@ -188,7 +188,10 @@ internal sealed partial class Form1
         uint[] sectors = clear ? PendingGbaWorkspaceEraseSectors(scan) : [GbaWorkspaceClearPlan.PlanHeadErase(scan).Address];
         using var protocol = new WaterDeviceProtocol(RequirePort(), ReportTransferredBytes) { TransferCancellation = token };
         OpenProgrammerProtocol(protocol, kind);
-        EraseGbaWorkspaceSectors(protocol, kind, scan, sectors, UseDirectGbaWorkspaceErase(scan, Profile), token, markFirstSector: !clear);
+        EraseGbaWorkspaceSectors(protocol, kind, scan, sectors, UseDirectGbaWorkspaceErase(scan, Profile), token,
+            operationTitle: clear ? null : ShellText("清除启动头", "Clear boot header"),
+            markFirstSector: !clear);
+        CompleteGbaRomProgress(protocol);
         return clear ? GbaWorkspaceClearPlan.BuildClearedScanResult(scan) : GbaWorkspaceClearPlan.BuildHeadRemovedScan(scan);
     }
 
@@ -232,7 +235,8 @@ internal sealed partial class Form1
     private void WriteLegacyImage(WaterDeviceProtocol protocol, byte[] image, WaterCartScanResult scan, CancellationToken token)
     {
         var clear = PendingGbaWorkspaceEraseSectors(scan, [new WaterNorWriteSegment { Data = image }]);
-        int written = 0;
+        int sectorSize = ResolveGbaPpbSectorSizeBytes(scan);
+        string label = workspaceRows.Count == 1 ? GetWorkspaceRowDisplayTitle(workspaceRows[0]) : "GBA ROM";
         void WriteWord(uint address, ushort word)
         {
             bool ok = Profile == BurnProfileMode.ChisFlash10
@@ -250,20 +254,17 @@ internal sealed partial class Form1
         {
             if (!protocol.TryProgramRom(address, data, buffer, Timeout.Infinite)) throw new IOException(protocol.DescribeLastAckFailure());
         }
-        var timing = LegacyGbaRomWriter.Write(image, WriteWord, Read, Write, Thread.Sleep,
-            (current, _, step) =>
-            {
-                if (step != "write") return;
-                AdvanceMeasuredProgress(current - written, 1);
-                written = current;
-            }, token, beforeErase: clear.Length == 0 ? null : () =>
+        WriteLegacyGbaRomWithLogs(
+            image,
+            label,
+            sectorSize,
+            WriteWord,
+            Read,
+            Write,
+            token,
+            beforeErase: clear.Length == 0 ? null : () =>
                 EraseGbaWorkspaceSectors(protocol, ProgrammerKind.BeggarLegacy, scan, clear, UseDirectGbaWorkspaceErase(scan, Profile), token),
-            startSectorErase: StartLandscapeErase,
-            finishSectorErase: FinishLegacyRomSectorErase,
-            beginErase: count => BeginMeasuredProgressPhase(count, true, ShellText("擦除", "Erase")),
-            beginProgram: () => BeginMeasuredProgressPhase((image.Length + 4095) / 4096, false, ShellText("写入", "Program")),
-            writeLayout: (scan.Geometry.DeviceSizeBytes, ResolveGbaPpbSectorSizeBytes(scan), scan.Geometry.BufferWriteBytes));
-        CompleteLegacyGbaRomProgress(image.Length, timing);
+            writeLayout: (scan.Geometry.DeviceSizeBytes, sectorSize, scan.Geometry.BufferWriteBytes));
     }
 
     internal void Maintain(Maintenance task, CancellationToken token)

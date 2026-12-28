@@ -64,28 +64,36 @@ public partial class Form1
             foreach (var (address, size) in range)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                long eraseStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 erase(address, size);
+                protocol.RomTiming.FinishErase(eraseStart);
             }
         }
 
         void WriteDirectory((int Address, byte[] Data) target, IReadOnlyList<(int Offset, int Size)> range)
         {
             Erase(range);
+            long writeStart = System.Diagnostics.Stopwatch.GetTimestamp();
             for (int offset = 512; offset < target.Data.Length; offset += 256)
                 physical.Program(target.Address + offset, target.Data.AsSpan(offset, 256), pageBytes, cancellationToken);
             physical.Program(target.Address, target.Data.AsSpan(0, 512), pageBytes, cancellationToken);
             physical.Program(target.Address + VfhramDirectory.CommitOffset, [VfhramDirectory.Committed], 0, cancellationToken);
+            protocol.RomTiming.FinishProgram(writeStart, target.Data.Length, target.Data.Length);
         }
         BeginIndeterminateProgress("VFHRAM", "写入 VFHRAM 映射游戏…");
         if (baseline is { } start) WriteDirectory(start, initialSectors);
         foreach (var region in writes) Erase(region.Sectors);
         foreach (var region in writes)
+        {
+            long writeStart = System.Diagnostics.Stopwatch.GetTimestamp();
             physical.Program(region.Address, region.Rom.AsSpan(region.Offset, region.Length), pageBytes, cancellationToken);
+            protocol.RomTiming.FinishProgram(writeStart, region.Length, region.Length);
+        }
         WriteDirectory(commit, commitSectors);
 
         scan.VfhramDirectory = VfhramDirectory.CommittedCopy(commit.Data, commit.Address);
         WaterCartScanner.PopulateVfhramEntries(scan);
-        CompleteMeasuredProgress("VFHRAM");
+        CompleteGbaRomProgress(protocol);
         return scan;
     }
 }

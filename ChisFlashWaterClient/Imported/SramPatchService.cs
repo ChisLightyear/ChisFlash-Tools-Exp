@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using ChisFlashWaterClient.Services;
 
 namespace GbaMultiMenuBuilder.Services;
 
@@ -54,7 +55,7 @@ public sealed class SramPatchService
 
         if (!TryFindPatchSet(romData, out var patchSet, out var identifier))
         {
-            return new SramPatchResult(romData, false, null);
+            return GbaGenericFlashSramPatchService.TryApply(romData);
         }
 
         var patchedData = (byte[])romData.Clone();
@@ -75,7 +76,8 @@ public sealed class SramPatchService
                 ? WarsCollectionDriver : null;
 
         return DetectFlash1MDriver(romData) ??
-            (TryFindPatchSet(romData, out _, out var identifier) ? identifier : null);
+            (TryFindPatchSet(romData, out _, out var identifier) ? identifier : null) ??
+            GbaGenericFlashSramPatchService.DetectPatchTarget(romData);
     }
 
     internal static string? DetectFlash1MDriver(ReadOnlySpan<byte> romData) =>
@@ -105,7 +107,7 @@ public sealed class SramPatchService
             return identifier;
         }
 
-        return null;
+        return GbaGenericFlashSramPatchService.DetectAppliedPatchTarget(romData);
     }
 
     internal static bool HasWarsCollectionLayout(ReadOnlySpan<byte> rom)

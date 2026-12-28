@@ -654,6 +654,8 @@ CheckCapacityOverflowDetection(window, args);
     ChdrCartridgeChecks.Run(Check, themePath);
     MtpCartridgeChecks.Run(Check, themePath, gba, FileAt("cover.png"));
     CheckOfficialCartridgesAndProtocols();
+    CheckGenericFlashSramPatching();
+    CheckBurnLoggingParity();
 
     Console.WriteLine($"PASS · {checks} 项桌面离线检查 · {Environment.OSVersion.Platform}");
 }
@@ -2197,6 +2199,664 @@ void CheckOfficialCartridgesAndProtocols()
           dynSession.Profile == ChisFlashWaterClient.Form1.BurnProfileMode.OfficialGbcMbc7 &&
           dynSession.Profiles().Count(p => OfficialCartridgeDetector.IsOfficialLegacyMode(p.ToString())) == 11,
         "自动识别正版 GBC MBC7 卡后应切换至 OfficialGbcMbc7 并展开 11 款正版 GB/GBC 选项。");
+}
+
+void CheckGenericFlashSramPatching()
+{
+    var patchSvc = new GbaMultiMenuBuilder.Services.SramPatchService();
+    static void PutU16(byte[] buf, int off, ushort v) => BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(off), v);
+    static void PutU32(byte[] buf, int off, uint v) => BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(off), v);
+    static ushort EncLdrPc(int pc, int rd, int targetWord)
+    {
+        int aligned = (pc + 4) & ~3;
+        int delta = targetWord - aligned;
+        if (delta < 0 || (delta & 3) != 0 || delta > 1020) throw new InvalidOperationException("LDR PC 越界");
+        return (ushort)(0x4800 | (rd << 8) | (delta >> 2));
+    }
+    static (ushort High, ushort Low) EncBl(int pc, int target)
+    {
+        int disp = (target - (pc + 4)) >> 1;
+        return ((ushort)(0xF000 | ((disp >> 11) & 0x7FF)), (ushort)(0xF800 | (disp & 0x7FF)));
+    }
+    byte[] MakeBaseRom(int size = 0x8000)
+    {
+        var r = new byte[size];
+        Asset("menu_NS.gba").AsSpan(0, 192).CopyTo(r);
+        return r;
+    }
+
+    // 1) 合成 Modern GCC t_flash_setup_info_v2 128K ROM
+    //    含 4 个表函数 + 叶子 SwitchFlashBank + 先读 0x0E000001 再读 0x0E000000 的 ReadFlashId (pop {r1}; bx r1 返回)
+    var gccRom = MakeBaseRom();
+    "FLASH1M_V103"u8.CopyTo(gccRom.AsSpan(0x4000));
+    int tblOff = 0x4020;
+    PutU32(gccRom, tblOff + 0, 0x08001001u);  // ProgramByte
+    PutU32(gccRom, tblOff + 4, 0x08001101u);  // ProgramSector
+    PutU32(gccRom, tblOff + 8, 0x08001201u);  // EraseChip
+    PutU32(gccRom, tblOff + 12, 0x08001301u); // EraseSector
+    PutU32(gccRom, tblOff + 16, 0x08001401u); // WaitFlashWrite
+    PutU32(gccRom, tblOff + 20, 0x08004060u); // lut
+    PutU32(gccRom, tblOff + 24, 0x20000u);    // flashSize = 128 KiB
+    PutU32(gccRom, tblOff + 28, 0x1000u);     // sectorSize = 4 KiB
+    gccRom[tblOff + 32] = 12;                 // shift
+    gccRom[tblOff + 33] = 0;                  // pad
+    PutU16(gccRom, tblOff + 34, 32);          // sectorCount
+    PutU16(gccRom, tblOff + 38, 0);           // pad
+    PutU16(gccRom, tblOff + 40, 1);           // ws0
+    PutU16(gccRom, tblOff + 42, 1);           // ws1
+    PutU16(gccRom, tblOff + 44, 0x09C2);      // Macronix 128K ID
+
+    // 4 个表函数（均含真实 LDR PC 引用成对 0x0E005555/0x0E002AAA）
+    foreach (int fn in new[] { 0x1000, 0x1100, 0x1200, 0x1300 })
+    {
+        int p55 = fn + 0x40, p2a = fn + 0x44;
+        PutU16(gccRom, fn + 0, EncLdrPc(fn + 0, 3, p55));
+        PutU16(gccRom, fn + 2, EncLdrPc(fn + 2, 2, p2a));
+        PutU16(gccRom, fn + 4, 0x4770); // bx lr
+        PutU32(gccRom, p55, 0x0E005555u);
+        PutU32(gccRom, p2a, 0x0E002AAAu);
+    }
+    PutU16(gccRom, 0x1400, 0x4770); // WaitFlashWrite: bx lr
+
+    // 叶子 SwitchFlashBank（紧跟 bx r3; 0x0000 后，无 push）
+    PutU16(gccRom, 0x14FC, 0x4718); // bx r3
+    PutU16(gccRom, 0x14FE, 0x0000);
+    int swFn = 0x1500, swP55 = 0x1520, swP2a = 0x1524;
+    PutU16(gccRom, swFn + 0x00, 0x22AA); // movs r2, #0xAA
+    PutU16(gccRom, swFn + 0x02, 0x2155); // movs r1, #0x55
+    PutU16(gccRom, swFn + 0x04, EncLdrPc(swFn + 0x04, 3, swP55));
+    PutU16(gccRom, swFn + 0x06, 0x701A); // strb r2, [r3]
+    PutU16(gccRom, swFn + 0x08, EncLdrPc(swFn + 0x08, 2, swP2a));
+    PutU16(gccRom, swFn + 0x0A, 0x7011); // strb r1, [r2]
+    PutU16(gccRom, swFn + 0x0C, 0x22B0); // movs r2, #0xB0
+    PutU16(gccRom, swFn + 0x0E, 0x701A); // strb r2, [r3]
+    PutU16(gccRom, swFn + 0x10, 0x23E0); // movs r3, #0xE0
+    PutU16(gccRom, swFn + 0x12, 0x051B); // lsls r3, r3, #20
+    PutU16(gccRom, swFn + 0x14, 0x7018); // strb r0, [r3]
+    PutU16(gccRom, swFn + 0x16, 0x4770); // bx lr
+    PutU32(gccRom, swP55, 0x0E005555u);
+    PutU32(gccRom, swP2a, 0x0E002AAAu);
+
+    // ReadFlashId（先 bl(0x0E000001) 再 bl(0x0E000000)，并以 pop {r1}; bx r1 返回）
+    int idFn = 0x1600, idP55 = 0x1640, idP2a = 0x1644, idE1 = 0x1648;
+    int c = idFn;
+    PutU16(gccRom, c, 0xB510); c += 2; // push {r4, lr}
+    PutU16(gccRom, c, 0x22AA); c += 2;
+    PutU16(gccRom, c, 0x2155); c += 2;
+    PutU16(gccRom, c, EncLdrPc(c, 3, idP55)); c += 2;
+    PutU16(gccRom, c, 0x701A); c += 2;
+    PutU16(gccRom, c, EncLdrPc(c, 2, idP2a)); c += 2;
+    PutU16(gccRom, c, 0x7011); c += 2;
+    PutU16(gccRom, c, 0x2290); c += 2;
+    PutU16(gccRom, c, 0x701A); c += 2;
+    PutU16(gccRom, c, EncLdrPc(c, 0, idE1)); c += 2; // r0 = 0x0E000001
+    int blDevPc = c;
+    var (bl1H, bl1L) = EncBl(c, 0x1700);
+    PutU16(gccRom, c, bl1H); c += 2;
+    PutU16(gccRom, c, bl1L); c += 2;
+    PutU16(gccRom, c, 0x0604); c += 2; // lsls r4, r0, #24
+    PutU16(gccRom, c, 0x20E0); c += 2; // movs r0, #0xE0
+    PutU16(gccRom, c, 0x0500); c += 2; // lsls r0, r0, #20 -> 0x0E000000
+    int blMfgPc = c;
+    var (bl2H, bl2L) = EncBl(c, 0x1700);
+    PutU16(gccRom, c, bl2H); c += 2;
+    PutU16(gccRom, c, bl2L); c += 2;
+    PutU16(gccRom, c, 0x22AA); c += 2;
+    PutU16(gccRom, c, 0x2155); c += 2;
+    PutU16(gccRom, c, 0x701A); c += 2;
+    PutU16(gccRom, c, 0x7011); c += 2;
+    PutU16(gccRom, c, 0x22F0); c += 2;
+    PutU16(gccRom, c, 0x701A); c += 2;
+    PutU16(gccRom, c, 0x701A); c += 2; // 双重复位 0xF0
+    PutU16(gccRom, c, 0xBC10); c += 2; // pop {r4}
+    PutU16(gccRom, c, 0xBC02); c += 2; // pop {r1}
+    PutU16(gccRom, c, 0x4708);         // bx r1
+    PutU32(gccRom, idP55, 0x0E005555u);
+    PutU32(gccRom, idP2a, 0x0E002AAAu);
+    PutU32(gccRom, idE1, 0x0E000001u);
+    PutU16(gccRom, 0x1700, 0x4770);
+
+    Check(patchSvc.DetectPatchTarget(gccRom) == "FLASH1M_V103", "Layer 1 合成 GCC 128K ROM 应识别为 FLASH1M_V103。");
+    var gccPatched = patchSvc.TryApply(gccRom);
+    Check(gccPatched.Patched && gccPatched.PatchSetName == "FLASH1M_V103", "Layer 1 合成 GCC 128K ROM 应成功应用补丁。");
+    Check(gccPatched.RomData.AsSpan(0x1000, 30).SequenceEqual(Convert.FromHexString("10B490242405030923700007000CE0231B051B185A540020207010BC7047")),
+        "Layer 1 ProgramByte 128K stub 不匹配。");
+    Check(gccPatched.RomData.AsSpan(0x1100, 44).SequenceEqual(Convert.FromHexString("10B490242405020922700007000CE0221205121810231B020878107001310132013BF9D10020207010BC7047")),
+        "Layer 1 ProgramSector 128K stub 不匹配。");
+    Check(gccPatched.RomData.AsSpan(0x1200, 42).SequenceEqual(Convert.FromHexString("10B49024240500232370E021090501221204FF2008700131013AFBD10133022BF2D10020207010BC7047")),
+        "Layer 1 EraseChip 128K stub 不匹配。");
+    Check(gccPatched.RomData.AsSpan(0x1300, 38).SequenceEqual(Convert.FromHexString("90231B05010919700007000CE0210905091810221202FF2008700131013AFBD1002018707047")),
+        "Layer 1 EraseSector 128K stub 不匹配。");
+    Check(gccPatched.RomData.AsSpan(swFn, 8).SequenceEqual(Convert.FromHexString("9021090508707047")),
+        "Layer 1 叶子 SwitchFlashBank 应替换为 8B 0x09000000 stub。");
+    Check(gccPatched.RomData.AsSpan(blDevPc, 4).SequenceEqual(new byte[] { 0x09, 0x20, 0xC0, 0x46 }),
+        "Layer 1 ReadFlashId 对 0x0E000001 的读取应改为 movs r0, #0x09; nop。");
+    Check(gccPatched.RomData.AsSpan(blMfgPc, 4).SequenceEqual(new byte[] { 0xC2, 0x20, 0xC0, 0x46 }),
+        "Layer 1 ReadFlashId 对 0x0E000000 的读取应改为 movs r0, #0xC2; nop。");
+    Check(patchSvc.DetectPatchTarget(gccPatched.RomData) is null, "Layer 1 补丁后应幂等（DetectPatchTarget == null）。");
+    Check(patchSvc.DetectAppliedPatchTarget(gccPatched.RomData) == "FLASH1M_V103", "Layer 1 补丁后应反向识别为 FLASH1M_V103。");
+    var gccSaveAfter = SaveTypeDetectorService.Detect(gccPatched.RomData);
+    Check(gccSaveAfter.Kind == DetectedSaveTypeKind.Sram && gccSaveAfter.IsSramPatched && gccSaveAfter.SizeBytes == 131072,
+        "Layer 1 补丁后存档探测应为已打补丁 Sram (131072)。");
+
+    // 2) 合成手写 JEDEC Flash1M ROM（无 FLASH 标签 + ARM-32 伪引用防线 + 穿插 ldr r5, [sp, #68] 与提前出错 b.n 分支）
+    var jedecRom = MakeBaseRom();
+    int jFn = 0x1000, jP55 = 0x1120, jP2a = 0x1124;
+    // 在常量池前方放置模拟 ARM-32 指令块，0xD5C 处 0xE92D4FF0 的低半字恰好指向 0x1120
+    PutU32(jedecRom, 0x0D54, 0xE1A00000u);
+    PutU32(jedecRom, 0x0D58, 0xE3A01001u);
+    PutU32(jedecRom, 0x0D5C, 0xE92D4FF0u);
+    PutU32(jedecRom, 0x0D60, 0xE24DD004u);
+
+    int jc = jFn;
+    PutU16(jedecRom, jc, 0xB5F0); jc += 2; // push {r4-r7, lr}
+    PutU16(jedecRom, jc, 0x20E0); jc += 2; // movs r0, #0xE0
+    PutU16(jedecRom, jc, 0x0500); jc += 2; // lsls r0, r0, #20 -> 0x0E000000
+    PutU16(jedecRom, jc, 0x9016); jc += 2; // str r0, [sp, #88]
+    // ReadId (AA/55/90 + ldrb [r0,#0] + ldrb [r0,#1] + AA/55/F0)
+    PutU16(jedecRom, jc, 0x25AA); jc += 2;
+    PutU16(jedecRom, jc, EncLdrPc(jc, 4, jP55)); jc += 2;
+    PutU16(jedecRom, jc, 0x7025); jc += 2;
+    PutU16(jedecRom, jc, 0x2655); jc += 2; // movs r6, #0x55
+    PutU16(jedecRom, jc, EncLdrPc(jc, 2, jP2a)); jc += 2; // r2 = 0x0E002AAA
+    PutU16(jedecRom, jc, 0x7016); jc += 2; // strb r6, [r2]
+    PutU16(jedecRom, jc, 0x2190); jc += 2;
+    PutU16(jedecRom, jc, 0x7021); jc += 2;
+    PutU16(jedecRom, jc, 0x7801); jc += 2; // ldrb r1, [r0, #0]
+    PutU16(jedecRom, jc, 0x7840); jc += 2; // ldrb r0, [r0, #1]
+    PutU16(jedecRom, jc, 0x7025); jc += 2; // F0 reset seq
+    PutU16(jedecRom, jc, 0x7016); jc += 2;
+    PutU16(jedecRom, jc, 0x21F0); jc += 2;
+    PutU16(jedecRom, jc, 0x7021); jc += 2;
+    // SwitchBank (方案 4d：movs r7, #0xB0 -> ldr r7, [pc] 改写 jP55 为 0x09000000)
+    PutU16(jedecRom, jc, 0x7025); jc += 2; // AA
+    PutU16(jedecRom, jc, 0x7016); jc += 2; // 55
+    PutU16(jedecRom, jc, 0x27B0); jc += 2; // movs r7, #0xB0
+    PutU16(jedecRom, jc, 0x7027); jc += 2; // strb r7, [r4]
+    PutU16(jedecRom, jc, 0x9816); jc += 2; // ldr r0, [sp, #88]
+    PutU16(jedecRom, jc, 0x2101); jc += 2; // movs r1, #1
+    PutU16(jedecRom, jc, 0x7001); jc += 2; // strb r1, [r0]
+    // SectorErase（含穿插 ldr r5, [sp, #68] + 轮询循环 + 提前出错 b.n 分支 + movs r1, r5 活跃读取）
+    int seStart = jc;
+    PutU16(jedecRom, jc, 0x2380); jc += 2; // movs r3, #0x80
+    PutU16(jedecRom, jc, 0x2000); jc += 2; // movs r0, #0 (offset)
+    PutU16(jedecRom, jc, 0x2130); jc += 2; // movs r1, #0x30
+    PutU16(jedecRom, jc, 0x7025); jc += 2; // AA
+    PutU16(jedecRom, jc, 0x7016); jc += 2; // 55
+    PutU16(jedecRom, jc, 0x7023); jc += 2; // 80
+    PutU16(jedecRom, jc, 0x7025); jc += 2; // AA
+    PutU16(jedecRom, jc, 0x9D11); jc += 2; // ldr r5, [sp, #68] (必须在 postIns 中保留！)
+    PutU16(jedecRom, jc, 0x7016); jc += 2; // 55
+    PutU16(jedecRom, jc, 0x9B16); jc += 2; // ldr r3, [sp, #88] (baseReg -> preIns)
+    PutU16(jedecRom, jc, 0x5419); jc += 2; // strb r1, [r3, r0] (0x30)
+    PutU16(jedecRom, jc, 0x2710); jc += 2; // movs r7, #16 (避免覆盖 r4=0x0E005555)
+    int pollPc = jc;
+    PutU16(jedecRom, jc, 0x5C19); jc += 2; // ldrb r1, [r3, r0] (不覆盖 r6=0x55)
+    PutU16(jedecRom, jc, 0x29FF); jc += 2; // cmp r1, #0xFF
+    PutU16(jedecRom, jc, 0xD002); jc += 2; // beq +2 (to seEnd)
+    PutU16(jedecRom, jc, 0x3F01); jc += 2; // subs r7, #1
+    PutU16(jedecRom, jc, (ushort)(0xD100 | (((pollPc - (jc + 4)) >> 1) & 0xFF))); jc += 2; // bne pollPc
+    PutU16(jedecRom, jc, 0xE003); jc += 2; // b.n err
+    int seEnd = jc;
+    // 提前出错无条件分支 + 之后的 r5 活跃读取
+    PutU16(jedecRom, jc, 0x2800); jc += 2; // cmp r0, #0
+    PutU16(jedecRom, jc, 0xD100); jc += 2; // bne +0
+    PutU16(jedecRom, jc, 0xE000); jc += 2; // b.n err
+    PutU16(jedecRom, jc, 0x0029); jc += 2; // movs r1, r5 (活跃读取 r5！)
+    // err: ProgramByte (AA/55/A0)
+    PutU16(jedecRom, jc, 0x25AA); jc += 2; // 重新装载 AA（r5 之前被 ldr r5, [sp, #68] 覆盖）
+    PutU16(jedecRom, jc, 0x7025); jc += 2;
+    PutU16(jedecRom, jc, 0x7016); jc += 2;
+    PutU16(jedecRom, jc, 0x21A0); jc += 2;
+    PutU16(jedecRom, jc, 0x7021); jc += 2;
+    PutU16(jedecRom, jc, 0xBCF0); jc += 2;
+    PutU16(jedecRom, jc, 0xBC02); jc += 2;
+    PutU16(jedecRom, jc, 0x4708);         // bx r1
+    PutU32(jedecRom, jP55, 0x0E005555u);
+    PutU32(jedecRom, jP2a, 0x0E002AAAu);
+
+    var jSaveBefore = SaveTypeDetectorService.Detect(jedecRom);
+    Check(jSaveBefore.Kind == DetectedSaveTypeKind.Flash1M && jSaveBefore.SizeBytes == 131072,
+        "无标签手写 JEDEC Flash1M ROM 应识别为 Flash1M (131072)。");
+    var jPatched = patchSvc.TryApply(jedecRom);
+    Check(jPatched.Patched && jPatched.PatchSetName == "FLASH1M_V103",
+        "无标签手写 JEDEC Flash1M ROM（含 ARM-32 伪引用）应成功补丁。");
+    Check(BinaryPrimitives.ReadUInt32LittleEndian(jPatched.RomData.AsSpan(jP55)) == 0x09000000u,
+        "Layer 2 换页常量池应改写为 0x09000000。");
+    bool has4kFill = false, hasSavedR5 = false;
+    for (int p = seStart; p + 2 <= seEnd; p += 2)
+    {
+        if (BinaryPrimitives.ReadUInt16LittleEndian(jPatched.RomData.AsSpan(p)) == 0x9D11) hasSavedR5 = true;
+        if (p + 14 <= seEnd && BinaryPrimitives.ReadUInt16LittleEndian(jPatched.RomData.AsSpan(p + 12)) == 0xD1FB) has4kFill = true;
+    }
+    Check(has4kFill && hasSavedR5, "Layer 2 SectorErase 应嵌入 4 KiB 0xFF 填充循环并保留活跃 ldr r5, [sp, #68]。");
+    Check(patchSvc.DetectPatchTarget(jPatched.RomData) is null, "Layer 2 补丁后应幂等（DetectPatchTarget == null）。");
+
+    var jTagged = (byte[])jPatched.RomData.Clone();
+    "FLASH1M_V103"u8.CopyTo(jTagged.AsSpan(0xC0));
+    Check(patchSvc.DetectAppliedPatchTarget(jTagged) == "FLASH1M_V103", "带标签 Layer 2 补丁后应反向识别。");
+    var jTaggedSave = SaveTypeDetectorService.Detect(jTagged);
+    Check(jTaggedSave.Kind == DetectedSaveTypeKind.Sram && jTaggedSave.IsSramPatched && jTaggedSave.SizeBytes == 131072,
+        "带标签 Layer 2 补丁后存档探测应为已打补丁 Sram (131072)。");
+
+    // 3) 合成 EZ4 已打补丁负样本（含 0x00004A59 "JY" 魔数且 EraseChip 立即返回 0）
+    var ez4Rom = (byte[])gccRom.Clone();
+    PutU16(ez4Rom, 0x1200, 0x2000); // movs r0, #0
+    PutU16(ez4Rom, 0x1202, 0x4770); // bx lr
+    PutU32(ez4Rom, 0x1048, 0x00004A59u); // EZ4 "JY" 魔数
+    Check(patchSvc.DetectPatchTarget(ez4Rom) is null && !patchSvc.TryApply(ez4Rom).Patched,
+        "EZ4 已打补丁负样本必须零误报、零改写。");
+
+    // 4) 支配性防线 A：分支跳过 [sp, #slot] 的 ldr rBase（复现 Diablo blank_check）
+    //    禁止改写被跳过的 ldr r0, [sp, #8]；应改用支配 storePc 的 rCmd（如 r3）并将对应池字改写为 0x09000000。
+    var domBlankRom = new byte[0x2000];
+    int dbFn = 0x1000, dbP2a = 0x1080, dbP55 = 0x1084;
+    int dbC = dbFn;
+    PutU16(domBlankRom, dbC, 0xB5F0); dbC += 2; // push {r4-r7, lr}
+    PutU16(domBlankRom, dbC, 0x2007); dbC += 2; // movs r0, #7
+    PutU16(domBlankRom, dbC, 0x0640); dbC += 2; // lsls r0, r0, #25 -> 0x0E000000
+    PutU16(domBlankRom, dbC, 0x9002); dbC += 2; // str r0, [sp, #8]
+    PutU16(domBlankRom, dbC, EncLdrPc(dbC, 3, dbP2a)); dbC += 2; // r3 = 0x0E002AAA
+    PutU16(domBlankRom, dbC, EncLdrPc(dbC, 2, dbP55)); dbC += 2; // r2 = 0x0E005555
+    PutU16(domBlankRom, dbC, 0x25AA); dbC += 2; // movs r5, #0xAA
+    PutU16(domBlankRom, dbC, 0x2755); dbC += 2; // movs r7, #0x55
+    PutU16(domBlankRom, dbC, 0x26B0); dbC += 2; // movs r6, #0xB0
+    PutU16(domBlankRom, dbC, 0x2400); dbC += 2; // movs r4, #0
+    // 第一次 SwitchBank（保证函数被识别为 128K，并带 ProgramByte 满足 requireWriteOps）
+    PutU16(domBlankRom, dbC, 0x7015); dbC += 2; // strb r5, [r2] (AA)
+    PutU16(domBlankRom, dbC, 0x701F); dbC += 2; // strb r7, [r3] (55)
+    PutU16(domBlankRom, dbC, 0x7016); dbC += 2; // strb r6, [r2] (B0)
+    PutU16(domBlankRom, dbC, 0x7004); dbC += 2; // strb r4, [r0] (bank 0)
+    // 条件分支：空卡路径直接跳过脏盘的 ldr r0, [sp, #8]！
+    PutU16(domBlankRom, dbC, 0x2C00); dbC += 2; // cmp r4, #0
+    int dbSkipBranch = dbC;
+    PutU16(domBlankRom, dbC, 0xD000); dbC += 2; // beq dbMerge（跳过 ldr r0, [sp, #8]）
+    int dbSkippedLdr = dbC;
+    PutU16(domBlankRom, dbC, 0x9802); dbC += 2; // ldr r0, [sp, #8]（绝不能被改写！）
+    int dbMerge = dbC;
+    domBlankRom[dbSkipBranch] = (byte)(((dbMerge - (dbSkipBranch + 4)) >> 1) & 0xFF);
+    PutU16(domBlankRom, dbC, 0x7015); dbC += 2; // strb r5, [r2] (AA)
+    PutU16(domBlankRom, dbC, 0x701F); dbC += 2; // strb r7, [r3] (55)
+    PutU16(domBlankRom, dbC, 0x7016); dbC += 2; // strb r6, [r2] (B0)
+    int dbStore = dbC;
+    PutU16(domBlankRom, dbC, 0x7004); dbC += 2; // strb r4, [r0] (bank 0)
+    // 补一条 ProgramByte 事务满足 Layer 2 无表模式 requireWriteOps
+    PutU16(domBlankRom, dbC, 0x7015); dbC += 2;
+    PutU16(domBlankRom, dbC, 0x701F); dbC += 2;
+    PutU16(domBlankRom, dbC, 0x21A0); dbC += 2;
+    PutU16(domBlankRom, dbC, 0x7011); dbC += 2;
+    PutU16(domBlankRom, dbC, 0x7004); dbC += 2;
+    // 补一条芯片擦除序列满足 requireWriteOps
+    PutU16(domBlankRom, dbC, 0x7015); dbC += 2;
+    PutU16(domBlankRom, dbC, 0x701F); dbC += 2;
+    PutU16(domBlankRom, dbC, 0x2180); dbC += 2;
+    PutU16(domBlankRom, dbC, 0x7011); dbC += 2;
+    PutU16(domBlankRom, dbC, 0x7015); dbC += 2;
+    PutU16(domBlankRom, dbC, 0x701F); dbC += 2;
+    PutU16(domBlankRom, dbC, 0x2110); dbC += 2;
+    PutU16(domBlankRom, dbC, 0x7011); dbC += 2;
+    PutU16(domBlankRom, dbC, 0xBCF0); dbC += 2;
+    PutU16(domBlankRom, dbC, 0xBC02); dbC += 2;
+    PutU16(domBlankRom, dbC, 0x4708);
+    PutU32(domBlankRom, dbP2a, 0x0E002AAAu);
+    PutU32(domBlankRom, dbP55, 0x0E005555u);
+    var dbPatched = patchSvc.TryApply(domBlankRom);
+    Check(dbPatched.Patched, "支配性防线 A 合成样本应成功补丁。");
+    Check(BinaryPrimitives.ReadUInt16LittleEndian(dbPatched.RomData.AsSpan(dbSkippedLdr)) == 0x9802,
+        "分支跳过的 ldr r0, [sp, #8] 不得被改写为 ldr r0, =0x09000000。");
+    ushort dbStoreAfter = BinaryPrimitives.ReadUInt16LittleEndian(dbPatched.RomData.AsSpan(dbStore));
+    Check((dbStoreAfter & 0xF800) == 0x7000 && ((dbStoreAfter >> 3) & 7) is 2 or 3,
+        $"支配性防线 A storePc 应改用支配它的 r2/r3，实际=0x{dbStoreAfter:X4}。");
+    int dbRewrittenPool = ((dbStoreAfter >> 3) & 7) == 2 ? dbP55 : dbP2a;
+    Check(BinaryPrimitives.ReadUInt32LittleEndian(dbPatched.RomData.AsSpan(dbRewrittenPool)) == 0x09000000u,
+        "支配性防线 A 对应的常量池字应改写为 0x09000000。");
+
+    // 5) 支配性防线 B：条件分支跳过第二次 SwitchBank 的全部命令加载直达 storePc（复现 Diablo read_save 的 bmi -> storePc）
+    //    storePc 必须复用支配双路径的前置 rB0（r7 = 0x09000000），禁止改用被跳过的第二组 rCmd（r1）。
+    var domReadRom = new byte[0x2000];
+    int drFn = 0x1000, drP55 = 0x1080, drP2a = 0x1084;
+    int drC = drFn;
+    PutU16(domReadRom, drC, 0xB5F0); drC += 2; // push {r4-r7, lr}
+    PutU16(domReadRom, drC, EncLdrPc(drC, 0, drP55)); drC += 2; // r0 = 0x0E005555
+    PutU16(domReadRom, drC, 0x22AA); drC += 2; // movs r2, #0xAA
+    PutU16(domReadRom, drC, 0x7002); drC += 2; // strb r2, [r0] (AA)
+    PutU16(domReadRom, drC, EncLdrPc(drC, 2, drP2a)); drC += 2; // r2 = 0x0E002AAA
+    PutU16(domReadRom, drC, 0x2355); drC += 2; // movs r3, #0x55
+    PutU16(domReadRom, drC, 0x7013); drC += 2; // strb r3, [r2] (55)
+    int drB0Def = drC;
+    PutU16(domReadRom, drC, 0x27B0); drC += 2; // movs r7, #0xB0 -> 应改为 ldr r7, =0x09000000！
+    PutU16(domReadRom, drC, 0x7007); drC += 2; // strb r7, [r0] (B0)
+    PutU16(domReadRom, drC, 0x2007); drC += 2; // movs r0, #7
+    PutU16(domReadRom, drC, 0x0643); drC += 2; // lsls r3, r0, #25 -> 0x0E000000
+    PutU16(domReadRom, drC, 0x2200); drC += 2; // movs r2, #0
+    PutU16(domReadRom, drC, 0x2900); drC += 2; // cmp r1, #0
+    int drBmi = drC;
+    PutU16(domReadRom, drC, 0xD400); drC += 2; // bmi drStore2（跳过第二组命令！）
+    PutU16(domReadRom, drC, 0x7019); drC += 2; // strb r1, [r3] (切到 r1 bank)
+    // 第二组 SwitchBank（被 bmi 跳过）
+    PutU16(domReadRom, drC, EncLdrPc(drC, 0, drP55)); drC += 2; // r0 = 0x0E005555
+    PutU16(domReadRom, drC, 0x24AA); drC += 2;
+    PutU16(domReadRom, drC, 0x7004); drC += 2; // AA
+    PutU16(domReadRom, drC, EncLdrPc(drC, 1, drP2a)); drC += 2; // r1 = 0x0E002AAA（被跳过，禁止用于 drStore2！）
+    PutU16(domReadRom, drC, 0x2455); drC += 2;
+    PutU16(domReadRom, drC, 0x700C); drC += 2; // 55
+    PutU16(domReadRom, drC, 0x7007); drC += 2; // strb r7, [r0] (B0)
+    int drStore2 = drC;
+    domReadRom[drBmi] = (byte)(((drStore2 - (drBmi + 4)) >> 1) & 0xFF);
+    PutU16(domReadRom, drC, 0x701A); drC += 2; // strb r2, [r3] -> 必须复用 r7 -> 0x703A！
+    // 补 ProgramByte + ChipErase 满足无表模式 requireWriteOps
+    PutU16(domReadRom, drC, EncLdrPc(drC, 0, drP55)); drC += 2;
+    PutU16(domReadRom, drC, EncLdrPc(drC, 1, drP2a)); drC += 2;
+    PutU16(domReadRom, drC, 0x24AA); drC += 2;
+    PutU16(domReadRom, drC, 0x2555); drC += 2;
+    PutU16(domReadRom, drC, 0x26A0); drC += 2;
+    PutU16(domReadRom, drC, 0x7004); drC += 2;
+    PutU16(domReadRom, drC, 0x700D); drC += 2;
+    PutU16(domReadRom, drC, 0x7006); drC += 2;
+    PutU16(domReadRom, drC, 0x701A); drC += 2;
+    PutU16(domReadRom, drC, 0x7004); drC += 2;
+    PutU16(domReadRom, drC, 0x700D); drC += 2;
+    PutU16(domReadRom, drC, 0x2680); drC += 2;
+    PutU16(domReadRom, drC, 0x7006); drC += 2;
+    PutU16(domReadRom, drC, 0x7004); drC += 2;
+    PutU16(domReadRom, drC, 0x700D); drC += 2;
+    PutU16(domReadRom, drC, 0x2610); drC += 2;
+    PutU16(domReadRom, drC, 0x7006); drC += 2;
+    PutU16(domReadRom, drC, 0xBCF0); drC += 2;
+    PutU16(domReadRom, drC, 0xBC02); drC += 2;
+    PutU16(domReadRom, drC, 0x4708);
+    PutU32(domReadRom, drP55, 0x0E005555u);
+    PutU32(domReadRom, drP2a, 0x0E002AAAu);
+    var drPatched = patchSvc.TryApply(domReadRom);
+    Check(drPatched.Patched, "支配性防线 B 合成样本应成功补丁。");
+    ushort drB0After = BinaryPrimitives.ReadUInt16LittleEndian(drPatched.RomData.AsSpan(drB0Def));
+    Check((drB0After & 0xF800) == 0x4800 && ((drB0After >> 8) & 7) == 7,
+        $"支配性防线 B 前置 movs r7, #0xB0 应改写为 ldr r7, [pc, #imm]，实际=0x{drB0After:X4}。");
+    ushort drStore2After = BinaryPrimitives.ReadUInt16LittleEndian(drPatched.RomData.AsSpan(drStore2));
+    Check(drStore2After == 0x703A,
+        $"支配性防线 B storePc 应复用支配双路径的 r7 (0x703A)，实际=0x{drStore2After:X4}。");
+    Check(BinaryPrimitives.ReadUInt32LittleEndian(drPatched.RomData.AsSpan(drP55)) == 0x09000000u,
+        "支配性防线 B pool5555 应改写为 0x09000000。");
+}
+
+void CheckBurnLoggingParity()
+{
+    // 1) 双语 [log] 新键校验（zh_CN / en_US 同步且英文不含中文）
+    var zhDoc = IniDocument.Load(Path.Combine(LanguageService.LanguagesDirectory, "zh_CN.ini"));
+    var enDoc = IniDocument.Load(Path.Combine(LanguageService.LanguagesDirectory, "en_US.ini"));
+    foreach (string key in new[]
+             {
+                 "rom_patches_applied",
+                 "legacy_rom_erase_skipped",
+                 "legacy_rom_program_begin",
+                 "program_bank_progress",
+                 "legacy_rom_program_time_only",
+             })
+    {
+        string? zhVal = zhDoc.Get("log", key);
+        string? enVal = enDoc.Get("log", key);
+        Check(!string.IsNullOrWhiteSpace(zhVal) && !string.IsNullOrWhiteSpace(enVal),
+            $"语言包缺失 [log] 键: {key}");
+        Check(!enVal!.Any(ch => ch is >= '\u4e00' and <= '\u9fff'),
+            $"en_US.ini [log] 键 {key} 不应包含中文: {enVal}");
+    }
+    foreach (string key in new[]
+             {
+                 "desk_write_speed_short",
+                 "desk_summary_erase_time_speed",
+                 "desk_summary_erase_time",
+                 "desk_summary_write",
+                 "desk_burn_speed_summary",
+                 "gbc_rtc_cart_auto_detected",
+             })
+    {
+        string? zhVal = zhDoc.Get("client", key);
+        string? enVal = enDoc.Get("client", key);
+        Check(!string.IsNullOrWhiteSpace(zhVal) && !string.IsNullOrWhiteSpace(enVal),
+            $"语言包缺失 [client] 键: {key}");
+        Check(!enVal!.Any(ch => ch is >= '\u4e00' and <= '\u9fff'),
+            $"en_US.ini [client] 键 {key} 不应包含中文: {enVal}");
+    }
+
+    // 2) 通过独立离线 Form1 实例校验补丁日志 + 旧版单卡擦写过程日志
+    var logs = new List<string>();
+    var prevLang = LocalizedText.CurrentLanguage;
+    LocalizedText.SetCurrent(LanguageService.Load("zh_CN"));
+    try
+    {
+        using var logSession = new Form1
+        {
+            Confirm = _ => true,
+            Log = msg => logs.Add(msg),
+        };
+        logSession.SelectProfile(Mode.BeggarWithBattery);
+
+        // 2a) 合成含 FLASH1M_V103 的经典补丁 ROM（t_flash_setup_info_v2 128K），校验 ReadGame(prepare: true) 输出补丁日志
+        var patchRom = new byte[0x8000];
+        Asset("menu_NS.gba").AsSpan(0, 192).CopyTo(patchRom);
+        GbaRomHeaderTitle.Write(patchRom, "LOG TEST");
+        "FLASH1M_V103"u8.CopyTo(patchRom.AsSpan(0x4000));
+        int t = 0x4020;
+        BinaryPrimitives.WriteUInt32LittleEndian(patchRom.AsSpan(t + 0), 0x08001001u);
+        BinaryPrimitives.WriteUInt32LittleEndian(patchRom.AsSpan(t + 4), 0x08001101u);
+        BinaryPrimitives.WriteUInt32LittleEndian(patchRom.AsSpan(t + 8), 0x08001201u);
+        BinaryPrimitives.WriteUInt32LittleEndian(patchRom.AsSpan(t + 12), 0x08001301u);
+        BinaryPrimitives.WriteUInt32LittleEndian(patchRom.AsSpan(t + 16), 0x08001401u);
+        BinaryPrimitives.WriteUInt32LittleEndian(patchRom.AsSpan(t + 20), 0x08004060u);
+        BinaryPrimitives.WriteUInt32LittleEndian(patchRom.AsSpan(t + 24), 0x20000u);
+        BinaryPrimitives.WriteUInt32LittleEndian(patchRom.AsSpan(t + 28), 0x1000u);
+        patchRom[t + 32] = 12;
+        BinaryPrimitives.WriteUInt16LittleEndian(patchRom.AsSpan(t + 34), 32);
+        BinaryPrimitives.WriteUInt16LittleEndian(patchRom.AsSpan(t + 40), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(patchRom.AsSpan(t + 42), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(patchRom.AsSpan(t + 44), 0x09C2);
+        foreach (int fn in new[] { 0x1000, 0x1100, 0x1200, 0x1300 })
+        {
+            int p55 = fn + 0x40, p2a = fn + 0x44;
+            int d1 = (p55 - ((fn + 4) & ~3)) >> 2;
+            int d2 = (p2a - ((fn + 6) & ~3)) >> 2;
+            BinaryPrimitives.WriteUInt16LittleEndian(patchRom.AsSpan(fn + 0), (ushort)(0x4B00 | d1));
+            BinaryPrimitives.WriteUInt16LittleEndian(patchRom.AsSpan(fn + 2), (ushort)(0x4A00 | d2));
+            BinaryPrimitives.WriteUInt16LittleEndian(patchRom.AsSpan(fn + 4), 0x4770);
+            BinaryPrimitives.WriteUInt32LittleEndian(patchRom.AsSpan(p55), 0x0E005555u);
+            BinaryPrimitives.WriteUInt32LittleEndian(patchRom.AsSpan(p2a), 0x0E002AAAu);
+        }
+        BinaryPrimitives.WriteUInt16LittleEndian(patchRom.AsSpan(0x1400), 0x4770);
+        string patchPath = FileAt("log_patch_test.gba");
+        File.WriteAllBytes(patchPath, patchRom);
+        logSession.Import([patchPath]);
+        logSession.ReadGame(0, default, prepare: true);
+        Check(logs.Any(l => l.Contains("已应用补丁", StringComparison.Ordinal) && l.Contains("FLASH1M_V103", StringComparison.Ordinal)),
+            $"ReadGame(prepare: true) 应输出补丁应用日志，实际: [{string.Join(" | ", logs)}]");
+
+        // 2b) 模拟旧版单卡写入（需擦除的非 FF 镜像）
+        const int SectorSize = 0x20000;
+        const int Capacity = 0x400000;
+        byte[] nonEmptyImage = new byte[0x40000];
+        Array.Fill(nonEmptyImage, (byte)0x5A);
+        byte[] mockFlash = new byte[0x40000];
+        Array.Fill(mockFlash, (byte)0x11);
+        byte[] MockRead(uint addr, int len)
+        {
+            var buf = new byte[len];
+            Array.Fill(buf, (byte)0xFF);
+            if (addr < (uint)mockFlash.Length)
+            {
+                int copy = Math.Min(len, mockFlash.Length - (int)addr);
+                mockFlash.AsSpan((int)addr, copy).CopyTo(buf);
+            }
+            return buf;
+        }
+        logs.Clear();
+        logSession.BeginOperation();
+        logSession.WriteLegacyGbaRomWithLogs(
+            nonEmptyImage,
+            "TEST_NON_FF",
+            SectorSize,
+            (addr, word) =>
+            {
+                if (word == 0x30)
+                {
+                    int byteAddr = (int)(addr << 1);
+                    if (byteAddr >= 0 && byteAddr < mockFlash.Length)
+                        Array.Fill(mockFlash, (byte)0xFF, byteAddr, Math.Min(SectorSize, mockFlash.Length - byteAddr));
+                }
+            },
+            MockRead,
+            (addr, data, _) => data.CopyTo(mockFlash, (int)addr),
+            default,
+            writeLayout: (Capacity, SectorSize, 64));
+        Check(logs.Any(l => l.Contains("写入段 1/1: TEST_NON_FF", StringComparison.Ordinal)), "应输出段头日志。");
+        Check(logs.Any(l => l.Contains("先擦后写，先擦除: TEST_NON_FF", StringComparison.Ordinal)), "应输出先擦后写日志。");
+        Check(logs.Any(l => l.Contains("擦除 | TEST_NON_FF: 扇区", StringComparison.Ordinal)), "应输出擦除进度日志。");
+        Check(logs.Any(l => l.Contains("开始写入: TEST_NON_FF", StringComparison.Ordinal)), "应输出开始写入日志。");
+        Check(logs.Any(l => l.Contains("写入 | TEST_NON_FF: 扇区", StringComparison.Ordinal)), "应输出写入进度日志。");
+        Check(logs.Any(l => l.Contains("ROM 擦除耗时", StringComparison.Ordinal)), "应输出擦除耗时汇总。");
+        Check(logs.Any(l => l.Contains("ROM 写入耗时", StringComparison.Ordinal)), "应输出写入速度汇总。");
+
+        // 2c) 模拟旧版单卡写入（首部全 FF 跳过擦除）
+        Array.Fill(mockFlash, (byte)0xFF);
+        logs.Clear();
+        logSession.BeginOperation();
+        logSession.WriteLegacyGbaRomWithLogs(
+            nonEmptyImage,
+            "TEST_BLANK",
+            SectorSize,
+            (_, _) => { },
+            MockRead,
+            (addr, data, _) => data.CopyTo(mockFlash, (int)addr),
+            default,
+            writeLayout: (Capacity, SectorSize, 64));
+        Check(logs.Any(l => l.Contains("擦除跳过: TEST_BLANK", StringComparison.Ordinal)), "首部全 FF 时应输出擦除跳过日志。");
+        Check(logs.Any(l => l.Contains("开始写入: TEST_BLANK", StringComparison.Ordinal)) &&
+              logs.Any(l => l.Contains("写入 | TEST_BLANK: 扇区", StringComparison.Ordinal)) &&
+              logs.Any(l => l.Contains("ROM 写入耗时", StringComparison.Ordinal)),
+            "跳过擦除后仍应完整输出开始写入、写入进度与耗时汇总日志。");
+
+        // 2d) 校验底部完成条采用纯写入速度而非 totalElapsed 分母，且汇总日志含擦除 + 写入（直接强类型调用，无反射）
+        logs.Clear();
+        logSession.BeginOperation();
+        const long EightMiB = 8L * 1024 * 1024;
+        logSession.CompleteGbaRomProgress(EightMiB, EightMiB, TimeSpan.FromSeconds(38.0), TimeSpan.FromSeconds(29.5));
+        string expectedWriteStr = Form1.FormatThroughput(EightMiB / 29.5);
+        string footerDetail = logSession.FormatBurnFooterRateDetail(TimeSpan.FromSeconds(72.5));
+        Check(footerDetail == $"72.5s · 写入 {expectedWriteStr}",
+            $"底部完成条应使用纯写入速度而非总耗时分母，实际: {footerDetail}，期望: 72.5s · 写入 {expectedWriteStr}");
+        string? speedSummary = logSession.BuildPostOperationSpeedSummaryLog();
+        Check(speedSummary is not null &&
+              speedSummary.Contains("烧录汇总", StringComparison.Ordinal) &&
+              speedSummary.Contains("擦除", StringComparison.Ordinal) &&
+              speedSummary.Contains("写入", StringComparison.Ordinal) &&
+              speedSummary.Contains(expectedWriteStr, StringComparison.Ordinal),
+            $"重扫后汇总日志应同时包含擦除与纯写入速度，实际: {speedSummary ?? "<null>"}");
+
+        // 2e) 仅擦除（无写入）时仍输出平均擦除速度，且底部不输出误导性字节写速
+        logSession.BeginOperation();
+        logSession.Metrics.RecordEraseDuration(TimeSpan.FromSeconds(10.0), 4L * 1024 * 1024);
+        string eraseOnlyFooter = logSession.FormatBurnFooterRateDetail(TimeSpan.FromSeconds(10.0));
+        Check(eraseOnlyFooter == "10.0s", $"仅擦除时底部不应显示写速，实际: {eraseOnlyFooter}");
+        string? eraseOnlySummary = logSession.BuildPostOperationSpeedSummaryLog();
+        Check(eraseOnlySummary is not null && eraseOnlySummary.Contains("平均擦除速度", StringComparison.Ordinal),
+            $"仅擦除时汇总应保留平均擦除速度，实际: {eraseOnlySummary ?? "<null>"}");
+
+        // 2f) 全 FF / 部分 FF 跳空 / <1ms 边界：纯写速按实际写入量计算，不按镜像大小虚高，不足 1ms 不伪造速度
+        logs.Clear();
+        logSession.BeginOperation();
+        logSession.CompleteGbaRomProgress(EightMiB, 0, TimeSpan.FromSeconds(12.0), TimeSpan.FromSeconds(0.5));
+        Check(logs.Any(l => l.Contains("全部扇区均为 FF", StringComparison.Ordinal)), "全 FF 镜像应输出跳过编程日志。");
+        Check(logSession.FormatBurnFooterRateDetail(TimeSpan.FromSeconds(12.5)) == "12.5s", "全 FF 镜像底部不应显示写速。");
+        string? blankEraseSummary = logSession.BuildPostOperationSpeedSummaryLog();
+        Check(blankEraseSummary is not null && blankEraseSummary.Contains("擦除 12.0s", StringComparison.Ordinal),
+            $"仅有 romEraseElapsed 无写速时汇总仍应包含擦除耗时，实际: {blankEraseSummary ?? "<null>"}");
+
+        logs.Clear();
+        logSession.BeginOperation();
+        logSession.CompleteGbaRomProgress(EightMiB, 1L * 1024 * 1024, TimeSpan.Zero, TimeSpan.FromSeconds(4.0));
+        string expectedPartialKiB = $"{1L * 1024 * 1024 / 4.0 / 1024.0:F3}";
+        Check(logs.Any(l => l.Contains("纯写入速度", StringComparison.Ordinal) && l.Contains(expectedPartialKiB, StringComparison.Ordinal)),
+            $"部分跳空镜像日志应按实际写入量报告纯写速({expectedPartialKiB} KiB/s)，实际: [{string.Join(" | ", logs)}]");
+
+        logs.Clear();
+        logSession.BeginOperation();
+        logSession.CompleteGbaRomProgress(EightMiB, EightMiB, TimeSpan.Zero, TimeSpan.FromTicks(5000)); // 0.5ms
+        Check(logSession.PureProgramBytesPerSecond == 0, "耗时不足 1ms 时不应伪造纯写速。");
+        Check(logs.Any(l => l.Contains("ROM 写入耗时", StringComparison.Ordinal) && !l.Contains("KiB/s", StringComparison.Ordinal)),
+            $"耗时不足 1ms 时日志不应输出 KiB/s，实际: [{string.Join(" | ", logs)}]");
+
+        // 2g) TransferMetricsTracker 虚拟时钟回归：冷启动防护、双轨进度、completedUnits 断点、阶段切换/Abort 清窗、超 1h 格式、无写速不兜底
+        long fakeNowMs = 0;
+        var tracker = new TransferMetricsTracker(() => fakeNowMs, 1000);
+        // 未调用 BeginOperation()：不应产生窗口假速度或抛出异常
+        tracker.ReportTransferredBytes(65536);
+        var idleSnap = tracker.CaptureSnapshot();
+        Check(!idleSnap.IsRunning && idleSnap.InstantBytesPerSecond is null && idleSnap.OperationId == 0,
+            "未调用 BeginOperation() 时不应计算滑动窗口速度。");
+
+        // 首次操作：冷启动导出（Bytes-only，unitsDelta=0）
+        long op1 = tracker.BeginOperation();
+        Check(op1 == 1 && tracker.TransferredBytes == 0, "BeginOperation 应递增 OperationId 并清零字节。");
+        tracker.BeginPhase(0, erasing: false, "Read ROM", totalBytes: 1000);
+        tracker.Advance(250, 0);
+        fakeNowMs = 500;
+        tracker.ReportTransferredBytes(500_000);
+        var readSnap = tracker.CaptureSnapshot();
+        Check(Math.Abs((readSnap.Percent ?? -1) - 25.0) < 0.01 && readSnap.InstantBytesPerSecond is > 0,
+            $"Bytes-only 阶段应精确显示 25% 且有瞬时速度，实际 Percent={readSnap.Percent}, Bps={readSnap.InstantBytesPerSecond}");
+
+        // 切换非擦除阶段（Read -> Verify）：必须清空速度窗口避免串速
+        tracker.BeginPhase(4, erasing: false, "Verify ROM", totalBytes: 0, completedUnits: 2);
+        var verifySnap = tracker.CaptureSnapshot();
+        Check(verifySnap.InstantBytesPerSecond is null && Math.Abs((verifySnap.Percent ?? -1) - 50.0) < 0.01,
+            $"切换非擦除阶段应清窗并保留 completedUnits=2/4 (50%)，实际 Percent={verifySnap.Percent}, Bps={verifySnap.InstantBytesPerSecond}");
+
+        // 窗口过期边界（1200ms）
+        fakeNowMs = 1000;
+        tracker.ReportTransferredBytes(100_000);
+        fakeNowMs = 2201;
+        Check(tracker.CaptureSnapshot().InstantBytesPerSecond is null, "超过 1200ms 无传输后瞬时速度应清空为 null。");
+
+        // Complete 保留真实计数且返回 Percent == 100
+        tracker.Complete("Done");
+        var doneSnap = tracker.CaptureSnapshot();
+        Check(doneSnap.IsCompleted && doneSnap.Percent == 100.0 && doneSnap.PhaseTotalUnits == 4 && doneSnap.PhaseCompletedUnits == 2,
+            "Complete() 应返回 100% 且保留真实 PhaseTotalUnits/PhaseCompletedUnits，不伪造 1/1。");
+
+        // Abort 清窗与阶段状态
+        long op2 = tracker.BeginOperation();
+        Check(op2 == 2 && tracker.RomProgrammedBytes == 0 && tracker.RomEraseElapsed == TimeSpan.Zero, "第二次 BeginOperation 应递增 ID 并清零残留。");
+        tracker.BeginPhase(10, erasing: false, "Write", totalBytes: 1000);
+        fakeNowMs = 2500;
+        tracker.ReportTransferredBytes(200_000);
+        tracker.Abort();
+        var abortSnap = tracker.CaptureSnapshot();
+        Check(!abortSnap.IsRunning && !abortSnap.IsCompleted && abortSnap.InstantBytesPerSecond is null && abortSnap.PhaseTotalUnits == 0,
+            "Abort() 应清空运行态、阶段计数与速度窗口。");
+
+        // 无写速时不拿 OperationBytes / totalElapsed 凑假写速；超 1h 时长不回绕
+        logSession.BeginOperation();
+        logSession.Metrics.ReportTransferredBytes(1024 * 1024);
+        Check(logSession.FormatBurnFooterRateDetail(TimeSpan.FromSeconds(10.0)) == "10.0s",
+            "无有效纯写速时底部完成条不应拿 OperationBytes / totalElapsed 凑假写速。");
+        Check(TransferMetricsTracker.FormatElapsed(TimeSpan.FromSeconds(3665)) == "1:01:05",
+            "FormatElapsed 超过 1 小时不应回绕。");
+        Check(TransferMetricsTracker.FormatElapsed(TimeSpan.FromSeconds(125)) == "02:05",
+            "FormatElapsed 1 小时内应为 mm:ss。");
+        Check(TransferMetricsTracker.FormatThroughput(1048576.0) == "1.00 MiB/s" &&
+              TransferMetricsTracker.FormatThroughput(512 * 1024.0) == "512.0 KiB/s",
+            "FormatThroughput 单位切换应与两端统一。");
+
+        // < 0.1 KiB/s 协议噪声应过滤为 null，避免 UI 闪现 0.0 KiB/s
+        fakeNowMs = 0;
+        tracker.BeginOperation();
+        tracker.BeginPhase(4, erasing: false, "Write", totalBytes: 1000);
+        fakeNowMs = 1000;
+        tracker.ReportTransferredBytes(20); // 20 B/s
+        Check(tracker.CaptureSnapshot().InstantBytesPerSecond is null, "极微弱协议噪声 (<0.1 KiB/s) 应返回 null 避免显示 0.0 KiB/s。");
+    }
+    finally
+    {
+        LocalizedText.SetCurrent(prevLang);
+    }
 }
 
 sealed class FakeGbaGpioBus : IGbaGpioBus

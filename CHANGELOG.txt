@@ -1,4 +1,26 @@
-﻿2.046 r50 - 2026-12-28
+﻿2.046 r51 - 2026-12-28
+
+- Added generic GBA FLASH 1M-to-SRAM save patching (`GbaGenericFlashSramPatchService`) via static Thumb/JEDEC flow analysis instead of hardcoded game lists, enabling homebrew/hack ROMs such as Diablo to save reliably; fixed control-flow dominance checks so blank-cart and empty-save paths never corrupt Bank 1 or write to invalid addresses.
+- Introduced a unified `TransferMetricsTracker` state machine separating protocol bytes, phase progress bytes, image coverage, and actual NOR programmed bytes (excluding skipped `0xFF` sectors). Restored detailed per-sector erase/program logs, fixed post-burn auto-rescan overwriting the erase/write speed summary, and corrected bottom-bar throughput calculations.
+- Fixed real-cartridge edge cases and progress stalls across single-game and multicart workflows:
+  - Direct linear GBA addressing (`RomRangeReader.UsesDirectLinearGbaAddressing`) for 32 MiB single carts, 1.0V, and official GBA carts (avoiding unnecessary 01G bucket switching and legacy SRAM restore).
+  - Automatic Bank 0 restoration after 128 KiB flashcart FLASH save read/write (`TransferGbaNativeSave`) to prevent cross-bank reads on consecutive operations.
+  - Smooth chunk-level progress for `CHM1`/multicart ROM exports (`ReadMappedGbaRomFromDevice`), single/small-sector NOR rewrites (`RewriteNorSectorBatch`, `clear-head`), and full progress lifecycle coverage for menu archive save exports and active chip SRAM transfers (`TransferMenuSave`).
+- Improved Android progress display and wake-lock coverage: added percentage and adaptive byte units (`B`/`KiB`/`MiB`) to the progress banner, extended foreground keep-alive through post-burn 1.2L haptic sync, automatic rescan, and large ROM exports, added explicit rescanning progress state, and reset operation timers after confirmation/size-picker dialogs and file copies.
+
+The desktop client passed 1,228 offline checks and real-hardware regression tests on GBA 32 MiB single (`MX29GL256E/F`), GBC 32 MiB `MBCX · RTC`, GBA 32 MiB `S29GL256S` 1.0V virtual 128 KiB FLASH, and 128 MiB `S29GL01GS` `CHM1` fragment-managed multicart cartridges. Android Release built with 0 warnings / 0 errors (on-device Android OTG verification pending).
+
+- 新增基于静态 Thumb/JEDEC 控制流分析的通用 GBA FLASH 1M → SRAM 存档补丁（`GbaGenericFlashSramPatchService`），不再依赖硬编码游戏库即可泛用支持 `Diablo` 等自制/改版 ROM；同时修复切页改写缺少支配性检查导致空卡检测误写 Bank 1 或无存档分支写非法地址的缺陷。
+- 抽取统一的传输统计与进度状态机 `TransferMetricsTracker`，严格区分协议字节、阶段逻辑字节、镜像范围与实际写入 NOR 字节（不含跳空 `0xFF`）；补齐烧录分段擦除/写入日志，修复烧录后自动重扫顶掉速率汇总与底部速率口径误差问题。
+- 修复多款实卡测试中发现的寻址与进度条问题：
+  - 32 MiB 单卡 / 1.0V / 正版 GBA 启用直连线性寻址（`RomRangeReader.UsesDirectLinearGbaAddressing`），免走 `01G` 分桶切页与旧 SRAM 恢复。
+  - 烧录卡 128 KiB FLASH 存档读写结束自动切回 Bank 0（`TransferGbaNativeSave`），避免不拔卡连续操作串读。
+  - 修复 `CHM1`/合卡分桶导出（`ReadMappedGbaRomFromDevice`）、单扇区/少扇区写入（`RewriteNorSectorBatch`、`clear-head`）卡 `0%` 跳 `100%` 或台阶跳 `50%`，并补齐合卡菜单存档槽导出与芯片 SRAM 读写的完整进度生命周期（`TransferMenuSave`）。
+- 优化 Android 端进度展示与前台保活：详情栏补齐百分比数字与自适应单位（`B`/`KiB`/`MiB`）；前台防息屏保活完整覆盖烧录、1.2L 震动库同步、自动重扫及大 ROM 导出；重扫期间顶部进度条与通知栏显式切为重扫中；修正弹窗选长度/确认与缓存复制后的计时起点。
+
+桌面版通过 1,228 项离线检查，并已在实机完成 GBA 32 MiB 单卡（`MX29GL256E/F`）、GBC 32 MiB `MBCX · RTC` 单卡、GBA 32 MiB `S29GL256S` 1.0V 虚拟 128 KiB FLASH 卡与 128 MiB `S29GL01GS` `CHM1` 碎片管理合卡的全链路回归测试；Android Release 构建 0 警告 0 错误（Android OTG 真机仍待实测）。
+
+2.046 r50 - 2026-12-28
 
 - Restored automatic online GBA menu sync on startup across all 8 platforms (Windows, Linux, macOS and Android) with **Automatically Sync Menus** toggles and current-version display (`Resources` menu on desktop, `Settings` tab on Android).
 - Upgraded `GbaMenuSync` to dynamic catalog sync (`menu-cache/catalog.json` + legacy `active-release.txt` compatibility): fetches any valid `.gba` menu asset published on `ChisLightyear/ChisFlash-Multicart-Menus` per file (supporting hotfix releases and automatically adding new theme menus such as `nacOS`, `Nindows 95`, `Nindows XP` to the picker), deduplicates legacy filenames, ignores non-menu assets, and self-heals missing files.

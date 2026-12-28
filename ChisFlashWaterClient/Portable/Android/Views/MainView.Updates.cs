@@ -54,7 +54,7 @@ public sealed partial class MainView
             if (showUpToDate)
                 AddLog(TM("upd_checking", "Checking for updates…"));
 
-            string displayVer = App.Activity?.GetDisplayVersion() ?? "2.046 r50";
+            string displayVer = App.Activity?.GetDisplayVersion() ?? "2.046 r51";
             Version? currentVersion = ClientReleaseUpdate.ParseVersion(displayVer);
             if (currentVersion is null)
             {
@@ -94,7 +94,7 @@ public sealed partial class MainView
 
     private Task PromptInstallAndroidUpdateAsync(ClientReleaseUpdate update)
     {
-        string displayVer = App.Activity?.GetDisplayVersion() ?? "2.046 r50";
+        string displayVer = App.Activity?.GetDisplayVersion() ?? "2.046 r51";
         ShowModal(
             TM("upd_available_title", "Update Available"),
             body =>

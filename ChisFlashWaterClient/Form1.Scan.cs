@@ -1383,28 +1383,41 @@ public partial class Form1
         }
 
         const int LegacyBeggarReadChunkBytes = 4096;
+        bool directLinear = (long)startAddress + buffer.Length <= ChisFlash10Image.CapacityBytes &&
+            RomRangeReader.UsesDirectLinearGbaAddressing(currentScanResult, IsGbaSingleProfile(GetSelectedBurnProfileMode()));
         int written = 0;
         while (written < buffer.Length)
         {
             cancellationToken.ThrowIfCancellationRequested();
             uint absoluteAddress = startAddress + (uint)written;
-            int bucket = (int)(absoluteAddress / WaterCartScanner.BucketSizeBytes);
-            int bucketOffset = (int)(absoluteAddress % WaterCartScanner.BucketSizeBytes);
-            int readLength = Math.Min(buffer.Length - written, WaterCartScanner.BucketSizeBytes - bucketOffset);
-            if (!TrySelectLegacyBeggarBucket(protocol, bucket, ref selectedBucket, timeoutMsPerChunk))
-                return false;
+            uint readAddress;
+            int readLength;
+            if (directLinear)
+            {
+                readAddress = absoluteAddress;
+                readLength = buffer.Length - written;
+            }
+            else
+            {
+                int bucket = (int)(absoluteAddress / WaterCartScanner.BucketSizeBytes);
+                int bucketOffset = (int)(absoluteAddress % WaterCartScanner.BucketSizeBytes);
+                readLength = Math.Min(buffer.Length - written, WaterCartScanner.BucketSizeBytes - bucketOffset);
+                if (!TrySelectLegacyBeggarBucket(protocol, bucket, ref selectedBucket, timeoutMsPerChunk))
+                    return false;
+                readAddress = (uint)bucketOffset;
+            }
 
-            if (protocol.GbLinkGba is { } link && (bucketOffset & 255) == 0 && readLength >= 256)
+            if (protocol.GbLinkGba is { } link && (readAddress & 255) == 0 && readLength >= 256)
             {
                 readLength &= ~255;
-                link.DumpRange((uint)bucketOffset, buffer.AsSpan(written, readLength), cancellationToken);
+                link.DumpRange(readAddress, buffer.AsSpan(written, readLength), cancellationToken);
                 written += readLength;
                 onRead?.Invoke(readLength);
                 continue;
             }
             readLength = Math.Min(readLength, LegacyBeggarReadChunkBytes);
             byte[] chunk = new byte[readLength];
-            if (!protocol.TryReadRom((uint)bucketOffset, chunk, timeoutMsPerChunk))
+            if (!protocol.TryReadRom(readAddress, chunk, timeoutMsPerChunk))
             {
                 return false;
             }

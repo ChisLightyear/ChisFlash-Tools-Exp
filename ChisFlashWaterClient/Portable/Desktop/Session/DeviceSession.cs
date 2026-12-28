@@ -11,7 +11,7 @@ internal sealed record DeviceChoice(string Port, string Id, ProgrammerModule? Mo
     public override string ToString() => Description;
 }
 
-internal sealed record TransferProgress(string Stage, double? Percent, long Bytes, TimeSpan Elapsed, double? BytesPerSecond = null);
+internal sealed record TransferProgress(string Stage, double? Percent, long Bytes, TimeSpan Elapsed, double? BytesPerSecond = null, long OperationId = 0);
 
 // 与原客户端共用事务成员。所有控件选择在进入工作线程前写入会话，设备代码只读取会话数据。
 internal sealed partial class Form1 : IDisposable
@@ -19,19 +19,10 @@ internal sealed partial class Form1 : IDisposable
     private UiLanguage language => LocalizedText.CurrentLanguage;
     private SerialPortEntry? port;
     private WaterCartEntry? selectedEntry;
-    private readonly Stopwatch timer = new();
-    private long transferred;
-    private readonly Queue<(long TimestampMs, int Bytes)> speedWindow = new();
-    private long speedWindowBytes;
-    private long lastTransferMs;
-    private bool inErasePhase;
-    private int unitCount;
-    private int units;
-    private string phase = "";
-    private long lastReport;
-    private long erasedBytes;
-    private double eraseSeconds;
+    private long lastReportMs = long.MinValue;
+    private string lastMixLoggedMessage = "";
     private readonly bool defaultWaitcntPatchEnabled = AppConfigService.LoadWaitcntPatchEnabled();
+    internal TransferMetricsTracker Metrics { get; } = new();
 
     internal Action<string> Log { get; init; } = _ => { };
     internal Action<TransferProgress> Progress { get; init; } = _ => { };
@@ -256,8 +247,9 @@ internal sealed partial class Form1 : IDisposable
         if (currentScanResult is not null) LoadInstalled(currentScanResult);
     }
 
-    internal long OperationBytes => transferred;
-    internal TimeSpan OperationElapsed => timer.Elapsed;
+    internal long OperationId => Metrics.OperationId;
+    internal long OperationBytes => Metrics.TransferredBytes;
+    internal TimeSpan OperationElapsed => Metrics.Elapsed;
 
     internal async Task AnalyzeAsync(bool configuration, bool preserveProfile = false)
     {
@@ -312,7 +304,7 @@ internal sealed partial class Form1 : IDisposable
                     Profile = result.Geometry.DeviceSizeBytes == 0x800000
                         ? BurnProfileMode.MbcxRtcEightMiB
                         : BurnProfileMode.MbcxRtcThirtyTwoMiB;
-                    AppendLog(Tf("client", "official_cart_auto_detected", "Detected official cartridge: {0}", ProfileName(Profile)));
+                    AppendLog(Tf("client", "gbc_rtc_cart_auto_detected", "Detected hardware RTC cartridge: {0}", ProfileName(Profile)));
                 }
                 if (result.IsVfhram) Profile = BurnProfileMode.Vfhram;
             }
@@ -350,98 +342,152 @@ internal sealed partial class Form1 : IDisposable
 
     internal void BeginOperation()
     {
-        timer.Restart();
-        transferred = lastReport = erasedBytes = 0;
-        ResetSpeedWindow();
-        inErasePhase = false;
-        eraseSeconds = 0;
-        units = unitCount = 0;
-        phase = "";
-    }
-
-    private void ResetSpeedWindow()
-    {
-        lock (speedWindow)
-        {
-            speedWindow.Clear();
-            speedWindowBytes = 0;
-            lastTransferMs = 0;
-        }
-    }
-
-    private double? ComputeInstantBytesPerSecond(long nowMs)
-    {
-        if (inErasePhase) return null;
-        lock (speedWindow)
-        {
-            const long windowMs = 1200;
-            while (speedWindow.Count > 0 && nowMs - speedWindow.Peek().TimestampMs > windowMs)
-                speedWindowBytes -= speedWindow.Dequeue().Bytes;
-            if (speedWindow.Count == 0 || speedWindowBytes <= 0 || nowMs - lastTransferMs > 1500)
-                return null;
-            long firstMs = speedWindow.Peek().TimestampMs;
-            double spanSec = Math.Max((nowMs - firstMs) / 1000.0, 0.25);
-            return speedWindowBytes / spanSec;
-        }
+        Metrics.BeginOperation();
+        lastReportMs = long.MinValue;
+        lastMixLoggedMessage = "";
     }
 
     private void AppendLog(string message) => Log(message);
     private void AppendProgressLog(string key, string message) => Log(message);
     private void ReportTransferredBytes(int count)
     {
-        transferred += count;
-        if (count > 0)
-        {
-            long nowMs = timer.ElapsedMilliseconds;
-            lock (speedWindow)
-            {
-                speedWindow.Enqueue((nowMs, count));
-                speedWindowBytes += count;
-                lastTransferMs = nowMs;
-            }
-        }
+        Metrics.ReportTransferredBytes(count);
         Report(false);
     }
+
     private void Report(bool force)
     {
-        long nowMs = timer.ElapsedMilliseconds;
-        if (!force && nowMs - lastReport < 90) return;
-        lastReport = nowMs;
-        Progress(new(phase, unitCount > 0 ? Math.Clamp(100d * units / unitCount, 0, 100) : null,
-            transferred, timer.Elapsed, ComputeInstantBytesPerSecond(nowMs)));
+        var snap = Metrics.CaptureSnapshot();
+        long nowMs = (long)snap.Elapsed.TotalMilliseconds;
+        if (!force && snap.IsRunning && lastReportMs != long.MinValue && nowMs - lastReportMs < 90)
+            return;
+        lastReportMs = nowMs;
+        Progress(new(snap.Stage, snap.Percent, snap.TransferredBytes, snap.Elapsed, snap.InstantBytesPerSecond, snap.OperationId));
     }
 
     private void BeginMeasuredProgress(string operationTitle, long totalBytes, int totalUnits) =>
         BeginMeasuredProgressPhase(totalUnits, false, operationTitle, totalBytes);
+
     private void BeginMeasuredProgressPhase(int totalUnits, bool erasing, string detailText, long totalBytes = 0, int completedUnits = 0)
     {
-        if (inErasePhase != erasing) ResetSpeedWindow();
-        inErasePhase = erasing;
-        phase = detailText;
-        unitCount = totalUnits;
-        units = completedUnits;
+        Metrics.BeginPhase(totalUnits, erasing, detailText, totalBytes, completedUnits);
         Report(true);
     }
+
     private void AdvanceMeasuredProgress(long completedBytesDelta, int completedUnitsDelta, string? detailText = null)
     {
-        units += completedUnitsDelta;
-        phase = detailText ?? phase;
+        Metrics.Advance(completedBytesDelta, completedUnitsDelta, detailText);
         Report(false);
     }
+
     private void BeginIndeterminateProgress(string title, string detail) => BeginMeasuredProgress(detail, 0, 0);
-    private void UpdateIndeterminateProgress(string detail) { phase = detail; Report(false); }
+
+    private void UpdateIndeterminateProgress(string detail)
+    {
+        Metrics.UpdateStage(detail);
+        Report(false);
+    }
+
     private void CompleteMeasuredProgress(string? summaryTitle = null, bool appendSummaryLog = true)
     {
-        phase = summaryTitle ?? phase;
-        unitCount = units = 1;
+        Metrics.Complete(summaryTitle);
         Report(true);
     }
-    private void AbortMeasuredProgress() { units = 0; Report(true); }
-    private long StartLandscapeErase() => Stopwatch.GetTimestamp();
-    private void FinishLandscapeErase(long start, int bytes)
+
+    private void AbortMeasuredProgress()
     {
-        erasedBytes += bytes;
-        eraseSeconds += Stopwatch.GetElapsedTime(start).TotalSeconds;
+        Metrics.Abort();
+        Report(true);
     }
-    internal double EraseSpeed => eraseSeconds > 0 ? erasedBytes / eraseSeconds / 1048576 : 0;
+
+    private long StartLandscapeErase() => Stopwatch.GetTimestamp();
+
+    private void FinishLandscapeErase(long start, int bytes) => Metrics.RecordErase(start, bytes);
+
+    private void CompleteLegacyGbaRomProgress(int romBytes, (TimeSpan Erase, TimeSpan Program) timing) =>
+        CompleteGbaRomProgress(romBytes, romBytes, timing.Erase, timing.Program);
+
+    private void CompleteGbaRomProgress(WaterDeviceProtocol protocol)
+    {
+        var timing = protocol.RomTiming;
+        CompleteGbaRomProgress(timing.ImageBytes, timing.ProgrammedBytes, timing.Erase, timing.Program);
+    }
+
+    internal void CompleteGbaRomProgress(long imageBytes, long programmedBytes, TimeSpan erase, TimeSpan program)
+    {
+        Metrics.RecordRomTransfer(imageBytes, programmedBytes, erase, program);
+        CompleteMeasuredProgress(appendSummaryLog: false);
+        if (erase > TimeSpan.Zero)
+            AppendLog(Tf("log", "legacy_rom_erase_time", "ROM erase took {0:F3} s.", erase.TotalSeconds));
+
+        if (imageBytes == 0) return;
+        double seconds = program.TotalSeconds;
+        if (programmedBytes == 0)
+        {
+            AppendLog(Tf("log", "rom_program_all_blank", "Programming took {0:F3} s. All sectors were FF and were skipped.", seconds));
+            return;
+        }
+        if (seconds < 0.001)
+        {
+            AppendLog(Tf("log", "legacy_rom_program_time_only", "ROM programming took {0:F3} s.", seconds));
+            return;
+        }
+
+        double speed = programmedBytes / seconds / 1024.0;
+        if (programmedBytes == imageBytes)
+            AppendLog(Tf("log", "legacy_rom_program_speed", "ROM programming took {0:F3} s, average speed {1:F3} KiB/s.", seconds, speed));
+        else
+            AppendLog(Tf("log", "rom_program_image_speed",
+                "ROM programming took {0:F3} s, write speed {1:F3} KiB/s ({3} programmed of {2} image).",
+                seconds, speed, FormatMiBSize(imageBytes), FormatMiBSize(programmedBytes)));
+    }
+
+    internal double EraseSpeed => Metrics.EraseSpeedMiBPerSec;
+    internal TimeSpan RomEraseElapsed => Metrics.RomEraseElapsed;
+    internal TimeSpan RomProgramElapsed => Metrics.RomProgramElapsed;
+    internal long RomImageBytes => Metrics.RomImageBytes;
+    internal long RomProgrammedBytes => Metrics.RomProgrammedBytes;
+    internal double PureProgramBytesPerSecond => Metrics.PureProgramBytesPerSecond;
+
+    internal static string FormatThroughput(double bytesPerSecond) =>
+        TransferMetricsTracker.FormatThroughput(bytesPerSecond);
+
+    internal string FormatBurnFooterRateDetail(TimeSpan totalElapsed)
+    {
+        string elapsedText = $"{totalElapsed.TotalSeconds:F1}s";
+        if (PureProgramBytesPerSecond > 0)
+            return $"{elapsedText} · " + Tf("client", "desk_write_speed_short", "Write {0}", FormatThroughput(PureProgramBytesPerSecond));
+        return elapsedText;
+    }
+
+    internal string? BuildPostOperationSpeedSummaryLog()
+    {
+        bool hasEraseSpeed = EraseSpeed > 0;
+        bool hasEraseTime = RomEraseElapsed > TimeSpan.Zero;
+        bool hasWrite = PureProgramBytesPerSecond > 0;
+        if (hasWrite)
+        {
+            string writePart = Tf("client", "desk_summary_write", "Write {0:F1}s ({1})",
+                RomProgramElapsed.TotalSeconds, FormatThroughput(PureProgramBytesPerSecond));
+            if (hasEraseSpeed || hasEraseTime)
+            {
+                string erasePart = hasEraseTime && hasEraseSpeed
+                    ? Tf("client", "desk_summary_erase_time_speed", "Erase {0:F1}s ({1:F2} MiB/s)", RomEraseElapsed.TotalSeconds, EraseSpeed)
+                    : hasEraseTime
+                        ? Tf("client", "desk_summary_erase_time", "Erase {0:F1}s", RomEraseElapsed.TotalSeconds)
+                        : $"{T("client", "desk_erase_speed", "Erase speed")} {EraseSpeed:F2} MiB/s";
+                return Tf("client", "desk_burn_speed_summary", "Burn summary · {0}", $"{erasePart} · {writePart}");
+            }
+            return Tf("client", "desk_burn_speed_summary", "Burn summary · {0}", writePart);
+        }
+        if (hasEraseTime && hasEraseSpeed)
+            return Tf("client", "desk_burn_speed_summary", "Burn summary · {0}",
+                Tf("client", "desk_summary_erase_time_speed", "Erase {0:F1}s ({1:F2} MiB/s)", RomEraseElapsed.TotalSeconds, EraseSpeed));
+        if (hasEraseTime)
+            return Tf("client", "desk_burn_speed_summary", "Burn summary · {0}",
+                Tf("client", "desk_summary_erase_time", "Erase {0:F1}s", RomEraseElapsed.TotalSeconds));
+        if (hasEraseSpeed)
+            return T("client", "desk_erase_speed", "Erase speed") + $" · {EraseSpeed:F2} MiB/s";
+        return null;
+    }
 }

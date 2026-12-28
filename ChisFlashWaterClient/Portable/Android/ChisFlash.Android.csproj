@@ -6,8 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationId>com.chislightyear.chisflash.water</ApplicationId>
     <ApplicationTitle>ChisFlash Water</ApplicationTitle>
-    <ApplicationVersion>50</ApplicationVersion>
-    <ApplicationDisplayVersion>2.046 r50</ApplicationDisplayVersion>
+    <ApplicationVersion>51</ApplicationVersion>
+    <ApplicationDisplayVersion>2.046 r51</ApplicationDisplayVersion>
     <SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
     <AndroidSdkDirectory Condition="'$(AndroidSdkDirectory)' == '' and Exists('F:\AndroidWork\sdk')">F:\AndroidWork\sdk</AndroidSdkDirectory>

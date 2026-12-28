@@ -156,9 +156,12 @@ public partial class Form1
                 OpenProgrammerProtocol(protocol, ProgrammerKind.BeggarLegacy);
                 const string title = "ChisFlash 1.0V";
                 int writeUnits = (image.Length + 4095) / 4096;
+                int sectorSize = ResolveGbaPpbSectorSizeBytes(scan);
                 BeginMeasuredProgress(title, image.Length + (long)clearSectors.Length * scan.Geometry.SectorSizeBytes, writeUnits + clearSectors.Length);
-                int written = 0;
-                var timing = LegacyGbaRomWriter.Write(image,
+                WriteLegacyGbaRomWithLogs(
+                    image,
+                    title,
+                    sectorSize,
                     (address, value) =>
                     {
                         if (!protocol.TryWriteRom(address, BitConverter.GetBytes(value)))
@@ -175,23 +178,10 @@ public partial class Form1
                         if (!protocol.TryProgramRom(address, data, bufferBytes, Timeout.Infinite))
                             throw new IOException(ClientText.T("client", "legacy_data_ack", "No ACK received for the Beggar ROM data."));
                     },
-                    Thread.Sleep,
-                    (current, total, phase) =>
-                    {
-                        if (phase == "write")
-                        {
-                            AdvanceMeasuredProgress(current - written, 1);
-                            written = current;
-                        }
-                        else AppendLog($"ChisFlash 1.0V · {phase} {current}/{total}");
-                    }, cancellation.Token,
+                    cancellation.Token,
                     beforeErase: clearSectors.Length == 0 ? null :
                         () => EraseGbaWorkspaceSectors(protocol, ProgrammerKind.BeggarLegacy, scan, clearSectors, true, cancellation.Token),
-                    startSectorErase: StartLandscapeErase, finishSectorErase: FinishLegacyRomSectorErase,
-                    beginErase: count => BeginMeasuredProgressPhase(count, true, BuildProgressDetailText(title, "progress_phase_erase", "Erase")),
-                    beginProgram: () => BeginMeasuredProgressPhase(writeUnits, false, BuildProgressDetailText(title, "progress_phase_write", "Write"), image.Length),
-                    writeLayout: (scan.Geometry.DeviceSizeBytes, ResolveGbaPpbSectorSizeBytes(scan), scan.Geometry.BufferWriteBytes));
-                CompleteLegacyGbaRomProgress(image.Length, timing);
+                    writeLayout: (scan.Geometry.DeviceSizeBytes, sectorSize, scan.Geometry.BufferWriteBytes));
             });
         }
         finally

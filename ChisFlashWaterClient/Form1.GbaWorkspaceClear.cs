@@ -67,15 +67,32 @@ public partial class Form1
         if (sectors.Count == 0) return;
         string progressTitle = operationTitle ?? GbaClearActionText();
         BeginMeasuredProgressPhase(sectors.Count, true, progressTitle);
+        AppendLog(Tf(
+            "log",
+            "program_segment_erase_prepare",
+            "Erase-before-write: {0} | {1} sector(s)",
+            progressTitle,
+            sectors.Count));
         var markedSectors = removedGbaGames.Select(game => game.StartAddress).ToHashSet();
         if (markFirstSector) markedSectors.Add(0);
         byte[]? markerData = null;
         int selectedBucket = -1;
+        int logStep = Math.Max(8, (sectors.Count + 15) / 16);
         try
         {
             for (int index = 0; index < sectors.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (sectors.Count <= 4 || index == 0 || index == sectors.Count - 1 || (index + 1) % logStep == 0)
+                {
+                    AppendProgressLog("workspace-clear:erase", Tf(
+                        "log",
+                        "erase_segment_progress",
+                        "Erase | {0}: sector {1}/{2}",
+                        progressTitle,
+                        index + 1,
+                        sectors.Count));
+                }
                 uint address = sectors[index];
                 bool mark = markedSectors.Contains(address);
                 bool useDirectAddress = directLegacyErase && (!mark || address == 0);
@@ -88,16 +105,24 @@ public partial class Form1
                     : ShellText($"启动头清除失败，NOR 地址 0x{address:X8}。", $"Failed to clear the boot header at NOR address 0x{address:X8}."));
                 protocol.RomTiming.FinishErase(eraseStart);
                 FinishLandscapeErase(eraseStart, scan.Geometry.SectorSizeBytes);
+                AdvanceMeasuredProgress(scan.Geometry.SectorSizeBytes, 1, progressTitle);
                 if (mark)
                 {
                     markerData ??= GbaWorkspaceClearPlan.BuildRemovedGameSector(scan.Geometry.SectorSizeBytes);
+                    string? writeDetail = null;
+                    if (sectors.Count == 1)
+                    {
+                        writeDetail = BuildProgressDetailText("CHIS", "progress_phase_write", "Write");
+                        int writeUnits = Math.Max(1, (markerData.Length + NorProgramChunkSizeBytes - 1) / NorProgramChunkSizeBytes);
+                        BeginMeasuredProgressPhase(writeUnits, false, writeDetail, markerData.Length);
+                    }
                     long writeStart = Stopwatch.GetTimestamp();
                     // 当前扇区写完标记再响应取消，避免首段全 FF 被下次烧录当成空白。
                     ProgramNorSectorChunks(protocol, kind, address, markerData, GetEffectiveBufferWriteBytes(scan.Geometry),
-                        "CHIS", 0, false, CancellationToken.None, ref selectedBucket, useDirectAddress);
+                        "CHIS", 0, false, CancellationToken.None, ref selectedBucket, useDirectAddress,
+                        onChunkWritten: writeDetail is null ? null : chunkBytes => AdvanceMeasuredProgress(chunkBytes, 1, writeDetail));
                     protocol.RomTiming.FinishProgram(writeStart, markerData.Length, markerData.Length);
                 }
-                AdvanceMeasuredProgress(scan.Geometry.SectorSizeBytes, 1, progressTitle);
             }
         }
         catch (OperationCanceledException)

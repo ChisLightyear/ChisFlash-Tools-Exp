@@ -202,17 +202,46 @@ public partial class Form1
         byte[] result;
         if (target.Kind == SelectedSaveStorageKind.BeggarChipRam)
         {
-            if (import is null) result = ReadBeggarChipSave(protocol, length, cancellationToken: token);
-            else
+            string title = import is null ? T("ui", "export_save", "Export Save") : T("ui", "import_save", "Import Save");
+            int totalBytes = import?.Length ?? length;
+            BeginMeasuredProgress(title, totalBytes, Math.Max(1, (totalBytes + 4095) / 4096));
+            try
             {
-                WriteBeggarChipSave(protocol, import, token);
-                if (protocol.BankSaveRestore is not null && import.Length > 2) bucket = 0;
-                result = import;
+                if (import is null)
+                {
+                    result = ReadBeggarChipSave(protocol, length, cancellationToken: token,
+                        onChunk: count => AdvanceMeasuredProgress(count, Math.Max(1, (count + 4095) / 4096), title));
+                }
+                else
+                {
+                    WriteBeggarChipSave(protocol, import, token,
+                        onChunk: count => AdvanceMeasuredProgress(count, Math.Max(1, (count + 4095) / 4096), title));
+                    if (protocol.BankSaveRestore is not null && import.Length > 2) bucket = 0;
+                    result = import;
+                }
+                CompleteMeasuredProgress(title);
+            }
+            catch
+            {
+                AbortMeasuredProgress();
+                throw;
             }
         }
         else if (import is null)
         {
-            result = ReadRomRangeInWindow(protocol, kind, target.SaveAddress, length, ref bucket, token);
+            string title = T("ui", "export_save", "Export Save");
+            BeginMeasuredProgress(title, length, Math.Max(1, (length + 4095) / 4096));
+            try
+            {
+                result = ReadRomRangeInWindow(protocol, kind, target.SaveAddress, length, ref bucket, token,
+                    onRead: count => AdvanceMeasuredProgress(count, Math.Max(1, (count + 4095) / 4096), title));
+                CompleteMeasuredProgress(title);
+            }
+            catch
+            {
+                AbortMeasuredProgress();
+                throw;
+            }
         }
         else
         {
@@ -221,49 +250,72 @@ public partial class Form1
             if (!scan.IsChm1) import.AsSpan(0, Math.Min(import.Length, size)).CopyTo(sector);
             BeginMeasuredProgress(T("ui", "import_save", "Import Save"), CountRewriteSectorProgressWorkBytes(sector, scan.Geometry),
                 CountRewriteSectorProgressUnits(sector));
-            RewriteNorSectorBatch(protocol, [(target.SaveAddress, sector, T("value", "save_slot_label", "save slot"))],
-                scan.Geometry, kind, cancellationToken: token, selectedBucket: bucket);
-            if (kind == ProgrammerKind.BeggarLegacy) bucket = 0;
-            DiscardChm1PendingSave(protocol, scan, target, bucket);
-            CompleteMeasuredProgress(T("ui", "import_save", "Import Save"));
-            result = import;
+            try
+            {
+                RewriteNorSectorBatch(protocol, [(target.SaveAddress, sector, T("value", "save_slot_label", "save slot"))],
+                    scan.Geometry, kind, cancellationToken: token, selectedBucket: bucket);
+                if (kind == ProgrammerKind.BeggarLegacy) bucket = 0;
+                DiscardChm1PendingSave(protocol, scan, target, bucket);
+                CompleteMeasuredProgress(T("ui", "import_save", "Import Save"));
+                result = import;
+            }
+            catch
+            {
+                AbortMeasuredProgress();
+                throw;
+            }
         }
         if (kind == ProgrammerKind.BeggarLegacy && bucket == 0) edit.CompletedMenu = scan;
         return result;
     }
 
-    private byte[] TransferGbcPhysicalSave(WaterDeviceProtocol protocol, uint start, int length, byte[]? importData = null)
+    private byte[] TransferGbcPhysicalSave(WaterDeviceProtocol protocol, uint start, int length, byte[]? importData = null, bool trackProgress = false)
     {
         // 原版按物理 SRAM bank 寻址，每次最多传输 4096 字节。
         byte[] data = importData ?? new byte[length];
         if (!TrySetBeggarMaxRamEnabled(protocol, true)) throw new IOException(protocol.DescribeLastAckFailure());
-        int currentBank = -1;
-        for (int offset = 0; offset < data.Length;)
+        string progressTitle = importData is null ? T("ui", "export_save", "Export Save") : T("ui", "import_save", "Import Save");
+        if (trackProgress)
+            BeginMeasuredProgress(progressTitle, data.Length, Math.Max(1, (data.Length + 4095) / 4096));
+        try
         {
-            uint address = start + (uint)offset;
-            int bank = (int)(address >> 13);
-            int bankOffset = (int)(address & 0x1FFF);
-            if (currentBank != bank)
+            int currentBank = -1;
+            for (int offset = 0; offset < data.Length;)
             {
-                if (!TrySwitchBeggarMaxRamBank(protocol, bank)) throw new IOException(protocol.DescribeLastAckFailure());
-                currentBank = bank;
+                uint address = start + (uint)offset;
+                int bank = (int)(address >> 13);
+                int bankOffset = (int)(address & 0x1FFF);
+                if (currentBank != bank)
+                {
+                    if (!TrySwitchBeggarMaxRamBank(protocol, bank)) throw new IOException(protocol.DescribeLastAckFailure());
+                    currentBank = bank;
+                }
+                int count = Math.Min(data.Length - offset, Math.Min(4096, 0x2000 - bankOffset));
+                uint window = (uint)(0xA000 + bankOffset);
+                if (importData is null)
+                {
+                    byte[] chunk = new byte[count];
+                    if (!protocol.TryReadGbc(window, chunk)) throw new IOException(ShellText("读取 GBC 存档失败。", "Could not read the GBC save."));
+                    chunk.CopyTo(data, offset);
+                }
+                else if (!protocol.TryWriteGbc(window, data.AsSpan(offset, count).ToArray()))
+                    throw new IOException(protocol.DescribeLastAckFailure());
+                offset += count;
+                if (trackProgress)
+                    AdvanceMeasuredProgress(count, 1, progressTitle);
             }
-            int count = Math.Min(data.Length - offset, Math.Min(4096, 0x2000 - bankOffset));
-            uint window = (uint)(0xA000 + bankOffset);
-            if (importData is null)
-            {
-                byte[] chunk = new byte[count];
-                if (!protocol.TryReadGbc(window, chunk)) throw new IOException(ShellText("读取 GBC 存档失败。", "Could not read the GBC save."));
-                chunk.CopyTo(data, offset);
-            }
-            else if (!protocol.TryWriteGbc(window, data.AsSpan(offset, count).ToArray()))
-                throw new IOException(protocol.DescribeLastAckFailure());
-            offset += count;
+            if (trackProgress)
+                CompleteMeasuredProgress(progressTitle);
+            return data;
         }
-        return data;
+        catch
+        {
+            if (trackProgress) AbortMeasuredProgress();
+            throw;
+        }
     }
 
-    private byte[] TransferGbaNativeSave(WaterDeviceProtocol protocol, SelectedSaveStorageKind kind, int length, byte[]? importData = null)
+    private byte[] TransferGbaNativeSave(WaterDeviceProtocol protocol, SelectedSaveStorageKind kind, int length, byte[]? importData = null, bool trackProgress = false)
     {
         // 正版卡只能由独立存档计划分派，禁止从通用入口落入整片擦除或 SRAM 换页。
         if (currentScanResult is { IsOfficialMaskRomDetected: true, IsBeggarMaxGbcMode: false })
@@ -274,50 +326,83 @@ public partial class Form1
         bool fram = kind == SelectedSaveStorageKind.BeggarFram;
         if (flash && protocol.GbLinkGba is { } link)
             return link.TransferSave(importData);
-        if (flash && importData is not null)
+        string progressTitle = importData is null ? T("ui", "export_save", "Export Save") : T("ui", "import_save", "Import Save");
+        if (trackProgress)
+            BeginMeasuredProgress(progressTitle, data.Length, Math.Max(1, (data.Length + 4095) / 4096));
+        bool flashBankSwitched = false;
+        try
         {
-            WriteFlashCommand(0x80);
-            WriteFlashCommand(0x10);
-            byte[] status = new byte[1];
-            do
+            if (flash && importData is not null)
             {
-                Thread.Sleep(200);
-                if (!protocol.TryReadRam(0, status)) throw new IOException(ShellText("读取 FLASH 擦除状态失败。", "Could not read FLASH erase status."));
-            } while (status[0] != 0xFF);
-        }
+                WriteFlashCommand(0x80);
+                WriteFlashCommand(0x10);
+                byte[] status = new byte[1];
+                do
+                {
+                    Thread.Sleep(200);
+                    if (!protocol.TryReadRam(0, status)) throw new IOException(ShellText("读取 FLASH 擦除状态失败。", "Could not read FLASH erase status."));
+                } while (status[0] != 0xFF);
+            }
 
-        for (int offset = 0; offset < data.Length; offset += 4096)
-        {
-            uint address = (uint)(offset & 0xFFFF);
-            if (address == 0)
+            for (int offset = 0; offset < data.Length; offset += 4096)
             {
-                byte bank = (byte)(offset >> 16);
-                if (flash)
+                uint address = (uint)(offset & 0xFFFF);
+                if (address == 0)
+                {
+                    byte bank = (byte)(offset >> 16);
+                    if (flash)
+                    {
+                        WriteFlashCommand(0xB0);
+                        WriteRamByte(0, bank);
+                        if (bank != 0) flashBankSwitched = true;
+                    }
+                    else if (!protocol.TryWriteRom(0x800000, BitConverter.GetBytes((ushort)bank)))
+                        throw new IOException(protocol.DescribeLastAckFailure());
+                }
+                int count = Math.Min(4096, data.Length - offset);
+                if (importData is null)
+                {
+                    byte[] chunk = new byte[count];
+                    if (!(fram ? protocol.TryReadFramSave(address, chunk) : protocol.TryReadRam(address, chunk)))
+                        throw new IOException(ShellText("读取 GBA 存档失败。", "Could not read the GBA save."));
+                    chunk.CopyTo(data, offset);
+                }
+                else
+                {
+                    protocol.MarkWriteActivity();
+                    byte[] chunk = data.AsSpan(offset, count).ToArray();
+                    bool written = flash ? protocol.TryProgramFlashSave(address, chunk)
+                        : fram ? protocol.TryWriteFramSave(address, chunk) : protocol.TryWriteRam(address, chunk);
+                    if (!written) throw new IOException(protocol.DescribeLastAckFailure());
+                }
+                if (trackProgress)
+                    AdvanceMeasuredProgress(count, 1, progressTitle);
+            }
+            if (trackProgress)
+                CompleteMeasuredProgress(progressTitle);
+            return data;
+        }
+        catch
+        {
+            if (trackProgress) AbortMeasuredProgress();
+            throw;
+        }
+        finally
+        {
+            // 128 KiB FLASH 读写结束时切回 Bank 0，避免不拔卡连续操作串读到 Bank 1。
+            if (flashBankSwitched)
+            {
+                try
                 {
                     WriteFlashCommand(0xB0);
-                    WriteRamByte(0, bank);
+                    WriteRamByte(0, 0);
                 }
-                else if (!protocol.TryWriteRom(0x800000, BitConverter.GetBytes((ushort)bank)))
-                    throw new IOException(protocol.DescribeLastAckFailure());
-            }
-            int count = Math.Min(4096, data.Length - offset);
-            if (importData is null)
-            {
-                byte[] chunk = new byte[count];
-                if (!(fram ? protocol.TryReadFramSave(address, chunk) : protocol.TryReadRam(address, chunk)))
-                    throw new IOException(ShellText("读取 GBA 存档失败。", "Could not read the GBA save."));
-                chunk.CopyTo(data, offset);
-            }
-            else
-            {
-                protocol.MarkWriteActivity();
-                byte[] chunk = data.AsSpan(offset, count).ToArray();
-                bool written = flash ? protocol.TryProgramFlashSave(address, chunk)
-                    : fram ? protocol.TryWriteFramSave(address, chunk) : protocol.TryWriteRam(address, chunk);
-                if (!written) throw new IOException(protocol.DescribeLastAckFailure());
+                catch
+                {
+                    // 不覆盖主流程异常或读回结果。
+                }
             }
         }
-        return data;
 
         void WriteFlashCommand(byte command)
         {

@@ -1173,10 +1173,17 @@ public sealed partial class MainView
                         length = sizes[picked];
                     }
                     var ct = activeCts?.Token ?? CancellationToken.None;
-                    byte[] rom = await Task.Run(() => session.ReadGame(index, ct, size: length));
+                    byte[] rom = [];
+                    string exportLabel = TM("edit_export_rom", "Export ROM");
+                    BeginSessionOperation();
+                    SetProgressIndeterminate(exportLabel);
+                    await RunWithForegroundKeepAliveAsync(
+                        exportLabel,
+                        async () => { rom = await Task.Run(() => session.ReadGame(index, ct, size: length), ct); },
+                        initialPercent: 0);
                     string fname = $"{SanitizeFileName(row.Title)}.{session.GameExtension(index)}";
                     RequestFileSave(fname, "application/octet-stream", rom, fname);
-                }, showProgress: true);
+                });
             };
             btnPickCov.Click += (_, _) =>
             {
@@ -1688,7 +1695,14 @@ public sealed partial class MainView
                 int picked = await ShowChoiceModalAsync(TM("rom_len_title", "Choose ROM Read Length"), labels, 3);
                 length = sizes[picked];
             }
-            byte[] rom = await Task.Run(() => session.ReadHead(length));
+            byte[] rom = [];
+            string exportLabel = TM("edit_export_rom", "Export ROM");
+            BeginSessionOperation();
+            SetProgressIndeterminate(exportLabel);
+            await RunWithForegroundKeepAliveAsync(
+                exportLabel,
+                async () => { rom = await Task.Run(() => session.ReadHead(length)); },
+                initialPercent: 0);
             string fileName = $"{SanitizeFileName(session.HeadName)}.gba";
             RequestFileSave(fileName, "application/octet-stream", rom, fileName);
         }
@@ -1722,48 +1736,54 @@ public sealed partial class MainView
 
         bool skipRescanFor10V = session.Profile == Form1.BurnProfileMode.ChisFlash10;
         var ct = activeCts?.Token ?? CancellationToken.None;
-        var activity = App.Activity;
-        isBurningForeground = true;
-        if (activity is not null)
-        {
-            activity.SetKeepScreenOn(true);
-            BurnForegroundService.StartOrUpdate(activity, "ChisFlash Water", TM("burn_fg_preparing", "Preparing cartridge write…"), 0);
-        }
-
-        bool burnedOk = false;
-        try
-        {
-            session.BeginOperation();
-            await Task.Run(() => session.Burn(ct), ct);
-            burnedOk = true;
-        }
-        catch
-        {
-            if (!session.IsMtpSession) session.InvalidateAfterFailedWrite();
-            throw;
-        }
-        finally
-        {
-            isBurningForeground = false;
-            if (activity is not null)
+        bool rescanOk = false;
+        string? rescanErr = null;
+        string? speedSummary = null;
+        await RunWithForegroundKeepAliveAsync(
+            TM("burn_fg_preparing", "Preparing cartridge write…"),
+            async () =>
             {
-                activity.SetKeepScreenOn(false);
-                if (burnedOk)
+                try
                 {
-                    BurnForegroundService.VibrateDone(activity);
-                    BurnForegroundService.Stop(activity, "ChisFlash Water",
-                        skipRescanFor10V
-                            ? TM("burn_done_no_rescan_msg", "Successfully written to cartridge. (Automatic rescan skipped to match the original 1.0V flow.)")
-                            : TM("burn_fg_rescanning", "Burn complete, rescanning cartridge…"));
+                    BeginSessionOperation();
+                    await Task.Run(() => session.Burn(ct), ct);
                 }
-                else
+                catch
                 {
-                    BurnForegroundService.Stop(activity);
+                    if (!session.IsMtpSession) session.InvalidateAfterFailedWrite();
+                    throw;
                 }
-            }
-        }
 
-        await TrySyncHapticAfterBurnAsync(ct);
+                await TrySyncHapticAfterBurnAsync(ct);
+
+                if (!skipRescanFor10V)
+                {
+                    AddLog(TM("burn_done_rescan_log", "Burn complete! Rescanning cartridge…"));
+                    string rescanStage = TM("burn_fg_rescanning", "Burn complete, rescanning cartridge…");
+                    SetProgressIndeterminate(rescanStage);
+                    if (App.Activity is { } rescanAct)
+                        BurnForegroundService.StartOrUpdate(rescanAct, "ChisFlash Water", rescanStage, -1);
+                    try
+                    {
+                        await session.AnalyzeAsync(configuration: true, preserveProfile: true);
+                        rescanOk = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        rescanErr = ex.Message;
+                        AddLog(TMf("burn_rescan_failed", "Burn completed, but automatic rescan failed: {0}", ex.Message));
+                    }
+                }
+
+                speedSummary = session.BuildPostOperationSpeedSummaryLog();
+            },
+            initialPercent: 0,
+            vibrateOnSuccess: true,
+            completionDetail: () => skipRescanFor10V
+                ? TM("burn_done_no_rescan_msg", "Successfully written to cartridge. (Automatic rescan skipped to match the original 1.0V flow.)")
+                : rescanOk
+                    ? TM("burn_done_msg", "Successfully written to cartridge and rescanned.")
+                    : TMf("burn_done_rescan_warn_msg", "Successfully written to cartridge, but automatic rescan failed: {0}\nPlease tap Analyze Cart manually.", rescanErr ?? ""));
 
         string delayedHoldNotice = "";
         if (activeBundle?.Power.Mode == CartridgePowerMode.DelayedPowerOff &&
@@ -1775,39 +1795,29 @@ public sealed partial class MainView
                 holdSec);
         }
 
+        string speedNotice = string.IsNullOrWhiteSpace(speedSummary) ? "" : "\n\n" + speedSummary;
+        if (!string.IsNullOrWhiteSpace(speedSummary)) session.Log(speedSummary);
+
         if (skipRescanFor10V)
         {
-            string msg = TM("burn_done_no_rescan_msg", "Successfully written to cartridge. (Automatic rescan skipped to match the original 1.0V flow.)") + delayedHoldNotice;
-            AddLog(msg.Replace('\n', ' '));
-            ShowNoticeModal(TM("burn_done_title", "Burn Complete"), msg);
+            string doneMsg10V = TM("burn_done_no_rescan_msg", "Successfully written to cartridge. (Automatic rescan skipped to match the original 1.0V flow.)");
+            AddLog(doneMsg10V);
+            ShowNoticeModal(TM("burn_done_title", "Burn Complete"), doneMsg10V + delayedHoldNotice + speedNotice);
             return;
         }
 
-        AddLog(TM("burn_done_rescan_log", "Burn complete! Rescanning cartridge…"));
-        bool rescanOk = false;
-        string? rescanErr = null;
-        try
-        {
-            await session.AnalyzeAsync(configuration: true, preserveProfile: true);
-            rescanOk = true;
-        }
-        catch (Exception ex)
-        {
-            rescanErr = ex.Message;
-            AddLog(TMf("burn_rescan_failed", "Burn completed, but automatic rescan failed: {0}", ex.Message));
-        }
         InvalidateWorkspaceMutation();
         RenderQueue();
         RefreshSaveGameList();
         if (rescanOk)
         {
             ShowNoticeModal(TM("burn_done_title", "Burn Complete"),
-                TM("burn_done_msg", "Successfully written to cartridge and rescanned.") + delayedHoldNotice);
+                TM("burn_done_msg", "Successfully written to cartridge and rescanned.") + delayedHoldNotice + speedNotice);
         }
         else
         {
             ShowNoticeModal(TM("burn_done_title", "Burn Complete"),
-                TMf("burn_done_rescan_warn_msg", "Successfully written to cartridge, but automatic rescan failed: {0}\nPlease tap Analyze Cart manually.", rescanErr ?? "") + delayedHoldNotice);
+                TMf("burn_done_rescan_warn_msg", "Successfully written to cartridge, but automatic rescan failed: {0}\nPlease tap Analyze Cart manually.", rescanErr ?? "") + delayedHoldNotice + speedNotice);
         }
     }
 
@@ -1852,27 +1862,23 @@ public sealed partial class MainView
                             destructive: task == Maintenance.EraseNor);
                         if (!ok) return;
                         var ct = activeCts?.Token ?? CancellationToken.None;
-                        var activity = App.Activity;
-                        bool keepAlive = task == Maintenance.EraseNor && activity is not null;
-                        if (keepAlive)
+                        if (task == Maintenance.EraseNor)
                         {
-                            isBurningForeground = true;
-                            activity!.SetKeepScreenOn(true);
-                            BurnForegroundService.StartOrUpdate(activity, "ChisFlash Water", label, -1);
+                            await RunWithForegroundKeepAliveAsync(
+                                label,
+                                async () =>
+                                {
+                                    BeginSessionOperation();
+                                    await Task.Run(() => session.Maintain(task, ct), ct);
+                                });
                         }
-                        try
+                        else
                         {
+                            BeginSessionOperation();
                             await Task.Run(() => session.Maintain(task, ct), ct);
                         }
-                        finally
-                        {
-                            if (keepAlive)
-                            {
-                                isBurningForeground = false;
-                                activity!.SetKeepScreenOn(false);
-                                BurnForegroundService.Stop(activity);
-                            }
-                        }
+                        if (session.BuildPostOperationSpeedSummaryLog() is { } maintSpeed)
+                            session.Log(maintSpeed);
                         InvalidateWorkspaceMutation();
                         RenderQueue();
                         AddLog(TMf("maint_done", "Maintenance complete: {0}", label));

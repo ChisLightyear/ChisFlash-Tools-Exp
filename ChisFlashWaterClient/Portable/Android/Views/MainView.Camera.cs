@@ -103,6 +103,7 @@ public sealed partial class MainView
                 TM("cam_discard_title", "Discard Changes"),
                 TM("cam_discard_msg", "The current album has unsaved changes. Continue and discard them?"),
                 destructive: true)) return;
+        BeginSessionOperation();
         byte[] raw = await Task.Run(() => session.TransferCameraSave());
         camDirty = false;
         LoadCameraAlbum(raw);
@@ -149,6 +150,7 @@ public sealed partial class MainView
                 destructive: true)) return;
         byte[] snapshot = camData.ToArray();
         int startRev = camRevision;
+        BeginSessionOperation();
         await Task.Run(() => session.TransferCameraSave(snapshot));
         if (camRevision == startRev)
             camDirty = false;

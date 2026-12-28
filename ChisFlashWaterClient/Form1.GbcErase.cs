@@ -21,6 +21,8 @@ public partial class Form1
         BeginMeasuredProgress(T("ui", "erase_entire_nor", "Erase Entire NOR"),
             capacity, 1);
         BeginMeasuredProgressPhase(1, true, T("status", "erase_entire_nor_busy", "Erasing entire NOR…"));
+        AppendLog(Tf("log", "erase_entire_nor_target_start",
+            "Erase NOR target {0}: 0x{1:X8}-0x{2:X8}.", 0, 0, Math.Max(0, capacity - 1)));
         try
         {
             if (protocol.GbLinkGbc is { } link)
@@ -29,6 +31,10 @@ public partial class Form1
                 link.UseMbcx = capacity == 0x2000000;
                 link.Erase(null);
                 FinishLandscapeErase(started, capacity);
+                AppendLog(Tf("log", "erase_entire_nor_target_done",
+                    "NOR target {0} erase completed.", 0));
+                AppendLog(Tf("log", "legacy_rom_erase_time",
+                    "ROM erase took {0:F3} s.", System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalSeconds));
                 CompleteMeasuredProgress(T("ui", "erase_entire_nor", "Erase Entire NOR"));
                 return;
             }
@@ -57,6 +63,10 @@ public partial class Form1
             }
 
             FinishLandscapeErase(eraseStart, capacity);
+            AppendLog(Tf("log", "erase_entire_nor_target_done",
+                "NOR target {0} erase completed.", 0));
+            AppendLog(Tf("log", "legacy_rom_erase_time",
+                "ROM erase took {0:F3} s.", System.Diagnostics.Stopwatch.GetElapsedTime(eraseStart).TotalSeconds));
             CompleteMeasuredProgress(T("ui", "erase_entire_nor", "Erase Entire NOR"));
         }
         catch

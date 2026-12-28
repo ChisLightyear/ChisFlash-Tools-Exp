@@ -676,7 +676,7 @@ public partial class Form1
                 }
                 if (!TrySelectBeggarMaxRomBank(protocol, 0, ref bank))
                     throw new IOException(ShellText("无法回到 ROM bank 0。", "Could not restore ROM bank 0."));
-                CompleteMeasuredProgress(title);
+                CompleteGbaRomProgress(protocol);
             });
             succeeded = true;
             foreach (var (_, content) in writes) mbc5TitleEditSources.Remove(content);
@@ -734,8 +734,21 @@ public partial class Form1
         int banks = image.Length / GbcNorImageWriter.BankBytes;
         int total = checked(sectors.Count + banks);
         BeginMeasuredProgress(title, total, total);
+        TimeSpan eraseElapsed = TimeSpan.Zero;
+        TimeSpan programElapsed = TimeSpan.Zero;
+        long programmedBytes = 0;
+        int eraseDone = 0;
+        int writeDone = 0;
         if (sectors.Count > 0)
+        {
             BeginMeasuredProgressPhase(sectors.Count, true, BuildProgressDetailText(title, "progress_phase_erase", "Erase"));
+            AppendLog(Tf(
+                "log",
+                "program_segment_erase_prepare",
+                "Erase-before-write: {0} | {1} sector(s)",
+                title,
+                sectors.Count));
+        }
         int selectedBank = -1;
         bool SelectBank(int bank) => TrySelectBeggarMaxRomBank(protocol, bank, ref selectedBank);
         bool programming = false;
@@ -744,12 +757,21 @@ public partial class Form1
             if (programming) return;
             programming = true;
             BeginMeasuredProgressPhase(banks, false, BuildProgressDetailText(title, "progress_phase_write", "Write"));
+            AppendLog(Tf(
+                "log",
+                "legacy_rom_program_begin",
+                "Start writing: {0} | 0x{1:X6}-0x{2:X6} | {3}",
+                title,
+                0u,
+                (uint)Math.Max(0, image.Length - 1),
+                FormatMiBSize(image.Length)));
         }
         try
         {
             Action<int, byte[]> programBank = (bank, data) =>
             {
                 BeginProgramPhase();
+                long bankWriteStart = System.Diagnostics.Stopwatch.GetTimestamp();
                 if (protocol.GbLinkGbc is { } agent)
                 {
                     selectedBank = -1;
@@ -758,6 +780,8 @@ public partial class Form1
                         cancellationToken.ThrowIfCancellationRequested();
                         agent.ProgramBank(bank, offset, data.AsSpan(offset, 2048));
                     }
+                    programElapsed += System.Diagnostics.Stopwatch.GetElapsedTime(bankWriteStart);
+                    programmedBytes += data.Length;
                     return;
                 }
                 if (!SelectBank(bank)) throw new IOException("ROM bank selection failed.");
@@ -767,6 +791,8 @@ public partial class Form1
                     if (!protocol.TryProgramGbcRom((uint)(GetBeggarMaxBankBaseAddress(protocol, bank) + offset), data.AsSpan(offset, 4096).ToArray(), (ushort)burn.BufferWriteBytes, BeggarMaxWriteTimeoutMs))
                         throw new IOException("GB ROM programming failed.");
                 }
+                programElapsed += System.Diagnostics.Stopwatch.GetElapsedTime(bankWriteStart);
+                programmedBytes += data.Length;
             };
             Action restoreBank = () =>
             {
@@ -774,14 +800,48 @@ public partial class Form1
             };
             Action<int, int, string> progress = (_, _, phase) =>
             {
-                if (phase == "write") BeginProgramPhase();
+                if (phase == "erase")
+                {
+                    eraseDone++;
+                    int eraseTotal = Math.Max(1, sectors.Count);
+                    int logStep = Math.Max(8, (eraseTotal + 15) / 16);
+                    if (eraseTotal <= 4 || eraseDone == 1 || eraseDone == eraseTotal || eraseDone % logStep == 0)
+                    {
+                        AppendProgressLog("gbc-image:erase", Tf(
+                            "log",
+                            "erase_segment_progress",
+                            "Erase | {0}: sector {1}/{2}",
+                            title, eraseDone, eraseTotal));
+                    }
+                }
+                else if (phase == "write")
+                {
+                    BeginProgramPhase();
+                    writeDone++;
+                    int writeTotal = Math.Max(1, banks);
+                    int logStep = Math.Max(8, (writeTotal + 15) / 16);
+                    if (writeTotal <= 4 || writeDone == 1 || writeDone == writeTotal || writeDone % logStep == 0)
+                    {
+                        AppendProgressLog("gbc-image:write", Tf(
+                            "log",
+                            "program_bank_progress",
+                            "Write | {0}: bank {1}/{2}",
+                            title, writeDone, writeTotal));
+                    }
+                }
                 AdvanceMeasuredProgress(1, 1);
             };
 
-            Action<int, int> eraseSector = CreateGbcSectorEraser(protocol, SelectBank, cancellationToken);
+            Action<int, int> rawEraseSector = CreateGbcSectorEraser(protocol, SelectBank, cancellationToken);
+            Action<int, int> eraseSector = (offset, size) =>
+            {
+                long sectorEraseStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                rawEraseSector(offset, size);
+                eraseElapsed += System.Diagnostics.Stopwatch.GetElapsedTime(sectorEraseStart);
+            };
             GbcNorImageWriter.WriteForSectorMap(image, burn.DeviceSizeBytes, sectors,
                 eraseSector, programBank, restoreBank, progress, cancellationToken);
-            CompleteMeasuredProgress(title);
+            CompleteGbaRomProgress(image.Length, programmedBytes, eraseElapsed, programElapsed);
         }
         catch { AbortMeasuredProgress(); throw; }
     }

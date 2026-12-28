@@ -2798,10 +2798,12 @@ public partial class Form1
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 byte[] workingRomBytes = romBytes.ToArray();
+                var appliedPatches = new List<string>();
 
                 if (shouldApplyWaitcntPatch)
                 {
                     WaitcntPatchService.Apply(workingRomBytes);
+                    appliedPatches.Add("WAITCNT");
                     cancellationToken.ThrowIfCancellationRequested();
                 }
 
@@ -2809,6 +2811,8 @@ public partial class Form1
                 if (shouldApplyFlashPatch && !GbaFlashSavePatchService.TryPrepare(ref workingRomBytes))
                     throw new InvalidDataException(GbaCardText("patch_flash_failed",
                         "当前 ROM 无法应用 FLASH 存档补丁。", "The FLASH save patch could not be applied to this ROM."));
+                if (shouldApplyFlashPatch)
+                    appliedPatches.Add("FLASH");
 
                 if (shouldApplySramPatch)
                 {
@@ -2823,6 +2827,7 @@ public partial class Form1
                     }
 
                     workingRomBytes = sramPatchResult.RomData;
+                    appliedPatches.Add($"SRAM ({sramPatchResult.PatchSetName ?? item.SramPatchTargetIdentifier})");
                     cancellationToken.ThrowIfCancellationRequested();
                 }
 
@@ -2840,9 +2845,20 @@ public partial class Form1
                     if (batterylessResult.Patched)
                     {
                         workingRomBytes = batterylessResult.RomData;
+                        appliedPatches.Add("Batteryless");
                     }
 
                     cancellationToken.ThrowIfCancellationRequested();
+                }
+
+                if (appliedPatches.Count > 0)
+                {
+                    AppendLog(Tf(
+                        "log",
+                        "rom_patches_applied",
+                        "Applied patches: {0} -> {1}",
+                        item.FileName,
+                        string.Join(" + ", appliedPatches)));
                 }
 
                 EnsureReplacementRomFits(item, workingRomBytes.Length);
@@ -2857,7 +2873,8 @@ public partial class Form1
         NorGeometryInfo geometry,
         IReadOnlyList<WaterNorWriteSegment> segments,
         CancellationToken cancellationToken = default,
-        BurnProfileMode? burnProfileMode = null)
+        BurnProfileMode? burnProfileMode = null,
+        bool directLegacyAddress = false)
     {
         bool originalBeggarWindow =
             burnProfileMode is (BurnProfileMode.BeggarNoBattery or BurnProfileMode.BeggarFram or BurnProfileMode.BeggarWithBattery) &&
@@ -2867,7 +2884,7 @@ public partial class Form1
         {
             for (int index = 0; index < segments.Count; index++)
                 ProgramNorSegment(protocol, programmerKind, geometry, segments[index], index + 1, segments.Count,
-                    ref selectedBucket, cancellationToken, originalBeggarWindow);
+                    ref selectedBucket, cancellationToken, originalBeggarWindow, directLegacyAddress);
         }
         catch (OperationCanceledException)
         {
@@ -2887,7 +2904,8 @@ public partial class Form1
         int segmentCount,
         ref int selectedBucket,
         CancellationToken cancellationToken,
-        bool originalBeggarWindow = false)
+        bool originalBeggarWindow = false,
+        bool directLegacyAddress = false)
     {
         cancellationToken.ThrowIfCancellationRequested();
         int sectorSize = geometry.SectorSizeBytes > 0
@@ -2941,7 +2959,10 @@ public partial class Form1
 
                 uint sectorAddress = segment.StartAddress + (uint)(sectorIndex * sectorSize);
                 long eraseStart = StartLandscapeErase();
-                if (!TryEraseRomSectorForProgrammer(protocol, programmerKind, sectorAddress, ref selectedBucket))
+                bool erased = directLegacyAddress && programmerKind == ProgrammerKind.BeggarLegacy
+                    ? TryEraseLegacyBeggarSector(protocol, sectorAddress, Timeout.Infinite)
+                    : TryEraseRomSectorForProgrammer(protocol, programmerKind, sectorAddress, ref selectedBucket);
+                if (!erased)
                 {
                     throw new InvalidOperationException(
                         Tf(
@@ -2993,7 +3014,10 @@ public partial class Form1
 
             uint sectorAddress = segment.StartAddress + (uint)(sectorIndex * sectorSize);
             long eraseStart = StartLandscapeErase();
-            if (!TryEraseRomSectorForProgrammer(protocol, programmerKind, sectorAddress, ref selectedBucket))
+            bool sectorErased = directLegacyAddress && programmerKind == ProgrammerKind.BeggarLegacy
+                ? TryEraseLegacyBeggarSector(protocol, sectorAddress, Timeout.Infinite)
+                : TryEraseRomSectorForProgrammer(protocol, programmerKind, sectorAddress, ref selectedBucket);
+            if (!sectorErased)
             {
                 throw new InvalidOperationException(
                     Tf(
@@ -3033,7 +3057,7 @@ public partial class Form1
             {
                 ProgramNorSectorChunks(protocol, programmerKind, sectorAddress, sectorData, bufferWriteBytes,
                     segment.Label, sectorOffset, emitLogs: false, cancellationToken, ref selectedBucket,
-                    originalBeggarWindow: originalBeggarWindow);
+                    directLegacyAddress: directLegacyAddress, originalBeggarWindow: originalBeggarWindow);
                 programmedBytes += sectorData.Length;
 
                 cancellationToken.ThrowIfCancellationRequested();

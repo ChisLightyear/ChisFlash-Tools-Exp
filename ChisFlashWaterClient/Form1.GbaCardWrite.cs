@@ -53,13 +53,117 @@ public partial class Form1
         return result;
     }
 
+    internal (TimeSpan Erase, TimeSpan Program) WriteLegacyGbaRomWithLogs(
+        byte[] image,
+        string label,
+        int sectorSizeBytes,
+        Action<uint, ushort> writeWord,
+        Func<uint, int, byte[]> readRom,
+        Action<uint, byte[], ushort> programRom,
+        CancellationToken cancellationToken,
+        Action? beforeErase = null,
+        (int Capacity, int SectorSize, int BufferSize)? writeLayout = null,
+        bool emitCompletionSummary = true)
+    {
+        int effectiveSector = sectorSizeBytes > 0 ? sectorSizeBytes : WaterWlMappingCodec.SectorSize;
+        int estSectors = Math.Max(1, (image.Length + effectiveSector - 1) / effectiveSector);
+        int writeUnits = Math.Max(1, (image.Length + 4095) / 4096);
+        uint endAddress = (uint)Math.Max(0, image.Length - 1);
+
+        AppendLog(Tf(
+            "log",
+            "program_segment_begin",
+            "Program segment {0}/{1}: {2} | 0x{3:X6}-0x{4:X6} | {5} sector(s)",
+            1, 1, label, 0u, endAddress, estSectors));
+
+        bool didErase = false;
+        int written = 0;
+        int lastLoggedWriteSector = 0;
+        var timing = LegacyGbaRomWriter.Write(
+            image,
+            writeWord,
+            readRom,
+            programRom,
+            Thread.Sleep,
+            (current, total, step) =>
+            {
+                if (step == "erase")
+                {
+                    int done = Math.Clamp(total - current + 1, 1, total);
+                    int eraseStep = Math.Max(8, (total + 15) / 16);
+                    if (total <= 4 || done == 1 || done == total || done % eraseStep == 0)
+                    {
+                        AppendProgressLog("legacy-rom:erase", Tf(
+                            "log",
+                            "erase_segment_progress",
+                            "Erase | {0}: sector {1}/{2}",
+                            label, done, total));
+                    }
+                    return;
+                }
+                if (step != "write") return;
+                AdvanceMeasuredProgress(current - written, 1);
+                written = current;
+                int doneSector = Math.Min(estSectors, (current + effectiveSector - 1) / effectiveSector);
+                int writeStep = Math.Max(8, (estSectors + 15) / 16);
+                if (doneSector > lastLoggedWriteSector &&
+                    (estSectors <= 4 || doneSector == 1 || doneSector == estSectors || doneSector % writeStep == 0))
+                {
+                    lastLoggedWriteSector = doneSector;
+                    AppendProgressLog("legacy-rom:write", Tf(
+                        "log",
+                        "program_segment_progress",
+                        "Write | {0}: sector {1}/{2}",
+                        label, doneSector, estSectors));
+                }
+            },
+            cancellationToken,
+            beforeErase: beforeErase,
+            startSectorErase: StartLandscapeErase,
+            finishSectorErase: FinishLegacyRomSectorErase,
+            beginErase: count =>
+            {
+                didErase = true;
+                BeginMeasuredProgressPhase(count, true, BuildProgressDetailText(label, "progress_phase_erase", "Erase"));
+                AppendLog(Tf(
+                    "log",
+                    "program_segment_erase_prepare",
+                    "Erase-before-write: {0} | {1} sector(s)",
+                    label, count));
+            },
+            beginProgram: () =>
+            {
+                if (!didErase)
+                {
+                    AppendLog(Tf(
+                        "log",
+                        "legacy_rom_erase_skipped",
+                        "Erase skipped: {0} (head already FF)",
+                        label));
+                }
+                BeginMeasuredProgressPhase(writeUnits, false, BuildProgressDetailText(label, "progress_phase_write", "Write"), image.Length);
+                AppendLog(Tf(
+                    "log",
+                    "legacy_rom_program_begin",
+                    "Start writing: {0} | 0x{1:X6}-0x{2:X6} | {3}",
+                    label, 0u, endAddress, FormatMiBSize(image.Length)));
+            },
+            writeLayout: writeLayout);
+
+        if (emitCompletionSummary)
+            CompleteLegacyGbaRomProgress(image.Length, timing);
+        return timing;
+    }
+
     private void ProgramLegacyGbaTitleSector(WaterDeviceProtocol protocol, NorGeometryInfo geometry, byte[] sector,
         string label, CancellationToken cancellationToken)
     {
         int units = (sector.Length + 4095) / 4096;
-        int written = 0;
         BeginMeasuredProgress(label, sector.Length, units);
-        var timing = LegacyGbaRomWriter.Write(sector,
+        WriteLegacyGbaRomWithLogs(
+            sector,
+            label,
+            sector.Length,
             (address, value) =>
             {
                 if (!protocol.TryWriteGbaNorCommands([(address, value)], Timeout.Infinite))
@@ -77,13 +181,8 @@ public partial class Form1
                 if (!protocol.TryProgramRom(address, data, bufferBytes, Timeout.Infinite))
                     throw new IOException(ClientText.T("client", "legacy_data_ack", "No ACK received for the Beggar ROM data."));
             },
-            Thread.Sleep,
-            (current, _, phase) => { if (phase == "write") { AdvanceMeasuredProgress(current - written, 1); written = current; } },
-            cancellationToken, startSectorErase: StartLandscapeErase, finishSectorErase: FinishLegacyRomSectorErase,
-            beginErase: count => BeginMeasuredProgressPhase(count, true, BuildProgressDetailText(label, "progress_phase_erase", "Erase")),
-            beginProgram: () => BeginMeasuredProgressPhase(units, false, BuildProgressDetailText(label, "progress_phase_write", "Write"), sector.Length),
+            cancellationToken,
             writeLayout: (geometry.DeviceSizeBytes, sector.Length, geometry.BufferWriteBytes));
-        CompleteLegacyGbaRomProgress(sector.Length, timing);
     }
 
     private async Task BurnSingleGbaAsync(PendingRomImportItem? queued = null)
@@ -138,21 +237,19 @@ public partial class Form1
                 {
                     string title = ClientText.T("client", "single_rom", "Single-game ROM");
                     int writeUnits = (image.Length + 4095) / 4096;
+                    int sectorSize = ResolveGbaPpbSectorSizeBytes(scan);
                     BeginMeasuredProgress(title, image.Length + (long)clearSectors.Length * scan.Geometry.SectorSizeBytes, writeUnits + clearSectors.Length);
-                    int written = 0;
-                    var timing = LegacyGbaRomWriter.Write(image,
+                    WriteLegacyGbaRomWithLogs(
+                        image,
+                        title,
+                        sectorSize,
                         (address, word) => { if (!protocol.TryWriteGbaNorCommands([(address, word)], Timeout.Infinite)) throw new IOException(ClientText.T("client", "single_command_ack", "No ACK received for the single-game ROM command.")); },
                         (address, length) => { byte[] data = new byte[length]; if (!protocol.TryReadRom(address, data, Timeout.Infinite)) throw new IOException(ClientText.T("client", "single_status_failed", "Failed to read the single-game ROM status.")); return data; },
                         (address, data, buffer) => { if (!protocol.TryProgramRom(address, data, buffer, Timeout.Infinite)) throw new IOException(ClientText.T("client", "single_data_ack", "No ACK received for the single-game ROM data.")); },
-                        Thread.Sleep,
-                        (current, _, phase) => { if (phase == "write") { AdvanceMeasuredProgress(current - written, 1); written = current; } }, cancellation.Token,
+                        cancellation.Token,
                         beforeErase: clearSectors.Length == 0 ? null :
                             () => EraseGbaWorkspaceSectors(protocol, kind, scan, clearSectors, directLegacyErase, cancellation.Token),
-                        startSectorErase: StartLandscapeErase, finishSectorErase: FinishLegacyRomSectorErase,
-                        beginErase: count => BeginMeasuredProgressPhase(count, true, BuildProgressDetailText(title, "progress_phase_erase", "Erase")),
-                        beginProgram: () => BeginMeasuredProgressPhase(writeUnits, false, BuildProgressDetailText(title, "progress_phase_write", "Write"), image.Length),
-                        writeLayout: (scan.Geometry.DeviceSizeBytes, ResolveGbaPpbSectorSizeBytes(scan), scan.Geometry.BufferWriteBytes));
-                    CompleteLegacyGbaRomProgress(image.Length, timing);
+                        writeLayout: (scan.Geometry.DeviceSizeBytes, sectorSize, scan.Geometry.BufferWriteBytes));
                 }
                 else
                 {
