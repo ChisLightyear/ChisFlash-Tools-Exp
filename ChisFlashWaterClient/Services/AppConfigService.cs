@@ -9,6 +9,7 @@ public static class AppConfigService
     private const string BurnSection = "burn";
     private const string ReleaseNotesSection = "release_notes";
     private const string FixedSlotMenusSection = "fixed_slot_menus";
+    private const string PreviewSection = "preview";
 
     private static string UserConfigPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChisFlashWaterClient", ConfigFileName);
@@ -217,6 +218,46 @@ public static class AppConfigService
     {
         var document = IniDocument.Load(ConfigPath);
         document.Set("mobile", "theme_mode", mode is "light" or "dark" ? mode : "system");
+        document.Save(ConfigPath);
+    }
+
+    public static string? LoadPreviewCoreId(bool isGbc)
+    {
+        string key = isGbc ? "core_gbc" : "core_gba";
+        string value = IniDocument.Load(ConfigPath).Get(PreviewSection, key, string.Empty);
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    public static void SavePreviewCoreId(bool isGbc, string? coreId)
+    {
+        var document = IniDocument.Load(ConfigPath);
+        document.Set(PreviewSection, isGbc ? "core_gbc" : "core_gba", coreId?.Trim() ?? string.Empty);
+        document.Save(ConfigPath);
+    }
+
+    public static bool LoadPreviewMuted()
+    {
+        string value = IniDocument.Load(ConfigPath).Get(PreviewSection, "muted", "false");
+        return value.Equals("true", StringComparison.OrdinalIgnoreCase) || value == "1";
+    }
+
+    public static void SavePreviewMuted(bool muted)
+    {
+        var document = IniDocument.Load(ConfigPath);
+        document.Set(PreviewSection, "muted", muted ? "true" : "false");
+        document.Save(ConfigPath);
+    }
+
+    public static string? LoadPreviewMirrorUrl()
+    {
+        string value = IniDocument.Load(ConfigPath).Get(PreviewSection, "mirror_url", string.Empty);
+        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+    }
+
+    public static void SavePreviewMirrorUrl(string? mirrorUrl)
+    {
+        var document = IniDocument.Load(ConfigPath);
+        document.Set(PreviewSection, "mirror_url", mirrorUrl?.Trim() ?? string.Empty);
         document.Save(ConfigPath);
     }
 

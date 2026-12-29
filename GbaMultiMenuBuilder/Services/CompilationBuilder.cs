@@ -1291,7 +1291,7 @@ public sealed class CompilationBuilder
         if (cart.Id == CartridgeDefinition.WaterLinkMultiNorId)
         {
             if (cart.SectorSize != WaterLinkLayout.SectorBytes || itemListOffset * cart.SectorSize != 0xC0000)
-                throw new InvalidDataException("奇美拉水线菜单目录布局不匹配。");
+                throw new InvalidDataException("Chimera WaterLink menu directory layout mismatch.");
             var ordered = OrderGamesByHiddenKeys(includedGames, keyOrder);
             var maps = ordered.Select(game => Enumerable.Range(
                 game.SectorOffset * cart.SectorSize / WaterLinkLayout.BucketBytes,
@@ -2408,7 +2408,10 @@ public sealed class CompilationBuilder
 
     private static string BuildGbaPreviewSecondaryInfo(PreparedGame game)
     {
-        var saveSlotText = game.SaveSlotIndex.HasValue ? $"槽位 {game.SaveSlotIndex.Value + 1}" : "无独立槽位";
+        bool isZh = IsGbcChineseLanguage(AppConfigService.LoadLanguageCode() ?? LanguageService.DefaultLanguageCode);
+        var saveSlotText = game.SaveSlotIndex.HasValue
+            ? (isZh ? $"槽位 {game.SaveSlotIndex.Value + 1}" : $"Slot {game.SaveSlotIndex.Value + 1}")
+            : (isZh ? "无独立槽位" : "No dedicated slot");
         return $"Font {game.TitleFont}  Block 0x{game.BlockCount:X}  {saveSlotText}";
     }
 
@@ -2462,7 +2465,7 @@ public sealed class CompilationBuilder
     private static void ValidateRequest(BuildRequest request, Func<string, string, string, string>? textResolver)
     {
         if (request.Cartridge.Id == CartridgeDefinition.WaterLinkMultiNorId && request.MinRomSize != WaterLinkLayout.BucketBytes)
-            throw new InvalidDataException("奇美拉水线使用4 MiB映射对齐。");
+            throw new InvalidDataException("Chimera WaterLink requires 4 MiB mapping alignment.");
         if (string.IsNullOrWhiteSpace(request.BaseMenuPath) || !File.Exists(request.BaseMenuPath))
         {
             throw new InvalidOperationException(T(textResolver, "error", "base_menu_not_found", "Base menu ROM was not found."));
@@ -2731,6 +2734,11 @@ public sealed class CompilationBuilder
         size = AlignUp(size, minRomSize);
 
         var saveSlotIndex = batteryPresent && game.SaveSlot.HasValue ? game.SaveSlot.Value - 1 : (int?)null;
+        var resolvedSaveType = ResolvePreparedMenuSaveType(game, sramPatchIdentifier, batteryPresent, saveSlotIndex);
+        if (resolvedSaveType == 0)
+        {
+            saveSlotIndex = null;
+        }
         return new PreparedGame
         {
             Index = index,
@@ -2747,7 +2755,7 @@ public sealed class CompilationBuilder
             CoverPath = game.CoverPath,
             CoverCleared = game.CoverCleared,
             SaveSlotIndex = saveSlotIndex,
-            SaveType = ResolvePreparedMenuSaveType(game, sramPatchIdentifier, batteryPresent, saveSlotIndex),
+            SaveType = resolvedSaveType,
             PatchedRomData = patchedRomData,
             SramPatchIdentifier = sramPatchIdentifier,
             BatterylessPatched = batterylessPatched,
@@ -2785,6 +2793,11 @@ public sealed class CompilationBuilder
         size = AlignUp(Math.Max(size, effectiveMinRomSize), minRomSize);
 
         var saveSlotIndex = batteryPresent && game.SaveSlot.HasValue ? game.SaveSlot.Value - 1 : (int?)null;
+        var resolvedSaveType = ResolvePreparedMenuSaveType(game, null, batteryPresent, saveSlotIndex);
+        if (resolvedSaveType == 0)
+        {
+            saveSlotIndex = null;
+        }
         return new PreparedGame
         {
             Index = index,
@@ -2801,7 +2814,7 @@ public sealed class CompilationBuilder
             CoverPath = game.CoverPath,
             CoverCleared = game.CoverCleared,
             SaveSlotIndex = saveSlotIndex,
-            SaveType = ResolvePreparedMenuSaveType(game, null, batteryPresent, saveSlotIndex),
+            SaveType = resolvedSaveType,
         };
     }
 
@@ -2816,7 +2829,7 @@ public sealed class CompilationBuilder
             return 0;
         }
 
-        if (game.MenuSaveType is > 0)
+        if (game.MenuSaveType.HasValue)
         {
             return game.MenuSaveType.Value;
         }
@@ -2842,6 +2855,7 @@ public sealed class CompilationBuilder
 
         return game.SaveTypeKind switch
         {
+            DetectedSaveTypeKind.None => 0,
             DetectedSaveTypeKind.Sram or DetectedSaveTypeKind.Eeprom => 1,
             DetectedSaveTypeKind.Flash1M => 3,
             _ => 2,

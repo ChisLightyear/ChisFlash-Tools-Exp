@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Threading;
 using Android.App;
 using Android.Content;
 using Android.Hardware.Usb;
@@ -26,7 +28,8 @@ internal static class AndroidUsbSerialManager
     private static UsbManager? usbManager;
     private static readonly Dictionary<string, UsbDevice> DeviceMap = new(StringComparer.OrdinalIgnoreCase);
     private static readonly object Sync = new();
-    private static TaskCompletionSource<bool>? pendingPermission;
+    private static readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> PendingPermissions = new(StringComparer.OrdinalIgnoreCase);
+    private static int nextPermissionRequestCode = 1000;
     private static UsbEventReceiver? receiver;
 
     public static event Action? DevicesChanged;
@@ -37,6 +40,7 @@ internal static class AndroidUsbSerialManager
         usbManager = (UsbManager?)appContext.GetSystemService(Context.UsbService);
 
         ProgrammerPorts.CustomEnumerator = EnumerateProgrammerPorts;
+        AndroidUsbCh347Manager.Initialize(usbManager);
         AndroidUsbMtpManager.Initialize(usbManager);
         SerialLinkFactory.GetPortNamesOverride = () =>
         {
@@ -71,6 +75,7 @@ internal static class AndroidUsbSerialManager
             foreach (var device in list.Values)
             {
                 if (device is null) continue;
+                if (AndroidUsbCh347Manager.IsCh347Device(device)) continue;
                 string vid = device.VendorId.ToString("X4");
                 string pid = device.ProductId.ToString("X4");
                 bool hasPermission = usbManager.HasPermission(device);
@@ -133,20 +138,39 @@ internal static class AndroidUsbSerialManager
         if (usbManager is null || appContext is null) return false;
         if (usbManager.HasPermission(device)) return true;
 
+        string key = device.DeviceName ?? $"{device.VendorId:X4}:{device.ProductId:X4}";
         var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        pendingPermission = tcs;
+        if (PendingPermissions.TryGetValue(key, out var previous))
+            previous.TrySetCanceled();
+        PendingPermissions[key] = tcs;
 
         var flags = OperatingSystem.IsAndroidVersionAtLeast(31)
             ? PendingIntentFlags.Mutable | PendingIntentFlags.UpdateCurrent
             : PendingIntentFlags.UpdateCurrent;
         var intent = new Intent(ActionUsbPermission);
         intent.SetPackage(appContext.PackageName);
-        var pendingIntent = PendingIntent.GetBroadcast(appContext, 0, intent, flags);
+        int reqCode = Interlocked.Increment(ref nextPermissionRequestCode);
+        var pendingIntent = PendingIntent.GetBroadcast(appContext, reqCode, intent, flags);
         usbManager.RequestPermission(device, pendingIntent);
 
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        cts.Token.Register(() => tcs.TrySetResult(false));
-        return await tcs.Task.ConfigureAwait(false);
+        using var reg = cts.Token.Register(() =>
+        {
+            PendingPermissions.TryRemove(new KeyValuePair<string, TaskCompletionSource<bool>>(key, tcs));
+            tcs.TrySetResult(false);
+        });
+        try
+        {
+            return await tcs.Task.ConfigureAwait(false);
+        }
+        catch (System.OperationCanceledException)
+        {
+            return false;
+        }
+        finally
+        {
+            PendingPermissions.TryRemove(new KeyValuePair<string, TaskCompletionSource<bool>>(key, tcs));
+        }
     }
 
     private static IEnumerable<ProgrammerPort> EnumerateProgrammerPorts()
@@ -179,12 +203,33 @@ internal static class AndroidUsbSerialManager
             if (intent.Action == ActionUsbPermission)
             {
                 bool granted = intent.GetBooleanExtra(UsbManager.ExtraPermissionGranted, false);
-                pendingPermission?.TrySetResult(granted);
+                UsbDevice? target = OperatingSystem.IsAndroidVersionAtLeast(33)
+                    ? (UsbDevice?)intent.GetParcelableExtra(UsbManager.ExtraDevice, Java.Lang.Class.FromType(typeof(UsbDevice)))
+                    : (UsbDevice?)intent.GetParcelableExtra(UsbManager.ExtraDevice);
+                if (target?.DeviceName is { } devName && PendingPermissions.TryRemove(devName, out var exact))
+                {
+                    exact.TrySetResult(granted);
+                }
+                else if (PendingPermissions.Count == 1)
+                {
+                    var onlyKey = PendingPermissions.Keys.FirstOrDefault();
+                    if (onlyKey is not null && PendingPermissions.TryRemove(onlyKey, out var fallback))
+                        fallback.TrySetResult(granted);
+                }
                 DevicesChanged?.Invoke();
             }
             else if (intent.Action is UsbManager.ActionUsbDeviceAttached or UsbManager.ActionUsbDeviceDetached)
             {
+                if (intent.Action == UsbManager.ActionUsbDeviceDetached)
+                {
+                    UsbDevice? detached = OperatingSystem.IsAndroidVersionAtLeast(33)
+                        ? (UsbDevice?)intent.GetParcelableExtra(UsbManager.ExtraDevice, Java.Lang.Class.FromType(typeof(UsbDevice)))
+                        : (UsbDevice?)intent.GetParcelableExtra(UsbManager.ExtraDevice);
+                    if (detached?.DeviceName is { } devName && PendingPermissions.TryRemove(devName, out var tcs))
+                        tcs.TrySetResult(false);
+                }
                 RefreshDevices();
+                AndroidUsbCh347Manager.RefreshDevices();
                 AndroidUsbMtpManager.RefreshMtpDevices();
                 DevicesChanged?.Invoke();
             }

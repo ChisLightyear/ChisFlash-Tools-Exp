@@ -7,6 +7,7 @@
   <ItemGroup>
     <ProjectReference Include="$(MSBuildThisFileDirectory)Core\ChisFlash.Core.csproj" />
     <ProjectReference Include="$(MSBuildThisFileDirectory)Devices\ChisFlash.Devices.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)Preview\ChisFlash.Preview.csproj" />
     <ProjectReference Include="$(MSBuildThisFileDirectory)SourceBridge\ChisFlash.SourceBridge.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 

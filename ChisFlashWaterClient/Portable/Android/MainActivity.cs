@@ -31,7 +31,7 @@ namespace ChisFlashWaterClient.AndroidApp;
     Resource = "@xml/device_filter")]
 public sealed class MainActivity : AvaloniaMainActivity<App>
 {
-    public const string BundledAssetsVersion = "2.046-r51";
+    public const string BundledAssetsVersion = "2.046-r52";
 
     public const int RequestRomTreeCode = 4001;
     public const int RequestSaveTreeCode = 4002;
@@ -47,11 +47,17 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
     public const int RequestBgImageCode = 4012;
     public const int RequestCameraSaveOpenCode = 4013;
     public const int RequestRtcOffsetSaveCode = 4014;
+    public const int RequestChipSaveFileCode = 4015;
+    public const int RequestPreviewCoreCode = 4016;
+    public const int RequestPreviewCustomMenuCode = 4017;
 
     public static event Action<Android.Net.Uri, int>? FolderPicked;
     public static event Action<Android.Net.Uri, int>? FilePicked;
+    public static event Action<IReadOnlyList<Android.Net.Uri>, int>? FilesPicked;
     public static event Action<Android.Net.Uri>? FileSavePicked;
     public static event Action<int>? PickerCanceled;
+    public static event Action? ActivityPaused;
+    public static event Action? ActivityStopped;
 
     private string? pendingCreateTag;
     public string? ConsumePendingCreateTag()
@@ -106,12 +112,14 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
         StartActivityForResult(intent, requestCode);
     }
 
-    public void OpenDocumentPicker(int requestCode, string mimeType = "*/*")
+    public void OpenDocumentPicker(int requestCode, string mimeType = "*/*", bool allowMultiple = false)
     {
         var intent = new Intent(Intent.ActionOpenDocument);
         intent.AddCategory(Intent.CategoryOpenable);
         intent.SetType(mimeType);
         intent.AddFlags(ActivityFlags.GrantReadUriPermission);
+        if (allowMultiple)
+            intent.PutExtra(Intent.ExtraAllowMultiple, true);
         StartActivityForResult(intent, requestCode);
     }
 
@@ -237,6 +245,19 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
             }
             catch { }
 
+            if (existingUri is not null)
+            {
+                try
+                {
+                    using var dst = resolver.OpenOutputStream(existingUri, "wt")
+                        ?? throw new IOException(LocalizedText.Tf("mobile", "saf_write_file_failed", "Could not write file: {0}", fileName));
+                    dst.Write(data, 0, data.Length);
+                    dst.Flush();
+                    return GetDisplayName(existingUri, fileName);
+                }
+                catch { }
+            }
+
             var targetUri = DocumentsContract.CreateDocument(resolver, parentUri, mimeType, fileName)
                 ?? throw new IOException(LocalizedText.Tf("mobile", "saf_create_failed", "Could not create file in granted folder: {0}", fileName));
             try
@@ -258,7 +279,12 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
                 try { deletedOld = DocumentsContract.DeleteDocument(resolver, existingUri); } catch { }
                 if (deletedOld)
                 {
-                    try { _ = DocumentsContract.RenameDocument(resolver, targetUri, fileName); } catch { }
+                    try
+                    {
+                        var renamed = DocumentsContract.RenameDocument(resolver, targetUri, fileName);
+                        if (renamed is not null) targetUri = renamed;
+                    }
+                    catch { }
                 }
             }
             return GetDisplayName(targetUri, fileName);
@@ -281,7 +307,7 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
             if (!string.IsNullOrWhiteSpace(info?.VersionName)) return info.VersionName;
         }
         catch { }
-        return "2.046 r51";
+        return "2.046 r52";
     }
 
     public bool HasPersistedTreePermission(Android.Net.Uri uri)
@@ -383,7 +409,37 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
     protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
     {
         base.OnActivityResult(requestCode, resultCode, data);
-        if (resultCode != Result.Ok || data?.Data is not { } uri)
+        if (resultCode != Result.Ok || data is null)
+        {
+            PickerCanceled?.Invoke(requestCode);
+            return;
+        }
+
+        if (requestCode == RequestFontFileCode)
+        {
+            var picked = new List<Android.Net.Uri>();
+            if (data.ClipData is { ItemCount: > 0 } clip)
+            {
+                for (int i = 0; i < clip.ItemCount; i++)
+                {
+                    if (clip.GetItemAt(i)?.Uri is { } itemUri)
+                        picked.Add(itemUri);
+                }
+            }
+            else if (data.Data is { } singleUri)
+            {
+                picked.Add(singleUri);
+            }
+            if (picked.Count == 0)
+            {
+                PickerCanceled?.Invoke(requestCode);
+                return;
+            }
+            FilesPicked?.Invoke(picked, requestCode);
+            return;
+        }
+
+        if (data.Data is not { } uri)
         {
             PickerCanceled?.Invoke(requestCode);
             return;
@@ -413,7 +469,20 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
     {
         if (IsFinishing)
             BurnForegroundService.Stop(this);
+        ActivityStopped?.Invoke();
         base.OnDestroy();
+    }
+
+    protected override void OnPause()
+    {
+        ActivityPaused?.Invoke();
+        base.OnPause();
+    }
+
+    protected override void OnStop()
+    {
+        ActivityStopped?.Invoke();
+        base.OnStop();
     }
 
     private void ExtractBundledAssetsIfNeeded()

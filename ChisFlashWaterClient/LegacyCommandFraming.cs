@@ -15,7 +15,7 @@ public static class LegacyCommandFraming
         bool program = opcode is 0xF4 or 0xFC;
         bool wordAddress = opcode == 0xF5;
         bool gbaWords = opcode is 0xF4 or 0xF5;
-        if (opcode is not (0xF4 or 0xF5 or 0xF7 or 0xFA or 0xFC))
+        if (opcode is not (0xF4 or 0xF5 or 0xF7 or 0xF9 or 0xFA or 0xFC))
             throw new NotSupportedException(ClientText.T("client", "carbonate_command_length", "Calcium carbonate compatibility mode does not support this command length."));
         int header = program ? 7 : 5;
         if (command.Length <= header) throw new ArgumentException(ClientText.T("client", "command_data_missing", "The write command has no data."), nameof(command));

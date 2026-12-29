@@ -69,6 +69,22 @@
       <Setter Property="Foreground" Value="{DynamicResource DangerInk}"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
+    <Style Selector="TextBlock.save-detailed">
+      <Setter Property="FontFamily" Value="Consolas,NSimSun,Segoe UI Symbol,monospace"/>
+      <Setter Property="FontSize" Value="10.5"/>
+      <Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
+    </Style>
+    <Style Selector="TextBlock.save-has-data">
+      <Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
+      <Setter Property="FontWeight" Value="Medium"/>
+    </Style>
+    <Style Selector="TextBlock.save-empty">
+      <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+    </Style>
+    <Style Selector="Border.row-drag-over">
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentInk}"/>
+      <Setter Property="BorderThickness" Value="0,2,0,0"/>
+    </Style>
     <Style Selector="Border.row-overflow">
       <Setter Property="BorderBrush" Value="{DynamicResource DangerInk}"/>
       <Setter Property="BorderThickness" Value="1.5"/>
@@ -133,6 +149,12 @@
           <Grid>
             <TextBlock x:Name="PreviewHint" Classes="field" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="136"/>
             <Image x:Name="Preview" Stretch="Uniform" RenderOptions.BitmapInterpolationMode="None"/>
+            <Border x:Name="PreviewStateBadge" IsVisible="False" CornerRadius="4" Padding="5,1"
+                    HorizontalAlignment="Right" VerticalAlignment="Top" Margin="4"
+                    Background="{DynamicResource WarnPillFill}" IsHitTestVisible="False">
+              <TextBlock x:Name="PreviewStateBadgeText" FontSize="10" FontWeight="SemiBold"
+                         Foreground="{DynamicResource WarnPillInk}"/>
+            </Border>
             <Border x:Name="GpioCard" IsVisible="False" Background="Transparent" Cursor="Hand" Padding="10,8">
               <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="3">
                 <TextBlock x:Name="GpioTitle" FontSize="11" HorizontalAlignment="Center" Foreground="{DynamicResource Muted}" TextTrimming="CharacterEllipsis"/>
@@ -146,7 +168,7 @@
       </Grid>
     </Border>
     <Border Grid.Row="3" Classes="card" Margin="20,0,20,0" ClipToBounds="True" x:Name="Workspace">
-      <Grid RowDefinitions="Auto,Auto,*,Auto">
+      <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
         <Grid x:Name="Toolbar" Margin="15,13" ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
           <TextBlock x:Name="ProfileLabel" FontWeight="SemiBold" Margin="0,0,4,0"/>
           <ComboBox Grid.Column="1" x:Name="Profiles" MaxDropDownHeight="520"/>
@@ -157,28 +179,42 @@
           <Button Grid.Column="6" x:Name="RemoveButton"/>
           <Button Grid.Column="7" x:Name="ClearButton"/>
         </Grid>
-        <Border Grid.Row="1" Background="{DynamicResource TableHeader}" BorderBrush="{DynamicResource Rule}" BorderThickness="0,1" Padding="16,10">
-          <Grid Classes="cells labels" ColumnDefinitions="48,81,78,2.4*,1.3*,148,1.2*,1.3*,102">
+        <Border Grid.Row="1" x:Name="WorkspaceInfoBanner" IsVisible="False" Margin="15,0,15,10" Padding="10,6"
+                CornerRadius="{DynamicResource ButtonRadius}" Background="{DynamicResource PreviewPanel}"
+                BorderBrush="{DynamicResource Rule}" BorderThickness="1">
+          <TextBlock x:Name="WorkspaceInfoText" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+        </Border>
+        <Border Grid.Row="2" Background="{DynamicResource TableHeader}" BorderBrush="{DynamicResource Rule}" BorderThickness="0,1" Padding="16,10">
+          <Grid x:Name="HeaderGrid" Classes="cells labels" ColumnDefinitions="64,81,78,2.4*,1.3*,148,1.2*,1.3*,102">
             <TextBlock Text="#"/><TextBlock x:Name="ColState" Grid.Column="1"/><TextBlock x:Name="ColPlatform" Grid.Column="2"/>
-            <TextBlock x:Name="ColTitle" Grid.Column="3"/><TextBlock x:Name="ColHeader" Grid.Column="4"/>
-            <TextBlock x:Name="ColSize" Grid.Column="5"/><TextBlock x:Name="ColSave" Grid.Column="6"/>
-            <TextBlock x:Name="ColPatch" Grid.Column="7"/><TextBlock x:Name="ColOffset" Grid.Column="8"/>
+            <TextBlock x:Name="ColTitle" Grid.Column="3" MinWidth="120"/><TextBlock x:Name="ColHeader" Grid.Column="4" MinWidth="70"/>
+            <TextBlock x:Name="ColSize" Grid.Column="5" MinWidth="110"/><TextBlock x:Name="ColSave" Grid.Column="6" MinWidth="80"/>
+            <TextBlock x:Name="ColPatch" Grid.Column="7" MinWidth="80"/><TextBlock x:Name="ColOffset" Grid.Column="8"/>
+            <GridSplitter Grid.Column="3" Width="5" HorizontalAlignment="Right" Background="Transparent" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext"/>
+            <GridSplitter Grid.Column="4" Width="5" HorizontalAlignment="Right" Background="Transparent" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext"/>
+            <GridSplitter Grid.Column="5" Width="5" HorizontalAlignment="Right" Background="Transparent" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext"/>
+            <GridSplitter Grid.Column="6" Width="5" HorizontalAlignment="Right" Background="Transparent" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext"/>
+            <GridSplitter Grid.Column="7" Width="5" HorizontalAlignment="Right" Background="Transparent" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext"/>
           </Grid>
         </Border>
-        <Grid Grid.Row="2" x:Name="DropArea" DragDrop.AllowDrop="True">
+        <Grid Grid.Row="3" x:Name="DropArea" DragDrop.AllowDrop="True">
           <ListBox x:Name="Games" Background="Transparent" BorderThickness="0" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
             <ListBox.ItemTemplate>
               <DataTemplate>
-                <Border BorderBrush="{DynamicResource RowLine}" BorderThickness="0,0,0,1" Padding="16,0" Height="46" Classes.row-overflow="{Binding IsOverflowRow}">
-                  <Grid Classes="cells" ColumnDefinitions="48,81,78,2.4*,1.3*,148,1.2*,1.3*,102">
-                    <TextBlock Text="{Binding Number}" Foreground="{DynamicResource Muted}" Classes.size-overflow="{Binding IsOverflowRow}"/>
+                <Border BorderBrush="{DynamicResource RowLine}" BorderThickness="0,0,0,1" Padding="16,0" Height="46" Classes.row-overflow="{Binding IsOverflowRow}" ToolTip.Tip="{Binding DetailTooltip}">
+                  <Grid Classes="cells" ColumnDefinitions="64,81,78,2.4*,1.3*,148,1.2*,1.3*,102">
+                    <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                      <CheckBox IsVisible="{Binding ShowCheck}" IsChecked="{Binding IsChecked, Mode=OneWay}"
+                                Tag="{Binding Index}" Click="OnRowCheckClicked" MinWidth="0" Padding="0" Margin="0" VerticalAlignment="Center"/>
+                      <TextBlock Text="{Binding Number}" Foreground="{DynamicResource Muted}" Classes.size-overflow="{Binding IsOverflowRow}" VerticalAlignment="Center"/>
+                    </StackPanel>
                     <TextBlock Grid.Column="1" Text="{Binding State}" Foreground="{DynamicResource AccentInk}"/>
                     <TextBlock Grid.Column="2" Text="{Binding Platform}"/>
-                    <TextBlock Grid.Column="3" Text="{Binding Title}" FontWeight="SemiBold" ToolTip.Tip="{Binding Title}"/>
-                    <TextBlock Grid.Column="4" Text="{Binding Header}" ToolTip.Tip="{Binding Header}"/>
-                    <TextBlock Grid.Column="5" Text="{Binding SizeText}" Classes.size-expanded="{Binding IsExpandedOnly}" Classes.size-overflow="{Binding IsOverflowRow}" ToolTip.Tip="{Binding SizeTooltip}"/>
-                    <TextBlock Grid.Column="6" Text="{Binding Save}" ToolTip.Tip="{Binding Save}"/>
-                    <TextBlock Grid.Column="7" Text="{Binding Patches}" ToolTip.Tip="{Binding Patches}"/>
+                    <TextBlock Grid.Column="3" Text="{Binding Title}" FontWeight="SemiBold"/>
+                    <TextBlock Grid.Column="4" Text="{Binding Header}"/>
+                    <TextBlock Grid.Column="5" Text="{Binding SizeText}" Classes.size-expanded="{Binding IsExpandedOnly}" Classes.size-overflow="{Binding IsOverflowRow}"/>
+                    <TextBlock Grid.Column="6" Text="{Binding Save}" Classes.save-detailed="{Binding HasDetailedSaveDistribution}" Classes.save-has-data="{Binding HasSaveData}" Classes.save-empty="{Binding IsEmptySaveSlot}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="7" Text="{Binding Patches}"/>
                     <TextBlock Grid.Column="8" Text="{Binding Location}" Foreground="{DynamicResource Muted}"/>
                   </Grid>
                 </Border>
@@ -191,12 +227,13 @@
             <TextBlock x:Name="DropDetails" HorizontalAlignment="Center" Foreground="{DynamicResource Muted}" FontSize="13"/>
           </StackPanel>
         </Grid>
-        <Border Grid.Row="3" BorderBrush="{DynamicResource Rule}" BorderThickness="0,1,0,0" Padding="14,10">
+        <Border Grid.Row="4" BorderBrush="{DynamicResource Rule}" BorderThickness="0,1,0,0" Padding="14,10">
           <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
             <StackPanel Orientation="Horizontal" Spacing="6" x:Name="RowActions">
               <Button x:Name="Up" Content="↑" FontSize="17"/><Button x:Name="Down" Content="↓" FontSize="17"/>
               <Button x:Name="EditButton"/><Button x:Name="ExportGameButton"/><Button x:Name="SaveButton"/>
               <Button x:Name="MatchCoversButton"/><Button x:Name="ManageCoversButton"/>
+              <CheckBox x:Name="WaitcntAllCheck" IsThreeState="True" VerticalAlignment="Center" Margin="6,0,0,0" IsVisible="False"/>
             </StackPanel>
             <TextBlock Grid.Column="1" x:Name="ConfigSummary" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0" FontSize="12" Foreground="{DynamicResource AccentInk}" TextTrimming="CharacterEllipsis" IsVisible="False"/>
             <TextBlock Grid.Column="2" x:Name="Summary" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0" TextTrimming="CharacterEllipsis" FontSize="13"/>
@@ -210,13 +247,14 @@
     <Border Grid.Row="5" x:Name="StatusFooter" Margin="16,4,12,6" Padding="6,3"
             CornerRadius="{DynamicResource ButtonRadius}" BorderThickness="1"
             Background="Transparent" BorderBrush="Transparent">
-      <Grid ColumnDefinitions="*,Auto,186,Auto" ColumnSpacing="16">
+      <Grid ColumnDefinitions="*,Auto,186,Auto,Auto" ColumnSpacing="16">
         <Border x:Name="StatusPill" HorizontalAlignment="Left" CornerRadius="4" Padding="0" Background="Transparent">
           <TextBlock x:Name="Status" TextTrimming="CharacterEllipsis" FontSize="13" Foreground="{DynamicResource Muted}"/>
         </Border>
         <TextBlock x:Name="Rate" Grid.Column="1" FontSize="12"/>
         <ProgressBar Grid.Column="2" x:Name="Meter" Height="6" VerticalAlignment="Center" CornerRadius="3" Foreground="{DynamicResource MeterFill}"/>
-        <Button Grid.Column="3" x:Name="LogButton" Classes="link"/>
+        <Button Grid.Column="3" x:Name="ClearLogButton" Classes="link" IsVisible="{Binding #LogBox.IsVisible}"/>
+        <Button Grid.Column="4" x:Name="LogButton" Classes="link"/>
       </Grid>
     </Border>
   </Grid>

@@ -38,6 +38,8 @@ internal static class CartridgeRtcProtocol
     private const byte CmdReadStatus = 0x63;
     private const byte CmdWriteDateTime = 0x64;
     private const byte CmdReadDateTime = 0x65;
+    // Seiko S-3511A 状态寄存器保留位 bit0/2/4 固定为 0，仅 0xEA 位有效
+    private const byte S3511ReservedZeroMask = 0x15;
 
     // MBC3 寄存器范围
     private const uint Mbc3RamEnableAddr = 0x0000;
@@ -92,8 +94,12 @@ internal static class CartridgeRtcProtocol
 
     // ---- GBA S3511 GPIO 实现（对齐 FlashGBX 4.4 / beggar_socket-main） ----
 
-    /// <summary>比较开启/关闭 GPIO 映射时 0xC4 起 6 字节是否不同，判定卡带是否带 GPIO/RTC。</summary>
-    internal static bool ProbeGbaRtc(IGbaGpioBus bus)
+    /// <summary>探测卡带是否搭载有效的 GBA S3511 GPIO RTC（与 ReadGbaRtc 严格一致）。</summary>
+    internal static bool ProbeGbaRtc(IGbaGpioBus bus) =>
+        ReadGbaRtc(bus) is not null;
+
+    /// <summary>比较开启/关闭 GPIO 映射时 0xC4 起 6 字节是否不同，判定是否存在 GPIO 外设。</summary>
+    private static bool HasGbaGpioPort(IGbaGpioBus bus)
     {
         byte[] enabled = new byte[6];
         byte[] disabled = new byte[6];
@@ -105,6 +111,43 @@ internal static class CartridgeRtcProtocol
         bus.WriteWord(GpioRegEnable, 0x00);
         bus.ReadBytes(GpioRegData, disabled);
         return !enabled.AsSpan().SequenceEqual(disabled);
+    }
+
+    /// <summary>校验 S-3511A 状态字节与 7 字节时间应答，排除陀螺仪/震动等非 RTC GPIO 卡的浮空或全零误判。</summary>
+    internal static bool IsValidS3511Response(byte status, ReadOnlySpan<byte> time)
+    {
+        if (time.Length < 7 || (status & S3511ReservedZeroMask) != 0)
+            return false;
+
+        bool allZero = status == 0x00;
+        if (allZero)
+        {
+            for (int i = 0; i < 7; i++)
+            {
+                if (time[i] != 0x00)
+                {
+                    allZero = false;
+                    break;
+                }
+            }
+            if (allZero)
+                return false;
+        }
+
+        if ((status & GbaRtcFooter.PowerLossResetFlag) != 0)
+            return true;
+
+        var footer = new GbaRtcFooter(
+            YearBcd: time[0],
+            MonthBcd: time[1],
+            DayBcd: time[2],
+            WeekdayBcd: time[3],
+            HourBcd: time[4],
+            MinuteBcd: time[5],
+            SecondBcd: time[6],
+            Control: status,
+            LastLatchUnixSeconds: 0);
+        return footer.TryGetDateTime(out _);
     }
 
     internal static byte ReadGbaRtcStatus(IGbaGpioBus bus)
@@ -132,10 +175,10 @@ internal static class CartridgeRtcProtocol
         EndGbaTransaction(bus);
     }
 
-    /// <summary>探测并读取 GBA RTC，返回兼容 mGBA / FlashGBX 的 16 字节尾标结构；无 RTC 时返回 null。</summary>
+    /// <summary>探测并读取 GBA RTC，返回兼容 mGBA / FlashGBX 的 16 字节尾标结构；无有效 S3511 RTC 时返回 null。</summary>
     internal static GbaRtcFooter? ReadGbaRtc(IGbaGpioBus bus, DateTimeOffset? nowUtc = null)
     {
-        if (!ProbeGbaRtc(bus))
+        if (!HasGbaGpioPort(bus))
             return null;
 
         byte status = ReadGbaRtcStatus(bus);
@@ -146,6 +189,9 @@ internal static class CartridgeRtcProtocol
         for (int i = 0; i < time.Length; i++)
             time[i] = ReadS3511DataByte(bus);
         EndGbaTransaction(bus);
+
+        if (!IsValidS3511Response(status, time))
+            return null;
 
         ulong ts = (ulong)Math.Max(0, (nowUtc ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds());
         return new GbaRtcFooter(
@@ -376,7 +422,7 @@ internal static class CartridgeRtcProtocol
 
     // ---- 烧录器总线适配器 ----
 
-    private sealed class WaterGbaGpioBus(WaterDeviceProtocol protocol) : IGbaGpioBus
+    internal sealed class WaterGbaGpioBus(WaterDeviceProtocol protocol) : IGbaGpioBus
     {
         public void WriteWord(uint byteAddress, ushort value)
         {

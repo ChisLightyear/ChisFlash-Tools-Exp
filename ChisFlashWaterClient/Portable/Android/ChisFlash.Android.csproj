@@ -6,8 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationId>com.chislightyear.chisflash.water</ApplicationId>
     <ApplicationTitle>ChisFlash Water</ApplicationTitle>
-    <ApplicationVersion>51</ApplicationVersion>
-    <ApplicationDisplayVersion>2.046 r51</ApplicationDisplayVersion>
+    <ApplicationVersion>52</ApplicationVersion>
+    <ApplicationDisplayVersion>2.046 r52</ApplicationDisplayVersion>
     <SupportedOSPlatformVersion>26.0</SupportedOSPlatformVersion>
     <RuntimeIdentifiers>android-arm64</RuntimeIdentifiers>
     <AndroidSdkDirectory Condition="'$(AndroidSdkDirectory)' == '' and Exists('F:\AndroidWork\sdk')">F:\AndroidWork\sdk</AndroidSdkDirectory>
@@ -48,5 +48,8 @@
     <AndroidAsset Include="../../Assets/menu-version.txt" Link="Assets/menu-version.txt" />
     <AndroidAsset Include="../../Assets/lk_multimenu.gba" Link="Assets/lk_multimenu.gba" />
     <AndroidAsset Include="../../Assets/wl_magic_menu.gba" Link="Assets/wl_magic_menu.gba" />
+    <AndroidAsset Include="../../../LICENSES/*.txt;../../../LICENSES/*.md" Link="LICENSES/%(Filename)%(Extension)" />
+    <AndroidAsset Include="../../Assets/GB-Link-NOTICE.txt" Link="LICENSES/GB-Link-NOTICE.txt" />
+    <AndroidAsset Include="../../../GbaMultiMenuBuilder/Fc/Mesen-LICENSE" Link="LICENSES/Mesen-LICENSE" />
   </ItemGroup>
 </Project>

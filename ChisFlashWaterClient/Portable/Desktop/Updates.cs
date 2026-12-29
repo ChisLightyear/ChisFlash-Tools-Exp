@@ -1,3 +1,5 @@
+using Avalonia.Controls;
+using Avalonia.Media;
 using Avalonia.Threading;
 using ChisFlashWaterClient.Services;
 
@@ -53,12 +55,22 @@ public sealed partial class MainWindow
         string notes = T("updates", key, string.Empty);
         if (string.IsNullOrWhiteSpace(notes)) return;
 
-        int choice = await Ask(
-            Tf("updates", "release_notes_title", "What's new in {0}", version),
-            notes,
-            false,
-            TClient("desk_ok", "OK"),
-            T("updates", "release_notes_github", "View releases on GitHub"));
+        var panel = new StackPanel { Spacing = 18 };
+        var dialog = Dialog(Tf("updates", "release_notes_title", "What's new in {0}", version), panel, 560);
+        panel.Children.Add(new ScrollViewer
+        {
+            MaxHeight = 380,
+            Content = new TextBlock { Text = notes, TextWrapping = TextWrapping.Wrap, LineHeight = 22 },
+        });
+        var buttons = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, Spacing = 9 };
+        var okBtn = new Avalonia.Controls.Button { Content = TClient("desk_ok", "OK"), Classes = { "primary" }, IsDefault = true };
+        var ghBtn = new Avalonia.Controls.Button { Content = T("updates", "release_notes_github", "View releases on GitHub"), IsCancel = true };
+        okBtn.Click += (_, _) => dialog.Close(1);
+        ghBtn.Click += (_, _) => dialog.Close(2);
+        buttons.Children.Add(okBtn);
+        buttons.Children.Add(ghBtn);
+        panel.Children.Add(buttons);
+        int choice = await dialog.ShowDialog<int>(this);
         AppConfigService.MarkReleaseNotesSeen(version);
         if (choice == 2) OpenReleasesPage(ClientReleaseUpdate.ReleasesPage);
     }

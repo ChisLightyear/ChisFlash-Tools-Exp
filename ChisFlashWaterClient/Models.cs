@@ -50,11 +50,22 @@ public sealed class NorGeometryInfo
     internal NorGeometryInfo CopyForWrite(int capacity, int sector)
     {
         var copy = (NorGeometryInfo)MemberwiseClone();
+        bool geometryChanged = capacity != DeviceSizeBytes || sector != SectorSizeBytes;
         copy.DeviceSizeBytes = capacity;
         copy.SectorSizeBytes = sector;
-        copy.SectorCount = capacity / sector;
-        if (copy.LargestSectorSizeBytes <= 0) copy.LargestSectorSizeBytes = sector;
-        if (copy.RegionCount <= 0) copy.RegionCount = 1;
+        copy.SectorCount = sector > 0 ? capacity / sector : 0;
+        if (geometryChanged)
+        {
+            copy.EraseRegions = [];
+            copy.GbcBootBlockFlag = 0;
+            copy.RegionCount = 1;
+            copy.LargestSectorSizeBytes = sector;
+        }
+        else
+        {
+            if (copy.LargestSectorSizeBytes <= 0) copy.LargestSectorSizeBytes = sector;
+            if (copy.RegionCount <= 0) copy.RegionCount = 1;
+        }
         return copy;
     }
 
@@ -452,6 +463,10 @@ public sealed class WaterCartScanResult
     internal int ChdrActiveCopyIndex { get; set; } = -1;
     internal bool IsChdrLegacyLocation { get; set; }
     public bool IsChdrDetected => ChdrDirectory is not null;
+    public bool IsSuperChis { get; set; }
+    internal SuperFwHeaderInfo? SuperChisFirmware { get; set; }
+    internal SuperChisToc? SuperChisDirectory { get; set; }
+    internal ushort SuperChisInitialStatus { get; set; }
     public byte[]? Mbc5EightMiBRomImage { get; set; }
     public byte[]? Mbc5FixedSlotRomImage { get; set; }
     public bool IsFcMbcxContent { get; set; }

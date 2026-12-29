@@ -129,6 +129,8 @@ public static class WaterCartScanner
         public int RegionCount { get; init; }
         public ushort PrimaryCommandSetId { get; init; }
         public string CommandSetName { get; init; } = "Unknown";
+        public GbcEraseRegionInfo[] EraseRegions { get; init; } = [];
+        public byte BootBlockFlag { get; init; }
     }
 
     public static WaterCartScanResult Scan(
@@ -169,7 +171,16 @@ public static class WaterCartScanner
         {
             ApplyWaterLinkMultiNorGeometry(geometry, runtimeStatus, log);
         }
-        if (scanContent && !IsSingleGameGbaNor(norId)) LogWaterDirectAddressDiagnostics(device, log);
+        if (!IsSingleGameGbaNor(norId))
+        {
+            if (TryScanSuperChis(device, norId, geometry, isChm1: false, isChwq, standardWaterLinkId, scanContent, log) is { } superChisWater)
+            {
+                superChisWater.RuntimeStatus = runtimeStatus;
+                return superChisWater;
+            }
+            if (scanContent)
+                LogWaterDirectAddressDiagnostics(device, log);
+        }
         bool chipRecognized = !string.IsNullOrWhiteSpace(recognizedChipName);
         int detectedPhysicalChipCount = GetDetectedPhysicalNorChipCount(geometry, runtimeStatus);
         string chipName = detectedWaterLinkMultiNor
@@ -302,6 +313,9 @@ public static class WaterCartScanner
         if (!isChm1 && !isChwq && standardWaterLinkId is null && (scanContent || scanGameHeaders) && IsSingleGameGbaNor(norId))
             return ReadSingleGameGbaResult(device, norId, geometry, chipName, chipRecognized, log);
 
+        if (TryScanSuperChis(device, norId, geometry, isChm1, isChwq, standardWaterLinkId, scanContent, log) is { } superChisLegacy)
+            return superChisLegacy;
+
         if (!chipRecognized && !isChm1 && !isChwq && standardWaterLinkId is null &&
             TryReadOfficialGbaCartResult(device, norId, geometry, chipName, scanContent, log) is { } officialLegacyGba)
         {
@@ -334,7 +348,8 @@ public static class WaterCartScanner
             .Select(game => game.StartBucket)
             .ToHashSet();
 
-        if (!TrySwitchLegacyBeggarBucket(device, 0, LegacyBeggarTimeoutMs))
+        if (geometry.DeviceSizeBytes > BucketSizeBytes &&
+            !TrySwitchLegacyBeggarBucket(device, 0, LegacyBeggarTimeoutMs))
         {
             throw new InvalidOperationException(Tf(
                 "error",
@@ -757,7 +772,9 @@ public static class WaterCartScanner
                 if (!physical.Read(VfhramDirectory.CopyB, b)) b = [];
                 result.VfhramDirectory = VfhramDirectory.Decode(a, b);
                 PopulateVfhramEntries(result);
-                log?.Invoke(result.VfhramDirectory is null ? "CHVF · VFHRAM 游戏目录无法解析。" : "CHVF · VFHRAM 游戏目录已读取。");
+                log?.Invoke(result.VfhramDirectory is null
+                    ? ClientText.T("log", "vfhram_directory_parse_failed", "CHVF · Unable to parse VFHRAM game directory.")
+                    : ClientText.T("log", "vfhram_directory_loaded", "CHVF · VFHRAM game directory loaded."));
             }
             else if (!result.IsChipRecognized && TryPopulateOfficialGbcHeader(device, result, log))
             {
@@ -1116,10 +1133,33 @@ public static class WaterCartScanner
             RegionCount = cfi.RegionCount,
             PrimaryCommandSetId = cfi.PrimaryCommandSetId,
             CommandSetName = cfi.CommandSetName,
+            EraseRegions = cfi.EraseRegions,
+            GbcBootBlockFlag = cfi.BootBlockFlag,
         };
 
         LogNorCfiDiagnostics(cfi, geometry, log);
         return true;
+    }
+
+    internal static NorGeometryInfo ParseGbaCfiGeometryForTest(byte[] window)
+    {
+        _ = TryParseNorCfiWindow(window, 0x55, out NorCfiProbeResult? probe);
+        NorCfiProbeResult cfi = probe ?? new NorCfiProbeResult();
+        return new NorGeometryInfo
+        {
+            IdentityFields = NorCfiFields.Decode(cfi.RawWindow, cfi.BufferWriteBytes),
+            DeviceSizeBytes = cfi.DeviceSizeBytes,
+            IsCfiWindowBlank = IsBlankNorCfiWindow(cfi.RawWindow),
+            SectorCount = cfi.SectorCount,
+            SectorSizeBytes = cfi.SectorSizeBytes,
+            LargestSectorSizeBytes = cfi.LargestSectorSizeBytes,
+            BufferWriteBytes = cfi.BufferWriteBytes,
+            RegionCount = cfi.RegionCount,
+            PrimaryCommandSetId = cfi.PrimaryCommandSetId,
+            CommandSetName = cfi.CommandSetName,
+            EraseRegions = cfi.EraseRegions,
+            GbcBootBlockFlag = cfi.BootBlockFlag,
+        };
     }
 
     private static bool IsBlankNorCfiWindow(ReadOnlySpan<byte> window) =>
@@ -1235,19 +1275,31 @@ public static class WaterCartScanner
         device.TryWriteGbaNorCommands([(0u, 0xF0)], timeoutMs);
     }
 
+    private static bool HasValidCfiQrySignature(ReadOnlySpan<byte> window) =>
+        window.Length >= 0x25 && window[0x20] == (byte)'Q' && window[0x22] == (byte)'R' && window[0x24] == (byte)'Y';
+
     private static bool TryParseNorCfiWindow(
         byte[] window,
         int enterWordAddress,
         out NorCfiProbeResult? result)
     {
-        // 盖中盖 gba_romGetSize() 口径：不检查这次读是否成功、不校验 QRY / 容量指数 /
-        // region 数 / 扇区大小 / 命令集；读到什么就用什么，读失败就留着全 0 buffer 继续。
-        // 绝不因读数异常返回失败或阻止后续读写。
+        // 盖中盖 gba_romGetSize() 口径：不因读失败或异常返回值阻断流程；
+        // 但若连 QRY 签名都不存在（例如正版 Mask ROM），不把 ARM 指令当成几何参数解码。
         if (window.Length < NorCfiReadWindowBytes)
         {
             byte[] padded = new byte[NorCfiReadWindowBytes];
             window.CopyTo(padded, 0);
             window = padded;
+        }
+
+        if (!HasValidCfiQrySignature(window))
+        {
+            result = new NorCfiProbeResult
+            {
+                RawWindow = window,
+                EnterWordAddress = enterWordAddress,
+            };
+            return true;
         }
 
         int deviceExponent = window[0x4E];
@@ -1261,6 +1313,7 @@ public static class WaterCartScanner
         int sectorCount = 0;
         int smallestSectorSizeBytes = 0;
         int largestSectorSizeBytes = 0;
+        List<GbcEraseRegionInfo> eraseRegions = [];
 
         for (int i = 0; i < Math.Min(regionCount, 4); i++)
         {
@@ -1268,12 +1321,17 @@ public static class WaterCartScanner
             int sectorCountInRegion = ReadCfiLaneU16(window, baseOffset) + 1;
             int sectorSizeInRegion = ReadCfiLaneU16(window, baseOffset + 4) * 256;
 
+            if (sectorCountInRegion > 0 && sectorSizeInRegion > 0)
+                eraseRegions.Add(new GbcEraseRegionInfo(sectorCountInRegion, sectorSizeInRegion));
+
             sectorCount += sectorCountInRegion;
             smallestSectorSizeBytes = smallestSectorSizeBytes == 0
                 ? sectorSizeInRegion
                 : Math.Min(smallestSectorSizeBytes, sectorSizeInRegion);
             largestSectorSizeBytes = Math.Max(largestSectorSizeBytes, sectorSizeInRegion);
         }
+
+        byte bootBlockFlag = window.Length > 0x9E ? window[0x9E] : (byte)0;
 
         ushort primaryCommandSetId = (ushort)ReadCfiLaneU16(window, 0x26);
         string commandSetName = primaryCommandSetId switch
@@ -1295,6 +1353,8 @@ public static class WaterCartScanner
             RegionCount = regionCount,
             PrimaryCommandSetId = primaryCommandSetId,
             CommandSetName = commandSetName,
+            EraseRegions = eraseRegions.ToArray(),
+            BootBlockFlag = bootBlockFlag,
         };
         return true;
     }
@@ -1309,12 +1369,126 @@ public static class WaterCartScanner
         return (window[lowByteOffset + 2] << 8) | window[lowByteOffset];
     }
 
+    private static bool LooksLikeSuperFwHeaderAtZero(WaterDeviceProtocol device)
+    {
+        byte[] head = new byte[256];
+        return device.TryReadRom(0, head, 1500) && SuperFwCodec.TryParseHeader(head, out _);
+    }
+
+    private static WaterCartScanResult? TryScanSuperChis(
+        WaterDeviceProtocol device,
+        byte[] norId,
+        NorGeometryInfo geometry,
+        bool isChm1,
+        bool isChwq,
+        string? standardWaterLinkId,
+        bool scanContent,
+        Action<string>? log)
+    {
+        if (isChm1 || isChwq || standardWaterLinkId is not null)
+            return null;
+
+        bool chipRecognized = !string.IsNullOrWhiteSpace(GetChipName(norId, geometry));
+        bool shouldProbe = (chipRecognized && geometry.DeviceSizeBytes >= 32 * 1024 * 1024) ||
+                           (!chipRecognized && LooksLikeSuperFwHeaderAtZero(device));
+        if (!shouldProbe)
+            return null;
+
+        var bus = new WaterSuperChisBus(device);
+        if (!SuperChisProtocol.TryProbe(bus, out ushort initialStatus, log))
+            return null;
+
+        device.BankSaveRestore = null;
+
+        // 兼容 superchis-01g 等默认关闭 NOR 写使能导致 NOR ID/CFI 无法直接读出的 CPLD。
+        if (!chipRecognized || geometry.DeviceSizeBytes <= 0)
+        {
+            if (SuperChisProtocol.TrySetNorWriteEnabled(bus, true))
+            {
+                try
+                {
+                    if (device.TryReadLegacyNorId(out byte[] reprobeId, 2000))
+                        norId = reprobeId;
+                    var reprobeGeo = ReadNorGeometry(device, 2000, log);
+                    if (reprobeGeo.DeviceSizeBytes > 0)
+                    {
+                        reprobeGeo.DefaultBufferWriteBytes = GetGbaWriteBufferDefault(norId);
+                        geometry = reprobeGeo;
+                    }
+                }
+                finally
+                {
+                    SuperChisProtocol.TrySetNorWriteEnabled(bus, false);
+                }
+            }
+        }
+
+        string resolvedChipName = GetChipName(norId, geometry) ?? "S29GL01GS";
+        bool resolvedRecognized = !string.IsNullOrWhiteSpace(GetChipName(norId, geometry));
+        SuperChisCartridgeService.ScanBlock0(bus, scanContent, out var firmware, out var toc, log);
+
+        var games = new List<DetectedNorGameInfo>();
+        var entries = new List<WaterCartEntry>();
+        if (toc is not null)
+        {
+            for (int i = 0; i < toc.Games.Count; i++)
+            {
+                var g = toc.Games[i];
+                int[] buckets = g.UsedBlocks.Select(b => (int)b).ToArray();
+                int startBucket = buckets.Length > 0 ? buckets[0] : 0;
+                int endBucket = buckets.Length > 0 ? buckets[^1] : startBucket;
+                var gameInfo = new DetectedNorGameInfo
+                {
+                    StartBucket = startBucket,
+                    EndBucket = endBucket,
+                    Title = g.DisplayBaseName,
+                    GameCode = g.GameCode,
+                    IsMenu = false,
+                };
+                games.Add(gameInfo);
+                entries.Add(new WaterCartEntry
+                {
+                    HeaderGame = gameInfo,
+                    EntrySlotOverride = i,
+                    PhysicalBucketsOverride = buckets,
+                    AllocatedSizeBytesOverride = buckets.Length * SuperChisLayout.BlockSizeBytes,
+                    DirectoryTitleOverride = g.DisplayBaseName,
+                    SourceTextOverride = g.FormatAttributeBadges(),
+                    SaveTypeTextOverride = g.FormatSaveAndAttrSummary(),
+                });
+            }
+        }
+
+        return new WaterCartScanResult
+        {
+            IsSuperChis = true,
+            SuperChisFirmware = firmware,
+            SuperChisDirectory = toc,
+            SuperChisInitialStatus = initialStatus,
+            IsNorProbeOnly = false,
+            HasGbaHeaderScan = true,
+            NorId = norId,
+            RawNorIdHex = BitConverter.ToString(norId).Replace("-", " "),
+            IsChipRecognized = resolvedRecognized,
+            ChipName = resolvedChipName,
+            CapacitySummary = FormatMiBSize(geometry.DeviceSizeBytes > 0 ? geometry.DeviceSizeBytes : SuperChisLayout.TotalCapacityBytes),
+            SectorSummary = BuildSectorSummary(geometry),
+            Geometry = geometry,
+            IsWriteProtected = false,
+            WriteProtectionReason = string.Empty,
+            Games = games,
+            Entries = entries,
+        };
+    }
+
     private static List<DetectedNorGameInfo> ScanNorGameHeadersLegacyBeggar(WaterDeviceProtocol device, int deviceSizeBytes, Action<string>? log)
     {
+        bool needsBucketSwitch = deviceSizeBytes > BucketSizeBytes;
         int bucketCount = Math.Max(1, deviceSizeBytes / BucketSizeBytes);
         byte[] header = new byte[200];
         byte[] logo = new byte[156];
         List<DetectedNorGameInfo> games = [];
+        bool switchedAnyBucket = false;
 
         log?.Invoke(T("log", "start_scan_headers", "Start scanning NOR 4MiB headers."));
 
@@ -1322,13 +1496,17 @@ public static class WaterCartScanner
         {
             for (int bucket = 0; bucket < bucketCount; bucket++)
             {
-                if (!TrySwitchLegacyBeggarBucket(device, bucket, LegacyBeggarTimeoutMs))
+                if (needsBucketSwitch)
                 {
-                    throw new InvalidOperationException(Tf(
-                        "error",
-                        "beggar_switch_bucket_failed",
-                        "Failed to switch to legacy 4MiB bucket {0:00}.",
-                        bucket));
+                    if (!TrySwitchLegacyBeggarBucket(device, bucket, LegacyBeggarTimeoutMs))
+                    {
+                        throw new InvalidOperationException(Tf(
+                            "error",
+                            "beggar_switch_bucket_failed",
+                            "Failed to switch to legacy 4MiB bucket {0:00}.",
+                            bucket));
+                    }
+                    switchedAnyBucket = true;
                 }
 
                 if (!device.TryReadRom(0, header, LegacyBeggarTimeoutMs))
@@ -1362,7 +1540,8 @@ public static class WaterCartScanner
         }
         finally
         {
-            TrySwitchLegacyBeggarBucket(device, 0, LegacyBeggarTimeoutMs);
+            if (switchedAnyBucket)
+                TrySwitchLegacyBeggarBucket(device, 0, LegacyBeggarTimeoutMs);
         }
 
         games = games
@@ -1931,6 +2110,15 @@ public static class WaterCartScanner
             metadata.HeaderTitle.Equals("MULTICARTLDR", StringComparison.OrdinalIgnoreCase))
             return false;
 
+        int saveLengthBytes = metadata.HasBattery
+            ? metadata.CartridgeType is 0x05 or 0x06 ? 0x200 : metadata.EffectiveRamBankCount * GameBoyRomHeaderService.RamBankSize
+            : 0;
+        string saveTypeText = saveLengthBytes <= 0
+            ? T("value", "save_type_none", "NONE")
+            : metadata.CartridgeType is 0x05 or 0x06
+                ? "MBC2"
+                : $"RAM {FormatKiBSize(saveLengthBytes)}";
+
         entry = new WaterCartEntry
         {
             HeaderGame = new()
@@ -1942,9 +2130,8 @@ public static class WaterCartScanner
             RomOffsetBankOverride = 0,
             RomBankCountOverride = metadata.DeclaredRomBankCount,
             SourceTextOverride = T("value", "source_gbc", "GBC"),
-            SaveLengthBytesOverride = metadata.HasBattery
-                ? metadata.CartridgeType is 0x05 or 0x06 ? 0x200 : metadata.EffectiveRamBankCount * GameBoyRomHeaderService.RamBankSize
-                : 0,
+            SaveLengthBytesOverride = saveLengthBytes,
+            SaveTypeTextOverride = saveTypeText,
             SaveBankMapOverride = Enumerable.Range(0, metadata.EffectiveRamBankCount).Select(bank => (byte)bank).ToArray(),
             RamBankCountOverride = metadata.EffectiveRamBankCount,
             MbcTypeOverride = metadata.CartridgeType,
@@ -2449,6 +2636,12 @@ public static class WaterCartScanner
             "water_diag_cfi_qry",
             "WaterLink diagnostics: CFI signature bytes -> {0}",
             qryText));
+
+        if (!HasValidCfiQrySignature(probe.RawWindow))
+        {
+            log.Invoke("WaterLink diagnostics: CFI signature is not QRY; skipping CFI geometry decode.");
+            return;
+        }
 
         log.Invoke(Tf(
             "log",
@@ -3650,6 +3843,106 @@ public static class WaterCartScanner
     /// 不检查读写返回值、不校验 QRY / 容量指数 / region；读失败就留着全 0 buffer 继续，
     /// 绝不因此判定卡不可用。只供扫描显示，烧录时另有现场重读。
     /// </summary>
+    internal static NorGeometryInfo ParseGbcCfiGeometry(byte[] cfiBuffer)
+    {
+        if (cfiBuffer.Length < NorCfiReadWindowBytes)
+        {
+            byte[] padded = new byte[NorCfiReadWindowBytes];
+            cfiBuffer.CopyTo(padded, 0);
+            cfiBuffer = padded;
+        }
+
+        if (!HasValidCfiQrySignature(cfiBuffer))
+        {
+            return new NorGeometryInfo
+            {
+                DeviceSizeBytes = 0,
+                IsCfiWindowBlank = IsBlankNorCfiWindow(cfiBuffer),
+                SectorSizeBytes = 0,
+                SectorCount = 0,
+                BufferWriteBytes = 0,
+                LargestSectorSizeBytes = 0,
+                RegionCount = 0,
+                PrimaryCommandSetId = 0,
+                CommandSetName = "Unknown",
+                IsS70Gl02GsDualDie = false,
+                EraseRegions = [],
+                IdentityFields = NorCfiFields.Decode(cfiBuffer, 0),
+                GbcBootBlockFlag = 0,
+            };
+        }
+
+        int deviceExponent = cfiBuffer[0x4E];
+        int deviceSizeBytes = deviceExponent < 31 ? 1 << deviceExponent : 0;
+
+        int bufferField = (cfiBuffer[0x56] << 8) | cfiBuffer[0x54];
+        int bufferWriteBytes = bufferField == 0 || cfiBuffer[0x54] <= 1 || cfiBuffer[0x54] >= 16
+            ? 0
+            : 1 << cfiBuffer[0x54];
+
+        int sectorRegionCount = cfiBuffer[0x58];
+        int sectorCount = 0;
+        int sectorSizeBytes = 0;
+        int largestSectorSizeBytes = 0;
+        // 逐组保留 CFI 原始明细与 bootFlag 供显示；不修正读到的值。
+        List<GbcEraseRegionInfo> eraseRegions = [];
+
+        for (int i = 0; i < Math.Min(GbcCfiSectorMap.MaxRegions, sectorRegionCount); i++)
+        {
+            int sectorCountInRegion = ((cfiBuffer[0x5C + (i * 8)] << 8) | cfiBuffer[0x5A + (i * 8)]) + 1;
+            int sectorSizeInRegion = ((cfiBuffer[0x60 + (i * 8)] << 8) | cfiBuffer[0x5E + (i * 8)]) * 256;
+            eraseRegions.Add(new GbcEraseRegionInfo(sectorCountInRegion, sectorSizeInRegion));
+
+            if (sectorCountInRegion <= 0 || sectorSizeInRegion <= 0)
+            {
+                continue;
+            }
+
+            sectorCount += sectorCountInRegion;
+            sectorSizeBytes = sectorSizeBytes == 0
+                ? sectorSizeInRegion
+                : Math.Min(sectorSizeBytes, sectorSizeInRegion);
+            largestSectorSizeBytes = Math.Max(largestSectorSizeBytes, sectorSizeInRegion);
+        }
+
+        byte bootBlockFlag = cfiBuffer[0x9E];
+
+        if (sectorSizeBytes <= 0)
+        {
+            sectorSizeBytes = 128 * 1024;
+        }
+
+        if (sectorCount <= 0)
+        {
+            sectorCount = Math.Max(1, deviceSizeBytes / sectorSizeBytes);
+        }
+
+        ushort primaryCommandSetId = (ushort)ReadCfiLaneU16(cfiBuffer, 0x26);
+        string commandSetName = primaryCommandSetId switch
+        {
+            0x0001 or 0x0003 => "Intel",
+            0x0002 or 0x0004 => "AMD",
+            _ => "Unknown",
+        };
+
+        return new NorGeometryInfo
+        {
+            DeviceSizeBytes = deviceSizeBytes,
+            IsCfiWindowBlank = IsBlankNorCfiWindow(cfiBuffer),
+            SectorSizeBytes = sectorSizeBytes,
+            SectorCount = sectorCount,
+            BufferWriteBytes = bufferWriteBytes,
+            LargestSectorSizeBytes = largestSectorSizeBytes,
+            RegionCount = Math.Min(GbcCfiSectorMap.MaxRegions, sectorRegionCount),
+            PrimaryCommandSetId = primaryCommandSetId,
+            CommandSetName = commandSetName,
+            IsS70Gl02GsDualDie = false,
+            EraseRegions = eraseRegions.ToArray(),
+            IdentityFields = NorCfiFields.Decode(cfiBuffer, bufferWriteBytes),
+            GbcBootBlockFlag = bootBlockFlag,
+        };
+    }
+
     private static NorGeometryInfo ReadGbcNorGeometry(WaterDeviceProtocol device, Action<string>? log)
     {
         var link = device.GbLinkGbc;
@@ -3660,79 +3953,21 @@ public static class WaterCartScanner
             byte[] cfiBuffer = link?.ReadCfi() ?? new byte[NorCfiReadWindowBytes];
             if (link is null) TryReadGbcProbeStep(device, 0x0000, cfiBuffer, "read CFI 0x0000..0x00FF", log);
 
-            int deviceSizeBytes = (int)Math.Pow(2, cfiBuffer[0x4E]);
-
-            int bufferField = (cfiBuffer[0x56] << 8) | cfiBuffer[0x54];
-            int bufferWriteBytes = bufferField == 0 ? 0 : (int)Math.Pow(2, cfiBuffer[0x54]);
-
-            int sectorRegionCount = cfiBuffer[0x58];
-            int sectorCount = 0;
-            int sectorSizeBytes = 0;
-            int largestSectorSizeBytes = 0;
-            // 逐组保留 CFI 原始明细与 bootFlag 供显示；不修正读到的值。
-            List<GbcEraseRegionInfo> eraseRegions = [];
-
-            for (int i = 0; i < Math.Min(GbcCfiSectorMap.MaxRegions, sectorRegionCount); i++)
+            var geometry = ParseGbcCfiGeometry(cfiBuffer);
+            if (!HasValidCfiQrySignature(cfiBuffer))
             {
-                int sectorCountInRegion = ((cfiBuffer[0x5C + (i * 8)] << 8) | cfiBuffer[0x5A + (i * 8)]) + 1;
-                int sectorSizeInRegion = ((cfiBuffer[0x60 + (i * 8)] << 8) | cfiBuffer[0x5E + (i * 8)]) * 256;
-                eraseRegions.Add(new GbcEraseRegionInfo(sectorCountInRegion, sectorSizeInRegion));
-
-                if (sectorCountInRegion <= 0 || sectorSizeInRegion <= 0)
-                {
-                    continue;
-                }
-
-                sectorCount += sectorCountInRegion;
-                sectorSizeBytes = sectorSizeBytes == 0
-                    ? sectorSizeInRegion
-                    : Math.Min(sectorSizeBytes, sectorSizeInRegion);
-                largestSectorSizeBytes = Math.Max(largestSectorSizeBytes, sectorSizeInRegion);
+                log?.Invoke("GBC/MAX CFI signature is not QRY; skipping CFI geometry decode.");
+                return geometry;
             }
-
-            byte bootBlockFlag = cfiBuffer[0x9E];
-
-            if (sectorSizeBytes <= 0)
-            {
-                sectorSizeBytes = 128 * 1024;
-            }
-
-            if (sectorCount <= 0)
-            {
-                sectorCount = Math.Max(1, deviceSizeBytes / sectorSizeBytes);
-            }
-
-            ushort primaryCommandSetId = (ushort)ReadCfiLaneU16(cfiBuffer, 0x26);
-            string commandSetName = primaryCommandSetId switch
-            {
-                0x0001 or 0x0003 => "Intel",
-                0x0002 or 0x0004 => "AMD",
-                _ => "Unknown",
-            };
 
             log?.Invoke(Tf(
                 "log",
                 "beggar_max_probe_cfi",
                 "GBC/MAX probe read CFI window. Capacity={0}, BuffWr={1}.",
-                FormatMiBSize(deviceSizeBytes),
-                bufferWriteBytes <= 0 ? "0 B" : $"{bufferWriteBytes} B"));
+                FormatMiBSize(geometry.DeviceSizeBytes),
+                geometry.BufferWriteBytes <= 0 ? "0 B" : $"{geometry.BufferWriteBytes} B"));
 
-            return new NorGeometryInfo
-            {
-                DeviceSizeBytes = deviceSizeBytes,
-                IsCfiWindowBlank = IsBlankNorCfiWindow(cfiBuffer),
-                SectorSizeBytes = sectorSizeBytes,
-                SectorCount = sectorCount,
-                BufferWriteBytes = bufferWriteBytes,
-                LargestSectorSizeBytes = largestSectorSizeBytes,
-                RegionCount = Math.Min(GbcCfiSectorMap.MaxRegions, sectorRegionCount),
-                PrimaryCommandSetId = primaryCommandSetId,
-                CommandSetName = commandSetName,
-                IsS70Gl02GsDualDie = false,
-                EraseRegions = eraseRegions.ToArray(),
-                IdentityFields = NorCfiFields.Decode(cfiBuffer, bufferWriteBytes),
-                GbcBootBlockFlag = bootBlockFlag,
-            };
+            return geometry;
         }
         finally
         {
@@ -3801,7 +4036,7 @@ public static class WaterCartScanner
         return [id[0], 0x00, id[1], 0x22, id[2], 0x22, 0x01, id[3]];
     }
 
-    private static bool LooksLikeGbaMenuHeader(ReadOnlySpan<byte> header, string title)
+    internal static bool LooksLikeGbaMenuHeader(ReadOnlySpan<byte> header, string title)
     {
         // LK、NS 和 NS 精简版共用入口指令和软件／厂商代码，改名时这几处不变。
         if (BinaryPrimitives.ReadUInt32LittleEndian(header) == 0xEA00002E &&

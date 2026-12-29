@@ -656,6 +656,15 @@ CheckCapacityOverflowDetection(window, args);
     CheckOfficialCartridgesAndProtocols();
     CheckGenericFlashSramPatching();
     CheckBurnLoggingParity();
+    SafetyParityChecks.Run(Check, temp.FullName);
+    RepairDiagnosticsChecks.Run(Check, temp.FullName);
+    BurnConsistencyChecks.Run(Check, temp.FullName);
+    MenuResourcesChecks.Run(Check, temp.FullName);
+    MixAndFixedSlotChecks.Run(Check, temp.FullName);
+    GbaFlashSaveRegressionChecks.Run(Check, temp.FullName);
+    BatchSixParityChecks.Run(Check, temp.FullName);
+    SuperChisChecks.Run(Check, temp.FullName);
+    LocalizationChecks.Run(Check, temp.FullName);
 
     Console.WriteLine($"PASS · {checks} 项桌面离线检查 · {Environment.OSVersion.Platform}");
 }
@@ -668,7 +677,7 @@ finally
 void CheckCartridgeStrategySimulation()
 {
     var all = CartridgeCatalog.All;
-    Check(all.Count == 46, $"期望 46 条卡带目录条目，实际 {all.Count} 条。");
+    Check(all.Count == 47, $"期望 47 条卡带目录条目，实际 {all.Count} 条。");
     Check(CartridgeCatalog.Warnings.Count == 0,
         $"正式卡带目录不应有组合警告：{string.Join(" | ", CartridgeCatalog.Warnings)}");
 
@@ -725,10 +734,10 @@ void CheckCartridgeStrategySimulation()
         Check(io.Strategy == CartridgeSaveIoStrategy.DirectChipFlash &&
               io.UsesFlashSaveProtocol &&
               io.RequiresChipEraseBeforeWrite &&
-              io.DefaultSaveLengthBytes == 0x10000 &&
+              io.DefaultSaveLengthBytes == 0x20000 &&
               io.MaximumSaveLengthBytes == 0x20000 &&
               io.ChipStorageLabel == "FLASH",
-            $"{flashId} 应使用 DirectChipFlash（64/128 KiB，写前擦除）。");
+            $"{flashId} 应使用 DirectChipFlash（128 KiB 默认，支持 64/128 KiB，写前擦除）。");
     }
     foreach (string framId in new[] { "chisflash.1.0", "chisflash.1.2", "chisflash.1.2v", "chisflash.1.2l" })
     {
@@ -817,11 +826,13 @@ void CheckCartridgeStrategySimulation()
           vfhram.Gpio.Clock == GbaClockKind.RealTime && vfhram.Gpio.Gyro == CartridgeGyroKind.None &&
           vfhram.Gpio.Rumble == CartridgeRumbleKind.None,
         "gbc.vfhram 审核字段不符合 VF303 虚铁约定。");
-    foreach (string eepromId in new[] { "gba.official.eeprom", "gba.official.gyro-rumble", "gba.official.tilt", "gba.official.solar-rtc", "gbc.official.mbc7", "gbc.official.tama5" })
+    foreach (string eepromId in new[] { "gba.official.eeprom", "gba.official.tilt", "gba.official.solar-rtc", "gbc.official.mbc7", "gbc.official.tama5" })
     {
         Check(CartridgeCatalog.FindById(eepromId)!.SaveInterface == CartridgeSaveInterface.Eeprom,
             $"{eepromId} 应使用 CartridgeSaveInterface.Eeprom。");
     }
+    Check(CartridgeCatalog.FindById("gba.official.gyro-rumble")!.SaveInterface == CartridgeSaveInterface.Sram,
+        "gba.official.gyro-rumble 应使用 CartridgeSaveInterface.Sram（32 KiB FRAM/SRAM，SRAM_F_V103）。");
     foreach (string id in new[] { "chisflash.1.0g.batteryless", "chisflash.1.0g.chm1-batteryless", "chisflash.1.0g.battery", "chisflash.1.0g.chm1" })
     {
         var e = CartridgeCatalog.FindById(id)!;
@@ -850,6 +861,32 @@ void CheckGyroAndTiltProtocol()
     Check(bus.TiltSequenceMatched && t.Ready && t.X == 0x4A0 && t.Y == 0x2A0 &&
           Math.Abs(t.Xg - 1.0) < 0.001 && Math.Abs(t.Yg - (-1.0)) < 0.001,
         $"重力倾斜协议读取异常：X=0x{t.X:X3}, Y=0x{t.Y:X3}, ready={t.Ready}");
+
+    // 正版 GBA GPIO 压电陀螺仪（RZWJ）模拟总线验证
+    var officialBus = new FakeOfficialGbaGyroBus(0x1FFE, 0x0CF2);
+    var og = CartridgeGyroProtocol.ReadOfficialGbaGyro(officialBus, zeroCenter: 0x679);
+    Check(og.IsDetected && og.Raw16 == 0x0CF2 && og.Adc12 == 0x679 && og.SignedDelta == 0 &&
+          officialBus.FramesIssued == 2 && !officialBus.RumbleEverSet && !officialBus.Enabled,
+        $"正版 GPIO 陀螺仪热身重读/解码异常：det={og.IsDetected}, raw=0x{og.Raw16:X4}, adc=0x{og.Adc12:X3}, frames={officialBus.FramesIssued}, rumble={officialBus.RumbleEverSet}, en={officialBus.Enabled}");
+
+    var openBus = new FakeOfficialGbaGyroBus(0xFFFF);
+    Check(!CartridgeGyroProtocol.ReadOfficialGbaGyro(openBus).IsDetected, "开路 0xFFFF 不得误判为正版陀螺仪。");
+    var zeroBus = new FakeOfficialGbaGyroBus(0x0000);
+    Check(!CartridgeGyroProtocol.ReadOfficialGbaGyro(zeroBus).IsDetected, "全低 0x0000 不得误判为正版陀螺仪。");
+    var floatingSramBus = new FakeFloatingSramSensorBus();
+    Check(!CartridgeGyroProtocol.ReadGyro(floatingSramBus).IsDetected &&
+          !CartridgeGyroProtocol.ReadTilt(floatingSramBus).Ready,
+        "全 0xFF 浮空空槽不得被 ReadGyro 或 ReadTilt 误判为传感器在线。");
+
+    int delayedMs = 0;
+    CartridgeGyroProtocol.PulseOfficialGbaRumble(officialBus, ms => delayedMs = ms, 120);
+    Check(officialBus.RumbleEverSet && !officialBus.RumbleActive && !officialBus.Enabled && delayedMs == 120,
+        "点动震动后必须关闭马达与 GPIO 使能。");
+
+    var officialGyroBundle = CartridgeModuleResolver.ResolveByLegacyMode("OfficialGbaGyroRumble")!;
+    var summary = CartridgeGpioSummaryBuilder.Build(officialGyroBundle, isPocketCamera: false);
+    Check(summary.IsVisible && summary.HasGyro && !summary.Secondary.Contains("LSM6DSR", StringComparison.OrdinalIgnoreCase),
+        $"正版陀螺仪卡片元数据异常：primary={summary.Primary}, secondary={summary.Secondary}");
 }
 
 void CheckCfd8HapticsProtocol(MainWindow mainWindow, string[] checkArgs)
@@ -1843,6 +1880,17 @@ void CheckRtcSaveAndProtocol()
     var gbaBus = new FakeGbaGpioBus();
     Check(CartridgeRtcProtocol.ProbeGbaRtc(gbaBus), "FakeGbaGpioBus 应被识别为带 GPIO/RTC。");
     gbaBus.Status = GbaRtcFooter.DefaultControl24Hour | GbaRtcFooter.PowerLossResetFlag;
+    Check(CartridgeRtcProtocol.ProbeGbaRtc(gbaBus) && CartridgeRtcProtocol.ReadGbaRtc(gbaBus, baseUtc) is not null,
+        "掉电态 S3511（bit7=1）仍应被正确识别为带 RTC。");
+    Check(!CartridgeRtcProtocol.IsValidS3511Response(0xFF, [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]) &&
+          !CartridgeRtcProtocol.IsValidS3511Response(0x00, [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]),
+        "S3511 校验应排除全 0xFF / 全 0x00 的非 RTC GPIO 误报。");
+    var nonRtcHighBus = new FakeNonRtcGpioBus(sioHigh: true);
+    Check(!CartridgeRtcProtocol.ProbeGbaRtc(nonRtcHighBus) && CartridgeRtcProtocol.ReadGbaRtc(nonRtcHighBus) is null,
+        "RZWJ 风格非 RTC GPIO（SIO 恒高 0xFF）不得误报为 S3511 RTC。");
+    var nonRtcLowBus = new FakeNonRtcGpioBus(sioHigh: false);
+    Check(!CartridgeRtcProtocol.ProbeGbaRtc(nonRtcLowBus) && CartridgeRtcProtocol.ReadGbaRtc(nonRtcLowBus) is null,
+        "非 RTC GPIO（SIO 恒低 0x00）不得误报为 S3511 RTC。");
     var writeGba = GbaRtcFooter.FromDateTime(new DateTime(2026, 12, 20, 15, 42, 18), unixSeconds: (ulong)baseUtc.ToUnixTimeSeconds());
     CartridgeRtcProtocol.WriteGbaRtc(gbaBus, writeGba, advance: false, nowUtc: baseUtc);
     Check(gbaBus.ResetCount == 1 && gbaBus.Status == GbaRtcFooter.DefaultControl24Hour,
@@ -2046,6 +2094,43 @@ void CheckOfficialCartridgesAndProtocols()
     var gbaDacs = CartridgeModuleResolver.ResolveByLegacyMode("OfficialGbaDacs8M")!;
     Check(gbaDacs.SaveIo.DefaultSaveLengthBytes == 0x100000 && gbaDacs.SaveIo.ChipStorageLabel == "8M DACS",
         "正版 GBA 8M DACS 策略属性异常。");
+    var gbaGyro = CartridgeModuleResolver.ResolveByLegacyMode("OfficialGbaGyroRumble")!;
+    Check(gbaGyro.SaveIo.Strategy == CartridgeSaveIoStrategy.DirectChipRam &&
+          gbaGyro.SaveIo.DefaultSaveLengthBytes == 0x8000 &&
+          !gbaGyro.SaveIo.UsesEepromProtocol &&
+          CartridgeCatalog.Warnings.All(w => !w.Contains("gba.official.gyro-rumble", StringComparison.Ordinal)),
+        "正版 GBA 陀螺仪卡应配置为 32 KiB DirectChipRam（SRAM/FRAM）且无目录警告。");
+    var fakeMaskRom = new byte[0x100];
+    fakeMaskRom[0x00] = 0x32; fakeMaskRom[0x03] = 0xEA; // ARM branch，不含 QRY
+    fakeMaskRom[0x4E] = 0x1A; fakeMaskRom[0x58] = 0x03; fakeMaskRom[0x5A] = 0xFF; fakeMaskRom[0x5E] = 0xFF;
+    var nonQryGeom = WaterCartScanner.ParseGbaCfiGeometryForTest(fakeMaskRom);
+    Check(nonQryGeom.DeviceSizeBytes == 0 && nonQryGeom.SectorCount == 0 && nonQryGeom.RegionCount == 0,
+        "非 QRY 正版 Mask ROM 不得解出垃圾 CFI 几何。");
+    var blankGbcGeom = WaterCartScanner.ParseGbcCfiGeometry(Enumerable.Repeat((byte)0xFF, 0x100).ToArray());
+    Check(blankGbcGeom.DeviceSizeBytes == 0 && blankGbcGeom.SectorCount == 0 &&
+          blankGbcGeom.BufferWriteBytes == 0 && blankGbcGeom.RegionCount == 0,
+        "GB/GBC 全 0xFF 空槽 CFI 不得解出 2048 MiB 假几何。");
+    var emptyGbaProbe = new WaterCartScanResult
+    {
+        NoCartridgeDetected = false,
+        NorId = Enumerable.Repeat((byte)0xFF, 8).ToArray(),
+        IsChm1 = false,
+    };
+    Check(!Form1.Requires01GScanSaveBackup(emptyGbaProbe, Form1.BurnProfileMode.BeggarFram),
+        "GBA 全 0xFF 无响应空槽不得触发 1.0G 存档备份。");
+    var chm1Probe = new WaterCartScanResult
+    {
+        NorId = Enumerable.Repeat((byte)0xFF, 8).ToArray(),
+        IsChm1 = true,
+    };
+    Check(Form1.Requires01GScanSaveBackup(chm1Probe, Form1.BurnProfileMode.Chm1),
+        "已识别的 CHM1 1.0G 碎片卡仍必须触发扫描前存档备份。");
+    var valid1gProbe = new WaterCartScanResult
+    {
+        NorId = [0x01, 0x00, 0x7E, 0x22, 0x28, 0x22, 0x01, 0x22],
+    };
+    Check(Form1.Requires01GScanSaveBackup(valid1gProbe, Form1.BurnProfileMode.BeggarFram),
+        "真实 1.0G NOR ID 仍必须触发扫描前存档备份。");
     var gbaSolar = CartridgeModuleResolver.ResolveByLegacyMode("OfficialGbaSolarRtc")!;
     Check(gbaSolar.SaveIo.SupportsRtcFooter && gbaSolar.SaveIo.UsesEepromProtocol && gbaSolar.Gpio.Clock == GbaClockKind.RealTime,
         "正版 GBA 太阳传感器 + RTC 策略属性异常。");
@@ -2132,8 +2217,11 @@ void CheckOfficialCartridgesAndProtocols()
 
     GbaSaveFlashProbeChecks.Run(Check);
     OfficialRomReadChecks.Run(Check);
+    NorWriteEngineChecks.Run(Check);
     ProgrammerTransportChecks.Run(Check);
     ProgrammerDiscoveryAndCapabilitiesChecks.Run(Check);
+    BaconProgrammerChecks.Run(Check);
+    EmulatorPreviewChecks.Run(Check);
     OfficialGbaSaveChecks.Run(Check);
     OfficialGbcSaveChecks.Run(Check);
 
@@ -2862,7 +2950,7 @@ void CheckBurnLoggingParity()
 sealed class FakeGbaGpioBus : IGbaGpioBus
 {
     public byte Status { get; set; } = GbaRtcFooter.DefaultControl24Hour;
-    public byte[] Time { get; } = new byte[7];
+    public byte[] Time { get; } = [0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00];
     public int ResetCount { get; private set; }
     private bool enabled;
     private ushort direction;
@@ -2907,7 +2995,7 @@ sealed class FakeGbaGpioBus : IGbaGpioBus
                     bitIndex = 0;
                     dataIndex = 0;
                     commandPhase = false;
-                    if (activeCmd == 0x60) { ResetCount++; Status = 0; Array.Clear(Time); }
+                    if (activeCmd == 0x60) { ResetCount++; Status = 0; Array.Clear(Time); Time[1] = 0x01; Time[2] = 0x01; }
                 }
             }
             else if (!commandPhase && sioOut)
@@ -2942,6 +3030,70 @@ sealed class FakeGbaGpioBus : IGbaGpioBus
         buffer[0] = (byte)(data & 0xFF);
         for (int i = 1; i < buffer.Length; i++) buffer[i] = 0x00;
     }
+}
+
+sealed class FakeNonRtcGpioBus(bool sioHigh) : IGbaGpioBus
+{
+    private bool enabled;
+    public void WriteWord(uint byteAddress, ushort value)
+    {
+        if (byteAddress == 0xC8) enabled = (value & 1) != 0;
+    }
+    public void ReadBytes(uint byteAddress, byte[] buffer)
+    {
+        byte fill = enabled ? (sioHigh ? (byte)0xFF : (byte)0x00) : (byte)0xAA;
+        Array.Fill(buffer, fill);
+    }
+}
+
+sealed class FakeOfficialGbaGyroBus(params ushort[] frames) : IGbaGpioBus
+{
+    public bool Enabled { get; private set; }
+    public bool RumbleActive { get; private set; }
+    public bool RumbleEverSet { get; private set; }
+    public int FramesIssued { get; private set; }
+    private int bitIndex;
+    private ushort currentFrame;
+    private bool prevReset;
+    private bool prevClk = true;
+
+    public void WriteWord(uint byteAddress, ushort value)
+    {
+        if (byteAddress == 0xC8) { Enabled = (value & 1) != 0; return; }
+        if (!Enabled || byteAddress != 0xC4) return;
+        bool reset = (value & 1) != 0;
+        bool clk = (value & 2) != 0;
+        bool rumble = (value & 8) != 0;
+        RumbleActive = rumble;
+        if (rumble) RumbleEverSet = true;
+        if (prevReset && !reset && clk)
+        {
+            currentFrame = FramesIssued < frames.Length ? frames[FramesIssued] : frames[^1];
+            FramesIssued++;
+            bitIndex = 0;
+        }
+        else if (!prevClk && clk && bitIndex < 16)
+        {
+            bitIndex++;
+        }
+        prevReset = reset;
+        prevClk = clk;
+    }
+
+    public void ReadBytes(uint byteAddress, byte[] buffer)
+    {
+        if (!Enabled) { Array.Fill(buffer, (byte)0xAA); return; }
+        if (FramesIssued == 0) { Array.Fill(buffer, (byte)0x00); return; }
+        int shift = Math.Clamp(16 - bitIndex, 0, 15);
+        int bit = (currentFrame >> shift) & 1;
+        Array.Fill(buffer, (byte)(bit << 2));
+    }
+}
+
+sealed class FakeFloatingSramSensorBus : IGbaSramBus
+{
+    public void WriteByte(uint sramOffset, byte value) { }
+    public byte ReadByte(uint sramOffset) => 0xFF;
 }
 
 sealed class FakeGbcMbc3Bus : IGbcMbc3Bus

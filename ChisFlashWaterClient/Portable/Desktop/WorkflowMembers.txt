@@ -27,6 +27,9 @@ ResolveLegacyMenuSaveTypeOverride
 IsBatterylessPreparedRom
 HasPreparedSavePatch
 ShouldApplySramPatch
+FormatPendingPatchDisplay
+FormatPendingSavePatchDisplay
+HasGbaMenuSelectionChanges
 ResolveWorkspaceRowUsesDedicatedSave
 UsesWlMode
 UsesWlManagementMode
@@ -35,6 +38,8 @@ FindCartridge
 UsesChm1Mode
 UsesEffectiveWlWorkspaceMode
 UsesWaterLinkTargetMode
+UsesSelectedWaterLinkTargetMode
+UsesSelectedMagicTargetMode
 IsBeggarMaxMode
 GetEffectiveBufferWriteBytes
 GetPendingAllocatedSizeBytes
@@ -61,8 +66,26 @@ ResolveBatterylessCartridge
 GetWorkspaceRowDisplayTitle
 ResolveWorkspaceEntrySlot
 ResolveWorkspaceSavePresence
+TryResolveCurrentChipSaveEntry
+IsCurrentChipSaveEntry
+WorkspaceUsageSummary
+FormatWorkspaceUsageBytes
+GetWorkspaceUsageSummary
+GetWorkspaceSaveUsageSummary
+ResolveWorkspaceRowUsesLegacySaveSlot
+GetPendingBucketCount
+GetBeggarMaxAvailableRomBytes
+GetBeggarMaxLargestContiguousFreeBytes
+TryAnalyzeBeggarMaxWorkspaceRowsForUsage
+GetLegacyLargestContiguousFreeBuckets
+MarkUsedSectorRange
+BytesToSector
+FormatWorkspaceSaveStatusText
+ResolveWorkspaceSaveStatusDetailText
 
 [Form1.Actions.cs]
+WaterLinkMenuUpdatePlan
+LegacyMenuUpdatePlan
 SelectedRomExportTargetInfo
 SelectedSaveStorageKind
 SelectedSaveTargetInfo
@@ -114,6 +137,25 @@ TrySwitchBeggarSramBank
 SanitizeSaveFileName
 MaxSaveMigrationNotice
 BuildEmptyWaterLinkMenuConfig
+EmptyMenuDirectoryConfirmation
+BuildWaterLinkMenuUpdatePlan
+BuildWaterLinkMenuUpdatePlanFromConfig
+BuildWlMappingRecordsFromMenuConfig
+CloneWlMappingRecords
+BuildLegacyMenuUpdatePlan
+UpdateWaterLinkMenuOnDevice
+BuildWaterLinkInheritedMenuWriteSegments
+UpdateLegacyMenuOnDevice
+PreserveCurrentMenuBackground
+UpdateMenuBackgroundOnDevice
+UpdateGbaMenuCoversOnDevice
+WriteGbaCoverSectors
+InstallMagicMenuOnDevice
+InstallLegacyMenuOnDevice
+RepairMagicMetadataOnDevice
+RepairLegacyMenuOnDevice
+TrimLogTitle
+FormatSlotListForLog
 LoadMenuRomForUpdate
 PreserveCurrentGbaMenuCovers
 ResolveCoverPackOffset
@@ -149,6 +191,7 @@ ResetGbcPpbMode
 WriteGbcPpbCommandOrThrow
 EraseBeggarMaxHeadAreaOnDevice
 BuildNorSectorWriteBatch
+BuildPpbDetectedTargetDescription
 AddUniversalManifestSyncSector
 RewriteNorSectorBatch
 RewriteNorSector
@@ -177,12 +220,38 @@ FcIo
 
 [Form1.FragmentTest.cs]
 SaveSlotTestCount
+SaveSlotPreviewBytes
 SaveSlotSummaryMagic
 SaveSlotSummaryFlagFullAb
 SaveSlotSummaryCountMask
+SaveSlotEntryBank0ActiveHasData
+SaveSlotEntryBank1ActiveHasData
 SaveSlotEntryBank0SelectB
 SaveSlotEntryBank1SelectB
+SaveSlotEntrySlotHasAnyData
+SaveSlotEntryBank0InactiveHasData
+SaveSlotEntryBank1InactiveHasData
+SaveSlotBank0AOffset
+SaveSlotBank0BOffset
+SaveSlotBank1AOffset
+SaveSlotBank1BOffset
+SaveSlotWindowDefinition
+SaveSlotWindowDefinitions
 ParseSaveSlotSummary
+RunFragmentedSaveSlotTestOnDevice
+LogFragmentedSaveStatus
+LogFragmentedSaveSlotDetails
+BuildFragmentTestSlots
+SlotHasAnyData
+IsBankSelectB
+ActiveBankHasData
+InactiveBankHasData
+DescribeBankCopy
+DescribeWindowRole
+ComputePreviewSignature
+FormatPreviewBytes
+FormatSaveDelayWord
+ShortenForFragmentLog
 
 [Form1.GbaCardMode.cs]
 gbaIncludeCartGameInDraft
@@ -191,6 +260,7 @@ IsSingleGameOnlyGbaScan
 IsGbaConversionDraft
 GbaCardText
 KnownGbaSourceLength
+GetGbaPreservationLength
 
 [Form1.GbaCardWrite.cs]
 GbaScanAfterWrite
@@ -267,6 +337,7 @@ CreateGbcSectorEraser
 
 [Form1.Import.cs]
 NorProgramChunkSizeBytes
+CapacityPlanningPlaceholderRom
 PlannedWorkspaceImport
 PendingRomPreparation
 WorkspaceMetadataPlan
@@ -302,7 +373,6 @@ ApplyGbaMenuImageState
 RebuildImportedScanResult
 BuildPendingRomPreparation
 ProgramNorSegments
-ProgramNorSegment
 
 [Form1.LegacyErase.cs]
 LegacyChipErasePollDelayMs
@@ -310,21 +380,40 @@ EraseEntireLegacyNorOnDevice
 
 [Form1.MagicDetection.cs]
 StandardWaterLinkName
+ReadDeclaredMagicSupport
 
 [Form1.MagicSupport.cs]
+MenuBackgroundRegionLengthBytes
+MenuUpdateActionMode
+MissingMenuActionMode
+IsSelectedBeggarProgrammer
 HasActiveScanResult
 EnsureSelectedPortHasActiveScan
 HasWritableNor
 EnsureCurrentScanCapacityValid
 EnsureCurrentScanIsWritable
+EnsureSelectedProgrammerSupportsMagicUpgradeOrInstall
 CanUnlockPpbCurrentScan
 CanEraseEntireNorCurrentScan
+CanUpgradeCurrentScan
+CanRepairCurrentScan
+CanInstallCurrentScan
+CanInstallLegacyCurrentScan
+CanRepairLegacyCurrentScan
+CanRepairMenuCurrentScan
+CanRepairLegacyBatterySaveMetadataCurrentScan
+CanUpdateWaterLinkMenuCurrentScan
+CanUpdateLegacyMenuCurrentScan
+CanUpdateMenuBackgroundCurrentScan
+CanUpdateBeggarMaxMenuCurrentScan
+TryResolveChipSaveExportTarget
 GetHeadAreaGame
 BuildMenuHeadWriteSegments
 TryResolveMenuBackgroundRegion
 CountMenuHeadWriteWorkBytes
 CountMenuHeadWriteUnits
 RewriteMenuHeadArea
+RewriteNorRange
 
 [Form1.MaxBurn.cs]
 BeggarMaxReadChunkBytes
@@ -338,6 +427,7 @@ BeggarMaxSharedSaveBankCount
 BeggarMaxGameSramBankLimit
 BeggarMaxWorkspaceRowPlan
 BeggarMaxBurnPlan
+RewriteEmptyBeggarMaxMenuOnDevice
 ValidateBeggarMaxWorkspaceSnapshot
 BurnBeggarMaxSingleRomOnDevice
 ImportBeggarMaxRomFilesOnDevice
@@ -381,8 +471,13 @@ mbc5MaxAppliedLayout
 IsMbc5MaxMode
 IsMbc5FixedSlotMode
 Mbc5VisibleSlotCount
+Mbc5SingleGameHint
+Mbc5ProfileName
+Mbc5LayoutDescription
+Mbc5GameOneRequiresSmallerRom
 ActiveMbc5Layout
 ActiveMbc5AppliedLayout
+ActiveMbc5LayoutChanged
 Mbc5ImageSize
 mbc5TitleEditSources
 mbc5ScannedSaveLayout
@@ -426,6 +521,8 @@ FinishLegacyRomSectorErase
 GetProgressSectorSize
 CountRewriteSectorProgressUnits
 CountRewriteSectorProgressWorkBytes
+CountRewriteRangeProgressUnits
+CountRewriteRangeProgressWorkBytes
 CountSegmentProgressUnits
 CountSegmentProgressWorkBytes
 BuildProgressDetailText
@@ -480,7 +577,12 @@ TrySwitchLegacyBeggarBucketLocal
 GetSelectedPortName
 GetSelectedProgrammerKind
 IsBeggarCompatibleProgrammer
+IsBeggarCompatibleSelectedProgrammer
 GetUnknownBeggarGbaDefaultProfile
+FormatSlotListForHint
+
+[Form1.GbaCoverEdits.cs]
+PrepareGbaCoverEdits
 
 [Form1.Ui.cs]
 DecodeGbaMenuCover

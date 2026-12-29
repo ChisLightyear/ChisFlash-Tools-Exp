@@ -54,11 +54,15 @@ function Write-PortablePackage([string]$rid, [string]$directory) {
         'Assets/menu_en.gb', 'Assets/menu_zh.gb', 'Assets/menu_legacy_en.gb', 'Assets/menu_legacy_zh.gb',
         'Assets/batteryless_payload.bin', 'Assets/batteryless_payload_flash4_compat.bin',
         'LICENSES/GB-Link-NOTICE.txt', 'LICENSES/GBA-menu-GPL-3.0.txt', 'LICENSES/Fusion-Pixel-OFL-1.1.txt',
-        'LICENSES/Mesen-LICENSE', 'LICENSES/dotnet-runtime-LICENSE.txt', 'LICENSES/dotnet-runtime-THIRD-PARTY-NOTICES.txt')) {
+        'LICENSES/Mesen-LICENSE', 'LICENSES/NOTICE.txt', 'LICENSES/dotnet-runtime-LICENSE.txt', 'LICENSES/dotnet-runtime-THIRD-PARTY-NOTICES.txt')) {
         $entries[$prefix + $relative] = Join-Path $directory $relative
+    }
+    if ($rid -eq 'win-x64') {
+        $entries[$prefix + 'CH347DLLA64.DLL'] = Join-Path $directory 'CH347DLLA64.DLL'
     }
     $entries[$prefix + 'covers/'] = $null
     $entries[$prefix + 'Assets/Fonts/'] = $null
+    $entries[$prefix + 'Cores/'] = $null
     $stream = [IO.File]::Open($staged, [IO.FileMode]::CreateNew)
     try {
         if ($useTar) {

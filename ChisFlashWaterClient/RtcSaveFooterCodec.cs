@@ -49,7 +49,7 @@ internal readonly record struct GbaRtcFooter(
     internal void WriteTo(Span<byte> destination)
     {
         if (destination.Length < ByteLength)
-            throw new ArgumentException($"GBA RTC 尾标缓冲区至少需要 {ByteLength} 字节。", nameof(destination));
+            throw new ArgumentException($"GBA RTC footer buffer requires at least {ByteLength} bytes.", nameof(destination));
         if (IsReset)
         {
             destination[..ByteLength].Fill(0xFF);
@@ -90,7 +90,7 @@ internal readonly record struct GbaRtcFooter(
         bool setPmBit = false)
     {
         if (dateTime.Year is < 2000 or > 2099)
-            throw new ArgumentOutOfRangeException(nameof(dateTime), "GBA S3511 RTC 仅支持 2000~2099 年。");
+            throw new ArgumentOutOfRangeException(nameof(dateTime), "GBA S3511 RTC only supports years 2000-2099.");
         byte hourBcd = RtcSaveFooterCodec.EncodeBcd(dateTime.Hour);
         if (setPmBit && dateTime.Hour >= 12)
             hourBcd |= 0x80;
@@ -182,7 +182,7 @@ internal readonly record struct Mbc3RtcFooter(
     internal void WriteTo(Span<byte> destination)
     {
         if (destination.Length < ByteLength)
-            throw new ArgumentException($"MBC3 RTC 尾标缓冲区至少需要 {ByteLength} 字节。", nameof(destination));
+            throw new ArgumentException($"MBC3 RTC footer buffer requires at least {ByteLength} bytes.", nameof(destination));
         if (IsReset)
         {
             destination[..ByteLength].Clear();
@@ -215,7 +215,7 @@ internal readonly record struct Mbc3RtcFooter(
     internal static Mbc3RtcFooter FromRegisters(ReadOnlySpan<byte> registers, ulong? unixSeconds = null)
     {
         if (registers.Length < 5)
-            throw new ArgumentException("MBC3 RTC 寄存器需要 5 字节（0x08..0x0C）。", nameof(registers));
+            throw new ArgumentException("MBC3 RTC registers require 5 bytes (0x08..0x0C).", nameof(registers));
         byte sec = registers[0];
         byte min = registers[1];
         byte hour = registers[2];
@@ -373,7 +373,7 @@ internal static class RtcSaveFooterCodec
     internal static byte EncodeBcd(int value)
     {
         if (value is < 0 or > 99)
-            throw new ArgumentOutOfRangeException(nameof(value), $"BCD 数值必须在 0~99 之间，收到 {value}。");
+            throw new ArgumentOutOfRangeException(nameof(value), $"BCD value must be between 0 and 99, got {value}.");
         return (byte)(((value / 10) << 4) | (value % 10));
     }
 

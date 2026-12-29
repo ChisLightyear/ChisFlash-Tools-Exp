@@ -54,7 +54,10 @@ public static class FcTitleRenderer
             var needed=codes.Append((int)'.').Append(0x25a1).Distinct().Where(c=>!Glyphs.ContainsKey(c)).ToArray();
             if(needed.Length>0)
             {
-                if (path is null) throw new FileNotFoundException("MIX 菜单缺少字体，请将 .ttf 字体放入 Assets\\Fonts。 / Place a .ttf font in Assets\\Fonts for MIX titles.");
+                if (path is null) throw new FileNotFoundException(
+                    (GbaMultiMenuBuilder.Services.AppConfigService.LoadLanguageCode() ?? "").StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                        ? "MIX 菜单缺少字体，请将 .ttf 字体放入 Assets\\Fonts。"
+                        : "Missing MIX menu font. Place a .ttf font in Assets\\Fonts.");
                 var rendered=GbcFontService.BuildGlyphCacheDetailed(needed,path);
                 if(rendered.Format.GlyphSizePx!=12||rendered.Format.GlyphBytes!=24)throw new InvalidDataException("NES titles require 12px glyphs.");
                 GbcMenuLayerBuilder.ApplyMenuPunctuationOverrides(rendered.Glyphs,rendered.Format);

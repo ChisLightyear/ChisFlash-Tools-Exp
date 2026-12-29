@@ -923,7 +923,7 @@ public partial class Form1
         labelGbaMenuCaption.Text = T("ui", "gba_menu", "GBA Menu");
         labelGbcMenuLanguageCaption.Text = T("ui", "gbc_menu_language", "Menu Language");
         RefreshGbcMenuLanguageOptions();
-        labelBurnProfileModeCaption.Text = T("ui", "burn_profile_mode", "烧录卡");
+        labelBurnProfileModeCaption.Text = T("ui", "burn_profile_mode", "Cartridge");
 
         menuDevice.Text = T("ui", "menu_device", "Device");
         menuCartridge.Text = T("ui", "menu_cartridge", "Cartridge");

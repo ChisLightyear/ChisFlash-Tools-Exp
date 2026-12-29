@@ -37,6 +37,8 @@ public sealed record SnesRomInfo(string Title, SnesMapping Mapping, int HeaderOf
 
 public static class SnesRomHeaderService
 {
+    private static bool IsZh => (GbaMultiMenuBuilder.Services.AppConfigService.LoadLanguageCode() ?? "").StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+    private static string Msg(string zh, string en) => IsZh ? zh : en;
     public const int MaxRomBytes = 8 * 1024 * 1024;
 
     public static SnesRomInfo Parse(ReadOnlySpan<byte> data, long? sourceBytes = null)
@@ -48,7 +50,7 @@ public static class SnesRomHeaderService
         SnesRomInfo Failure(string reason) => new("", SnesMapping.Unknown, -1, romBytes, 0, 0, 0, 0, 0,
             copier, false, reason, null);
         if (bytes < 32768 || bytes > MaxRomBytes + 512L || romBytes < 32768 || romBytes % 32768 != 0)
-            return Failure("SNES ROM须为32K对齐、32K～8M；不自动处理交错或压缩格式。Require a 32 KiB-aligned SNES ROM, 32 KiB–8 MiB; interleaved/compressed formats are not normalized.");
+            return Failure(Msg("SNES ROM须为32K对齐、32K～8M；不自动处理交错或压缩格式。", "Require a 32 KiB-aligned SNES ROM, 32 KiB–8 MiB; interleaved/compressed formats are not normalized."));
         var candidates = new List<(int Score, SnesRomInfo Info)>();
         foreach (var candidate in new[] { (0x7FC0, SnesMapping.LoRom), (0xFFC0, SnesMapping.HiRom),
                      (0x407FC0, SnesMapping.ExLoRom), (0x40FFC0, SnesMapping.ExHiRom) })
@@ -84,16 +86,16 @@ public static class SnesRomHeaderService
             long declared = 1024L << romExponent;
             int ram = ramExponent == 0 ? 0 : 1024 << ramExponent;
             string title = Encoding.ASCII.GetString(header[..21]).TrimEnd(' ', '\0');
-            string? warning = !pair ? "头部校验对异常；未验证完整ROM校验和。Header checksum pair invalid; full ROM checksum is not verified." : null;
-            if (declared != romBytes) warning = (warning is null ? "" : warning + " ") + "ROM实际长度与头部容量不一致。ROM length differs from its header size.";
+            string? warning = !pair ? Msg("头部校验对异常；未验证完整ROM校验和。", "Header checksum pair invalid; full ROM checksum is not verified.") : null;
+            if (declared != romBytes) warning = (warning is null ? "" : warning + " ") + Msg("ROM实际长度与头部容量不一致。", "ROM length differs from its header size.");
             var info = new SnesRomInfo(title, candidate.Item2, candidate.Item1, romBytes, declared, ram, mode, type, region,
                 copier, pair, null, warning) { CoprocessorSubtype = header[26] == 0x33 ? data[address - 1] : null };
             candidates.Add((score, info));
         }
-        if (candidates.Count == 0) return Failure("未找到可信SNES映射／复位头；请核对文件或交错格式。No credible SNES mapping/reset header; check the file or interleaving.");
+        if (candidates.Count == 0) return Failure(Msg("未找到可信SNES映射／复位头；请核对文件或交错格式。", "No credible SNES mapping/reset header; check the file or interleaving."));
         var ranked = candidates.OrderByDescending(item => item.Score).ToArray();
         if (ranked.Length > 1 && ranked[0].Score == ranked[1].Score && ranked[0].Info.Mapping != ranked[1].Info.Mapping)
-            return Failure("SNES映射头存在歧义，不自动选择。Ambiguous SNES mapping headers; no automatic selection.");
+            return Failure(Msg("SNES映射头存在歧义，不自动选择。", "Ambiguous SNES mapping headers; no automatic selection."));
         return ranked[0].Info;
     }
 }

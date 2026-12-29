@@ -34,7 +34,10 @@ public static class MdMbcxCodec
         int bytes=0;
         if(rom[0x1b0]=='R'&&rom[0x1b1]=='A'){
             uint start=Be32(rom.AsSpan(0x1b4)),end=Be32(rom.AsSpan(0x1b8));
-            if(end<start||end-start>=0x20000)throw new InvalidDataException($"{title}: 不支持此存档范围。");
+            if(end<start||end-start>=0x20000)throw new InvalidDataException(
+                (GbaMultiMenuBuilder.Services.AppConfigService.LoadLanguageCode() ?? "").StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                    ? $"{title}: 不支持此存档范围。"
+                    : $"{title}: Unsupported save range.");
             uint required=(end-start)/2+1;bytes=2;while(bytes<required)bytes*=2;
         }
         if((flags&28)!=0)bytes=Math.Max(bytes,8192);

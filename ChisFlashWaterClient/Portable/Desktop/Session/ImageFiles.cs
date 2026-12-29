@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using ChisFlashWaterClient.Services;
 using GbaMultiMenuBuilder.Fc;
 using GbaMultiMenuBuilder.Md;
@@ -13,8 +14,16 @@ internal sealed class StepProgress<T>(Action<T> report) : IProgress<T>
     public void Report(T value) => report(value);
 }
 
+internal sealed record RomImportBatchReport(
+    int AddedCount,
+    IReadOnlyList<string> SkippedDuplicates,
+    IReadOnlyList<(string FileName, string Reason)> FailedFiles,
+    IReadOnlyList<string> AddedNames);
+
 internal sealed partial class Form1
 {
+    private readonly ConditionalWeakTable<object, string> importedObjectSourceKeys = new();
+
     private IProgress<FcProgress> MixProgress => new StepProgress<FcProgress>(p =>
     {
         if (!string.IsNullOrWhiteSpace(p.Message) &&
@@ -26,32 +35,232 @@ internal sealed partial class Form1
         Progress(new(p.Message, p.Percent, Metrics.TransferredBytes, Metrics.Elapsed, null, Metrics.OperationId));
     });
 
-    internal void Import(IReadOnlyList<string> paths, int? replace = null)
+    private static string BuildSourceImportKey(ArchiveRomSource source, IReadOnlyDictionary<string, string>? stableSourceKeys = null)
     {
-        if (Profile == BurnProfileMode.GbcUnselected)
-            throw new InvalidOperationException(ShellText("请选择 GB/GBC 卡型。", "Choose a GB/GBC profile."));
-        var sources = RomArchiveImportService.ExpandPaths(paths).SelectMany(RomArchiveImportService.Preview).ToArray();
-        if (sources.Length == 0) throw new InvalidDataException(ShellText("没有可导入的游戏。", "No ROM found."));
-        if (replace is not null && sources.Length != 1)
-            throw new InvalidDataException(ShellText("替换时请选择一个游戏。", "Choose one game to replace the selection."));
-        if (IsMix)
+        string baseKey = source.SourcePath;
+        if (stableSourceKeys is not null &&
+            (stableSourceKeys.TryGetValue(source.SourcePath, out var mapped) ||
+             (TryGetFullPath(source.SourcePath) is { } fullP && stableSourceKeys.TryGetValue(fullP, out mapped))))
         {
-            var games = sources.SelectMany(ImportMix).ToArray();
-            if (replace is int index)
-            {
-                if (games.Length != 1) throw new InvalidDataException("Select one game.");
-                mixGames[index] = games[0];
-            }
-            else mixGames.AddRange(games);
+            baseKey = mapped;
         }
         else
         {
-            if (sources.Any(s => s.Platform != (IsGb ? RomPlatform.Gbc : RomPlatform.Gba)))
-                throw new InvalidDataException(ShellText("ROM 平台与当前卡型不匹配。", "ROM platform does not match the current cartridge."));
-            if (IsFixed) ImportFixed(sources, replace);
-            else ImportList(sources, replace);
+            try { baseKey = Path.GetFullPath(source.SourcePath); } catch { }
         }
-        changed = true;
+        return source.EntryIndex is int idx
+            ? $"{baseKey}#{idx}:{source.EntryName}"
+            : baseKey;
+    }
+
+    private static string? TryGetFullPath(string path)
+    {
+        try { return Path.GetFullPath(path); } catch { return null; }
+    }
+
+    private static string NormalizeQueueImportKey(string rawKey)
+    {
+        if (rawKey.Contains("://", StringComparison.Ordinal))
+            return rawKey;
+        int hash = rawKey.IndexOf('#');
+        if (hash >= 0)
+        {
+            string basePath = rawKey[..hash];
+            try { basePath = Path.GetFullPath(basePath); } catch { }
+            return basePath + rawKey[hash..];
+        }
+        try { return Path.GetFullPath(rawKey); } catch { return rawKey; }
+    }
+
+    internal void Import(IReadOnlyList<string> paths, int? replace = null) =>
+        _ = ImportWithReport(paths, replace);
+
+    internal RomImportBatchReport ImportWithReport(
+        IReadOnlyList<string> paths,
+        int? replace = null,
+        IReadOnlyDictionary<string, string>? stableSourceKeys = null)
+    {
+        if (Profile == BurnProfileMode.GbcUnselected)
+            throw new InvalidOperationException(ShellText("请选择 GB/GBC 卡型。", "Choose a GB/GBC profile."));
+
+        var expanded = RomArchiveImportService.ExpandPaths(paths).ToArray();
+        var sources = new List<ArchiveRomSource>();
+        var skippedDuplicates = new List<string>();
+        var failedFiles = new List<(string FileName, string Reason)>();
+        var addedNames = new List<string>();
+        Exception? firstFailure = null;
+
+        void RecordFailure(string name, Exception ex)
+        {
+            firstFailure ??= ex;
+            failedFiles.Add((name, ex.Message));
+            AppendLog(Tf("log", "queue_add_file_failed",
+                "Failed to analyze {0}: {1}", name, ex.Message));
+        }
+
+        if (replace is not null)
+        {
+            sources.AddRange(expanded.SelectMany(RomArchiveImportService.Preview));
+            if (sources.Count == 0) throw new InvalidDataException(ShellText("没有可导入的游戏。", "No ROM found."));
+            if (sources.Count != 1)
+                throw new InvalidDataException(ShellText("替换时请选择一个游戏。", "Choose one game to replace the selection."));
+        }
+        else
+        {
+            foreach (string path in expanded)
+            {
+                try
+                {
+                    sources.AddRange(RomArchiveImportService.Preview(path));
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    RecordFailure(Path.GetFileName(path), ex);
+                }
+            }
+        }
+
+        var filteredSources = sources;
+        if (replace is null)
+        {
+            HashSet<string> existingKeys;
+            if (IsMix)
+            {
+                existingKeys = mixGames
+                    .Select(g => importedObjectSourceKeys.TryGetValue(g, out var k) ? k : null)
+                    .Where(k => !string.IsNullOrWhiteSpace(k))
+                    .Select(k => NormalizeQueueImportKey(k!))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
+            else if (IsFixed)
+            {
+                existingKeys = Enumerable.Range(1, ActiveMbc5Layout.NumberOfSlots - 1)
+                    .Select(slot => ActiveMbc5Layout.GetContent(slot))
+                    .Where(c => c is not null)
+                    .Select(c => importedObjectSourceKeys.TryGetValue(c!, out var k) ? k : null)
+                    .Where(k => !string.IsNullOrWhiteSpace(k))
+                    .Select(k => NormalizeQueueImportKey(k!))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
+            else
+            {
+                existingKeys = workspaceRows
+                    .Where(r => r.PendingItem is not null)
+                    .Select(r => NormalizeQueueImportKey(
+                        string.IsNullOrWhiteSpace(r.PendingItem!.SourceImportKey)
+                            ? r.PendingItem.FilePath
+                            : r.PendingItem.SourceImportKey))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
+            filteredSources = [];
+            foreach (var source in sources)
+            {
+                string key = BuildSourceImportKey(source, stableSourceKeys);
+                if (!existingKeys.Add(key))
+                {
+                    skippedDuplicates.Add(Path.GetFileName(source.EntryIndex.HasValue ? source.EntryName : source.SourcePath));
+                    continue;
+                }
+                filteredSources.Add(source);
+            }
+        }
+
+        int addedCount = 0;
+        if (filteredSources.Count > 0)
+        {
+            if (IsMix)
+            {
+                if (replace is int index)
+                {
+                    var games = filteredSources.SelectMany(ImportMix).ToArray();
+                    if (games.Length != 1) throw new InvalidDataException("Select one game.");
+                    string key = BuildSourceImportKey(filteredSources[0], stableSourceKeys);
+                    importedObjectSourceKeys.AddOrUpdate(games[0], key);
+                    mixGames[index] = games[0];
+                    addedNames.Add(games[0].Name);
+                    addedCount = 1;
+                }
+                else
+                {
+                    foreach (var source in filteredSources)
+                    {
+                        try
+                        {
+                            var imported = ImportMix(source).ToArray();
+                            string key = BuildSourceImportKey(source, stableSourceKeys);
+                            foreach (var g in imported)
+                            {
+                                importedObjectSourceKeys.AddOrUpdate(g, key);
+                                addedNames.Add(g.Name);
+                            }
+                            mixGames.AddRange(imported);
+                            addedCount += imported.Length;
+                        }
+                        catch (OperationCanceledException) { throw; }
+                        catch (Exception ex)
+                        {
+                            RecordFailure(Path.GetFileName(source.EntryIndex.HasValue ? source.EntryName : source.SourcePath), ex);
+                        }
+                    }
+                }
+            }
+            else if (IsFixed)
+            {
+                var compatible = new List<ArchiveRomSource>();
+                foreach (var source in filteredSources)
+                {
+                    if (source.Platform != (IsGb ? RomPlatform.Gbc : RomPlatform.Gba))
+                    {
+                        var ex = new InvalidDataException(ShellText("ROM 平台与当前卡型不匹配。", "ROM platform does not match the current cartridge."));
+                        if (replace is not null) throw ex;
+                        RecordFailure(Path.GetFileName(source.EntryIndex.HasValue ? source.EntryName : source.SourcePath), ex);
+                        continue;
+                    }
+                    compatible.Add(source);
+                }
+                if (compatible.Count > 0)
+                    addedCount = ImportFixed(compatible.ToArray(), replace, stableSourceKeys, addedNames, RecordFailure);
+            }
+            else
+            {
+                var compatible = new List<ArchiveRomSource>();
+                foreach (var source in filteredSources)
+                {
+                    if (source.Platform != (IsGb ? RomPlatform.Gbc : RomPlatform.Gba))
+                    {
+                        var ex = new InvalidDataException(ShellText("ROM 平台与当前卡型不匹配。", "ROM platform does not match the current cartridge."));
+                        if (replace is not null) throw ex;
+                        RecordFailure(Path.GetFileName(source.EntryIndex.HasValue ? source.EntryName : source.SourcePath), ex);
+                        continue;
+                    }
+                    compatible.Add(source);
+                }
+                if (compatible.Count > 0)
+                    addedCount = ImportList(compatible.ToArray(), replace, stableSourceKeys, addedNames, RecordFailure);
+            }
+        }
+
+        if (skippedDuplicates.Count > 0)
+        {
+            AppendLog(Tf("log", "queue_add_duplicate_skipped",
+                "The following files are already in the burn queue and were skipped: {0}",
+                string.Join(", ", skippedDuplicates)));
+        }
+
+        if (addedCount > 0)
+        {
+            changed = true;
+            return new RomImportBatchReport(addedCount, skippedDuplicates, failedFiles, addedNames);
+        }
+
+        if (skippedDuplicates.Count > 0)
+            return new RomImportBatchReport(0, skippedDuplicates, failedFiles, addedNames);
+
+        if (firstFailure is not null)
+            throw firstFailure;
+
+        throw new InvalidDataException(ShellText("没有可导入的游戏。", "No ROM found."));
     }
 
     private IEnumerable<FcGame> ImportMix(ArchiveRomSource source)
@@ -84,60 +293,256 @@ internal sealed partial class Form1
         throw new InvalidDataException("MIX · NES / MD / SNES");
     }
 
-    private void ImportFixed(ArchiveRomSource[] sources, int? replace)
+    private int ImportFixed(
+        ArchiveRomSource[] sources,
+        int? replace,
+        IReadOnlyDictionary<string, string>? stableSourceKeys,
+        List<string> addedNames,
+        Action<string, Exception> recordFailure)
     {
         var layout = ActiveMbc5Layout.Snapshot();
+        int added = 0;
         foreach (var source in sources)
         {
             int slot = replace + 1 ?? Enumerable.Range(1, layout.NumberOfSlots - 1)
                 .FirstOrDefault(i => layout.GetSlot(i).Enabled && layout.GetContent(i) is null);
-            if (slot == 0) throw new InvalidOperationException(ShellText("没有空槽位。", "No empty slot."));
-            var content = ReadMbc5File(Materialize(source), false, layout.ImageCapacityBytes, IsMbc5MaxMode());
-            if (!layout.TrySet(slot, content, out var error)) throw new InvalidDataException(Mbc5ErrorMessage(error));
+            if (slot == 0)
+            {
+                var ex = new InvalidOperationException(ShellText("没有空槽位。", "No empty slot."));
+                if (replace is not null || added == 0) throw ex;
+                recordFailure(Path.GetFileName(source.EntryIndex.HasValue ? source.EntryName : source.SourcePath), ex);
+                break;
+            }
+            try
+            {
+                string srcLabel = Path.GetFileName(source.EntryIndex.HasValue ? source.EntryName : source.SourcePath);
+                var content = ReadMbc5File(Materialize(source), false, layout.ImageCapacityBytes, IsMbc5MaxMode(), srcLabel);
+                if (Mbc5GameOneRequiresSmallerRom(layout, slot, content.AddressableSizeBytes))
+                    throw new InvalidDataException(ShellText(
+                        "已有合卡菜单，游戏 1 最多可放 1 MiB。请更换为不超过 1 MiB 的 ROM。",
+                        "A multicart menu is present. Please choose a ROM of 1 MiB or less for Game 1."));
+                if (!layout.TrySet(slot, content, out var error)) throw new InvalidDataException(Mbc5ErrorMessage(error));
+                importedObjectSourceKeys.AddOrUpdate(content, BuildSourceImportKey(source, stableSourceKeys));
+                addedNames.Add(content.Title);
+                added++;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) when (replace is null)
+            {
+                recordFailure(Path.GetFileName(source.EntryIndex.HasValue ? source.EntryName : source.SourcePath), ex);
+            }
         }
-        ActiveMbc5Layout = layout;
+        if (added > 0) ActiveMbc5Layout = layout;
+        return added;
     }
 
-    private void ImportList(ArchiveRomSource[] sources, int? replace)
+    internal RomImportBatchReport ImportToFixedSlot(IEnumerable<string> paths, int targetSlot)
+    {
+        if (!IsFixed)
+            throw new InvalidOperationException(ShellText("当前不是固定槽卡型。", "Current profile does not use fixed slots."));
+        var layout = ActiveMbc5Layout.Snapshot();
+        int CurrentMaxSlot() => (layout.HasMenu ? layout.NumberOfSlots : Math.Min(2, layout.NumberOfSlots)) - 1;
+        int maxSlot = CurrentMaxSlot();
+        if (targetSlot < 0 || targetSlot > maxSlot)
+            throw new ArgumentOutOfRangeException(nameof(targetSlot));
+        if (targetSlot == 0 && layout.GameOneExceedsMenuLimit)
+            throw new InvalidOperationException(Mbc5SingleGameHint);
+        if (targetSlot >= 1 && !layout.GetSlot(targetSlot).Enabled)
+            throw new InvalidOperationException(Mbc5Text("merged_into_game3", "该槽位已并入游戏3，无法放入 ROM。", "This slot is merged into Game 3 and cannot accept ROMs."));
+
+        string[] files = paths.Where(p => !string.IsNullOrWhiteSpace(p)).ToArray();
+        if (files.Length == 0)
+            throw new InvalidDataException(ShellText("没有可导入的文件。", "No files to import."));
+
+        var expanded = RomArchiveImportService.ExpandPaths(files).ToArray();
+        if (expanded.Length == 0)
+            throw new InvalidDataException(ShellText("没有可导入的文件。", "No files to import."));
+
+        var skipped = new List<string>();
+        var failed = new List<(string FileName, string Reason)>();
+        var addedNames = new List<string>();
+        int added = 0;
+        int cursor = targetSlot;
+
+        var pendingEntries = new List<(string DisplayName, string SourceKey, string FilePath, bool IsMenuFallback)>();
+        foreach (string path in expanded)
+        {
+            string fileName = Path.GetFileName(path);
+            if (!File.Exists(path))
+            {
+                failed.Add((fileName, ShellText("找不到文件。", "File not found.")));
+                AppendLog(Tf("log", "queue_add_file_failed", "Failed to add {0}: {1}", fileName, ShellText("找不到文件。", "File not found.")));
+                continue;
+            }
+            bool isZip = string.Equals(Path.GetExtension(path), ".zip", StringComparison.OrdinalIgnoreCase);
+            try
+            {
+                var preview = RomArchiveImportService.Preview(path).ToArray();
+                foreach (var source in preview)
+                {
+                    string srcName = Path.GetFileName(source.EntryIndex.HasValue ? source.EntryName : source.SourcePath);
+                    if (source.Platform != RomPlatform.Gbc)
+                    {
+                        string msg = ShellText("ROM 平台与当前卡型不匹配。", "ROM platform does not match the current cartridge.");
+                        failed.Add((srcName, msg));
+                        AppendLog(Tf("log", "queue_add_file_failed", "Failed to add {0}: {1}", srcName, msg));
+                        continue;
+                    }
+                    try
+                    {
+                        pendingEntries.Add((srcName, BuildSourceImportKey(source, null), Materialize(source), false));
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex)
+                    {
+                        failed.Add((srcName, ex.Message));
+                        AppendLog(Tf("log", "queue_add_file_failed", "Failed to add {0}: {1}", srcName, ex.Message));
+                    }
+                }
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                // 菜单槽 0 允许直接拖入非标准扩展名的裸菜单文件（非 ZIP）
+                if (!isZip && targetSlot == 0 && pendingEntries.Count == 0)
+                {
+                    pendingEntries.Add((fileName, TryGetFullPath(path) ?? path, path, true));
+                }
+                else
+                {
+                    failed.Add((fileName, ex.Message));
+                    AppendLog(Tf("log", "queue_add_file_failed", "Failed to add {0}: {1}", fileName, ex.Message));
+                }
+            }
+        }
+
+        foreach (var entry in pendingEntries)
+        {
+            string fileName = entry.DisplayName;
+            string path = entry.FilePath;
+            try
+            {
+                if (cursor == 0)
+                {
+                    if (layout.GetContent(0) is not null &&
+                        !Confirm(ShellText("菜单槽已有内容，是否覆盖？", "The menu slot already has content. Replace it?")))
+                    {
+                        skipped.Add(fileName);
+                        cursor = 1;
+                        continue;
+                    }
+                    var menuContent = ReadMbc5File(path, true, layout.ImageCapacityBytes, IsMbc5MaxMode(), fileName);
+                    if (!layout.TrySet(0, menuContent, out var menuErr))
+                        throw new InvalidDataException(Mbc5ErrorMessage(menuErr));
+                    importedObjectSourceKeys.AddOrUpdate(menuContent, entry.SourceKey);
+                    addedNames.Add(menuContent.Title);
+                    added++;
+                    cursor = 1;
+                    continue;
+                }
+
+                while (cursor <= CurrentMaxSlot() && !layout.GetSlot(cursor).Enabled)
+                    cursor++;
+                if (cursor > CurrentMaxSlot())
+                    throw new InvalidOperationException(ShellText("没有可用的后续槽位。", "No remaining enabled slot."));
+
+                var existing = layout.GetContent(cursor);
+                if (existing is not null &&
+                    !Confirm(ShellText($"槽位 {cursor} 已有「{existing.Title}」，是否覆盖？",
+                        $"Slot {cursor} already contains \"{existing.Title}\". Replace it?")))
+                {
+                    skipped.Add(fileName);
+                    cursor++;
+                    continue;
+                }
+
+                var content = ReadMbc5File(path, false, layout.ImageCapacityBytes, IsMbc5MaxMode(), fileName);
+                if (Mbc5GameOneRequiresSmallerRom(layout, cursor, content.AddressableSizeBytes))
+                    throw new InvalidDataException(ShellText(
+                        "已有合卡菜单，游戏 1 最多可放 1 MiB。请更换为不超过 1 MiB 的 ROM。",
+                        "A multicart menu is present. Please choose a ROM of 1 MiB or less for Game 1."));
+                if (!layout.TrySet(cursor, content, out var err))
+                    throw new InvalidDataException(Mbc5ErrorMessage(err));
+                importedObjectSourceKeys.AddOrUpdate(content, entry.SourceKey);
+                addedNames.Add(content.Title);
+                added++;
+                cursor++;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                failed.Add((fileName, ex.Message));
+                AppendLog(Tf("log", "queue_add_file_failed", "Failed to add {0}: {1}", fileName, ex.Message));
+            }
+        }
+
+        if (added > 0)
+        {
+            ActiveMbc5Layout = layout;
+            changed = true;
+        }
+        return new RomImportBatchReport(added, skipped, failed, addedNames);
+    }
+
+    private int ImportList(
+        ArchiveRomSource[] sources,
+        int? replace,
+        IReadOnlyDictionary<string, string>? stableSourceKeys,
+        List<string> addedNames,
+        Action<string, Exception> recordFailure)
     {
         var pending = new List<PendingRomImportItem>();
         byte[]? rtcImage = null;
         foreach (var source in sources)
         {
-            string path = Materialize(source);
-            if (!IsGb && !IsSingle && source.Length > ChisFlash10Image.CapacityBytes &&
-                WaterMulticartRomAnalyzer.TryAnalyze(path) is { } analysis)
+            try
             {
-                foreach (var game in analysis.ExtractedRoms)
-                    pending.Add(CreatePendingRomImportItem(game.FilePath, path, game.DisplayTitle, true, false));
-                continue;
-            }
-            if (!IsGb && source.Length is < 192 or > ChisFlash10Image.CapacityBytes)
-                throw new InvalidDataException(ShellText("GBA 游戏须在 192 字节到 32 MiB 之间。", "GBA ROM size must be 192 bytes to 32 MiB."));
-            byte[] bytes = File.ReadAllBytes(path);
-            if (IsGb)
-            {
-                var header = GameBoyRomHeaderService.Read(path, bytes);
-                if (!header.HasValidNintendoLogo || header.EffectiveRomSizeBytes > bytes.Length)
-                    throw new InvalidDataException(ShellText("GB 游戏头无效或文件不完整。", "Invalid or truncated Game Boy ROM."));
-                if (IsRtc)
+                string path = Materialize(source);
+                string importKey = BuildSourceImportKey(source, stableSourceKeys);
+                if (!IsGb && !IsSingle && source.Length > WaterCartScanner.BucketSizeBytes &&
+                    WaterMulticartRomAnalyzer.TryAnalyze(path) is { } analysis)
                 {
-                    AppendLog(RtcHeaderNotice(InspectRtcGame(bytes)));
-                    rtcImage = bytes;
+                    // P1-10: 先在局部列表完整解析，成功后原子追加，避免中途异常留下脏子项。
+                    var extracted = new List<PendingRomImportItem>(analysis.ExtractedRoms.Count);
+                    foreach (var game in analysis.ExtractedRoms)
+                        extracted.Add(CreatePendingRomImportItem(game.FilePath, importKey, game.DisplayTitle, true, false));
+                    foreach (string message in analysis.Messages) AppendLog(message);
+                    pending.AddRange(extracted);
+                    continue;
                 }
+                if (!IsGb && source.Length is < 192 or > ChisFlash10Image.CapacityBytes)
+                    throw new InvalidDataException(ShellText("GBA 游戏须在 192 字节到 32 MiB 之间。", "GBA ROM size must be 192 bytes to 32 MiB."));
+                byte[] bytes = File.ReadAllBytes(path);
+                if (IsGb)
+                {
+                    var header = GameBoyRomHeaderService.Read(path, bytes);
+                    if (!header.HasValidNintendoLogo || header.EffectiveRomSizeBytes > bytes.Length)
+                        throw new InvalidDataException(ShellText("GB 游戏头无效或文件不完整。", "Invalid or truncated Game Boy ROM."));
+                    if (IsRtc)
+                    {
+                        AppendLog(RtcHeaderNotice(InspectRtcGame(bytes)));
+                        rtcImage = bytes;
+                    }
+                }
+                else if ((Profile != BurnProfileMode.ChisFlash10 || replace.HasValue) && !WaterCartScanner.HasValidGbaHeader(bytes))
+                    throw new InvalidDataException(ShellText("未找到有效的 GBA 游戏头。", "Invalid GBA ROM header."));
+                var item = CreatePendingRomImportItem(path, importKey, source.Title, false, IsGb);
+                if (IsSingle) SetSramPatchDefaults(item, false);
+                item.ApplyWaitcntPatch = !IsGb && GetDefaultWaitcntPatch(Profile);
+                if (IsMtpSession)
+                {
+                    item.DisplayTitle = source.Title;
+                    if (source.Title.Contains("[nopatch]", StringComparison.OrdinalIgnoreCase)) item.ApplyWaitcntPatch = false;
+                }
+                pending.Add(item);
             }
-            else if ((Profile != BurnProfileMode.ChisFlash10 || replace.HasValue) && !WaterCartScanner.HasValidGbaHeader(bytes))
-                throw new InvalidDataException(ShellText("未找到有效的 GBA 游戏头。", "Invalid GBA ROM header."));
-            var item = CreatePendingRomImportItem(path, source.SourcePath, source.Title, false, IsGb);
-            if (IsSingle) SetSramPatchDefaults(item, false);
-            item.ApplyWaitcntPatch = !IsGb && GetDefaultWaitcntPatch(Profile);
-            if (IsMtpSession)
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) when (replace is null)
             {
-                item.DisplayTitle = source.Title;
-                if (source.Title.Contains("[nopatch]", StringComparison.OrdinalIgnoreCase)) item.ApplyWaitcntPatch = false;
+                recordFailure(Path.GetFileName(source.EntryIndex.HasValue ? source.EntryName : source.SourcePath), ex);
             }
-            pending.Add(item);
         }
+        if (pending.Count == 0) return 0;
         if (replace.HasValue && pending.Count != 1) throw new InvalidDataException("Select one game.");
         if (!IsGb && GbaCoverCatalog.FindCatalogDirectory() is not null) MatchPendingGbaCovers(pending);
         if (!IsGb)
@@ -150,7 +555,7 @@ internal sealed partial class Form1
                     item.CoverPath = cachedCover;
             }
         }
-        if (!IsMtpSession && !HasMenu && !IsVfhramWorkspace() && workspaceRows.Count + pending.Count - (replace is null ? 0 : 1) > 1)
+        if (!IsSuperChisSession && !IsMtpSession && !HasMenu && !IsVfhramWorkspace() && workspaceRows.Count + pending.Count - (replace is null ? 0 : 1) > 1)
             throw new InvalidOperationException(CanHaveMenu
                 ? ShellText("请先添加菜单，再加入多个游戏。", "Add a menu before adding multiple games.")
                 : ShellText("单卡只容纳一个游戏。", "This profile accepts one game."));
@@ -158,7 +563,7 @@ internal sealed partial class Form1
         {
             var original = workspaceRows[target];
             var item = pending.Single();
-            if (!IsGb && !IsMtpSession)
+            if (!IsGb && !IsMtpSession && !IsSuperChisSession)
             {
                 int limit = original.PendingItem?.ReplacementCapacityBytes ?? 0;
                 if (limit <= 0 && original.CartEntry is { } cart)
@@ -168,11 +573,23 @@ internal sealed partial class Form1
                 item.ReplacementCapacityBytes = limit > 0 ? limit : ChisFlash10Image.CapacityBytes;
             }
             EnsureReplacementRomFits(item, GetEstimatedPreparedRomLengthBytes(item, item.FileSizeBytes, Profile));
-            workspaceRows[target] = new() { CartEntry = original.CartEntry, PendingItem = item,
-                GbcDedicatedSaveAllocationOverride = original.GbcDedicatedSaveAllocationOverride };
+            // P1-07: 替换 GBC 共享存档行时显式继承原独占/共享状态，确保 UI 显示与规划分配完全一致。
+            bool? inheritedDedicated = original.GbcDedicatedSaveAllocationOverride;
+            if (IsGb && inheritedDedicated is null && original.CartEntry is { HasBattery: true, RamBankCount: > 0 } oldEntry)
+                inheritedDedicated = !oldEntry.UsesSharedSave;
+            if (inheritedDedicated.HasValue)
+                item.GbcDedicatedSaveAllocationOverride = inheritedDedicated;
+            workspaceRows[target] = new()
+            {
+                CartEntry = original.CartEntry,
+                PendingItem = item,
+                GbcDedicatedSaveAllocationOverride = inheritedDedicated,
+            };
         }
         else workspaceRows.AddRange(pending.Select(item => new WorkspaceListRow { PendingItem = item }));
+        foreach (var item in pending) addedNames.Add(item.FileName);
         if (IsRtc) gbcImageData = rtcImage;
+        return pending.Count;
     }
 
     private DirectoryInfo? archiveDirectory;
@@ -218,9 +635,13 @@ internal sealed partial class Form1
     internal void ExportImage(string path, CancellationToken token)
     {
         if (!HasContent) throw new InvalidOperationException(ShellText("工作区为空。", "Empty workspace."));
+        if (IsSuperChisSession)
+            throw new NotSupportedException(ShellText(
+                "SuperChis 采用 128 MiB 多块 NOR + SuperFW 结构，暂不支持导出单文件合卡镜像；请分别导出固件、游戏 ROM 或 FRAM 存档。",
+                "SuperChis uses a 128 MiB multi-block NOR + SuperFW layout and does not support single-file multicart image export. Export firmware, game ROMs, or FRAM saves individually."));
         if (IsMix)
         {
-            FcMbcxCodec.Export(path, LoadMix(mixGames, token), token, MixProgress);
+            FcMbcxCodec.Export(path, LoadMix(mixGames.Where(g => g.Enabled).ToList(), token), token, MixProgress);
             return;
         }
         byte[] bytes = BuildImage(PlanningScan(null), token);
@@ -267,7 +688,33 @@ internal sealed partial class Form1
                 if (item is null)
                 {
                     path = Path.Combine(dir.FullName, $"cart-{i}.{ImageExtension}");
-                    File.WriteAllBytes(path, ReadGame(i, token));
+                    int? fallbackSize = !IsGb && NeedsReadSize(i) ? GetGbaPreservationLength() : null;
+                    File.WriteAllBytes(path, ReadGame(i, token, size: fallbackSize));
+                    // P0-02: 全量重建保留卡内游戏时，同步提取原 NOR / 活动芯片存档并写入同名 .sav，供 CompilationBuilder 回填。
+                    if (!IsGb && IsBatteryPresentForSelectedMode(Profile) && HasActiveScanResult() &&
+                        row.CartEntry is { } retainedEntry)
+                    {
+                        string savPath = Path.ChangeExtension(path, ".sav");
+                        if (sourceScan.MenuConfig is { IsDetected: true, Status.BatteryPresent: true } &&
+                            retainedEntry.SaveType is > 0)
+                        {
+                            var saveTarget = MenuSaveTarget(retainedEntry, sourceScan, sourceScan.MenuConfig,
+                                importing: false, resolveActiveChip: true);
+                            int maxBytes = GetSelectedSaveMaximumExportBytes(saveTarget, sourceScan);
+                            int exportBytes = GetSelectedSaveAutomaticExportBytes(saveTarget, maxBytes);
+                            byte[] saved = ExportSelectedSaveFromDevice(RequirePort(), GetRequiredSelectedProgrammerKind(),
+                                saveTarget, exportBytes);
+                            File.WriteAllBytes(savPath, saved);
+                        }
+                        else if (!sourceScan.MenuConfig.IsDetected &&
+                                 GetRequiredSelectedProgrammerKind() == ProgrammerKind.BeggarLegacy)
+                        {
+                            using var protocol = new WaterDeviceProtocol(RequirePort(), ReportTransferredBytes) { TransferCancellation = token };
+                            OpenProgrammerProtocol(protocol, ProgrammerKind.BeggarLegacy);
+                            byte[] sram = ReadBeggarChipSave(protocol, 0x20000);
+                            File.WriteAllBytes(savPath, sram);
+                        }
+                    }
                 }
                 else path = IsGb ? item.FilePath : PrepareGbaConversionWaitcnt(item, dir.FullName, i);
                 if (IsGb)
@@ -291,7 +738,8 @@ internal sealed partial class Form1
                 string menu = ResolveBeggarMaxBaseMenuPath(GetSelectedGbcMenuLanguageMode(), mode);
                 request = new(menu, output, null, FontPath, ResolveBeggarMaxCartridge(layout),
                     GameBoyRomHeaderService.RomBankSize, mode, GbaMenuType.Classic, true, false, games, CompilationFamily.Gbc);
-                if (games.Count == 0) return builder.BuildGbcFixedMapRegion(request, [], 0x100000);
+                if (games.Count == 0) return builder.BuildGbcFixedMapRegion(request, [], 0x100000,
+                    menuHeaderTitle: ResolveEffectiveGbcMenuHeaderTitle(sourceScan));
             }
             else
             {
@@ -307,7 +755,13 @@ internal sealed partial class Form1
             if (result.SkippedTitles.Count > 0)
                 throw new InvalidDataException(ShellText("空间不足，未能放入全部游戏。", "Not all games fit on this cartridge."));
             byte[] image = File.ReadAllBytes(result.OutputPath);
-            if (IsGb) return image;
+            if (IsGb)
+            {
+                if (GetGbcFreeMenuTitleDraft(sourceScan) is { } gbcMenuTitle &&
+                    GameBoyRomHeaderService.HasNintendoLogo(image.AsSpan(0, Math.Min(image.Length, 0x150))))
+                    GameBoyRomHeaderService.WriteFixedSlotRomTitle(image, gbcMenuTitle);
+                return image;
+            }
             bool writeCovers = menuSelection != GbaMenuSelection.Legacy &&
                 workspaceRows.Any(row => row.PendingItem?.CoverPath is not null || row.HasCoverEdit || row.CartEntry?.MenuItem?.CoverFlags == 1);
             bool applyNsLanguage = menuSelection != GbaMenuSelection.Legacy;

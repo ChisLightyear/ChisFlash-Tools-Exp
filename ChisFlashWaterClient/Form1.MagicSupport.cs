@@ -869,8 +869,8 @@ public partial class Form1
         menuFragmentTest.Text = T("ui", "fragment_test", "Fragment Test");
         menuUpdateMenu.Enabled = canModifyWorkspace;
         menuUpdateMenu.Text = usesWaterLinkTargetMode
-            ? T("ui", "force_rebuild_menu", "重建菜单")
-            : T("ui", "update_menu", "更新菜单");
+            ? T("ui", "force_rebuild_menu", "Rebuild Menu")
+            : T("ui", "update_menu", "Update Menu");
         menuReplaceMenuFile.Enabled = isGbaWorkspace
             ? canModifyWorkspace && !IsGbaMulticartUnavailable()
             : !workspaceUiBusy && !scanCapacityInvalid &&

@@ -52,7 +52,7 @@ internal static class GbaCartridgeProfiles
         {
             if (entry.Platform != CartridgePlatform.GBA || entry.LegacyMode is null) continue;
             if (!Enum.TryParse<BurnProfileMode>(entry.LegacyMode, out var mode))
-                throw new InvalidOperationException($"卡带目录 {entry.Id} 的 legacyMode 无法映射到 BurnProfileMode：{entry.LegacyMode}");
+                throw new InvalidOperationException($"Cartridge catalog entry {entry.Id} legacyMode cannot be mapped to BurnProfileMode: {entry.LegacyMode}");
 
             list.Add(new GbaCartridgeProfile(
                 Mode: mode,

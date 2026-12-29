@@ -5,8 +5,10 @@ namespace GbaMultiMenuBuilder.Snes;
 
 public static class SnesMbcxCodec
 {
+    private static bool IsZh => (GbaMultiMenuBuilder.Services.AppConfigService.LoadLanguageCode() ?? "").StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+    private static string Msg(string zh, string en) => IsZh ? zh : en;
     public const int ConfigBytes = 32;
-    public const string CoreNotice = "MIX v2 合卡检查通过；游戏运行由核心处理。MIX v2 packing check; gameplay handling belongs to the core.";
+    public static string CoreNotice => Msg("MIX v2 合卡检查通过；游戏运行由核心处理。", "MIX v2 packing check passed; gameplay handling belongs to the core.");
 
     private static bool Same(SnesRomInfo expected, SnesRomInfo actual) =>
         expected.HasValidHeader && actual.HasValidHeader && expected.Mapping == actual.Mapping &&

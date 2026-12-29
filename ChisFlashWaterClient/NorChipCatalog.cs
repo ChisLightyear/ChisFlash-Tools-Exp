@@ -103,7 +103,7 @@ internal static class NorChipCatalog
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToArray();
         if (resourceNames.Length == 0)
-            throw new InvalidOperationException($"缺少嵌入 NOR 目录资源：{CatalogResourcePrefix}*.json");
+            throw new InvalidOperationException($"Missing embedded NOR catalog resources: {CatalogResourcePrefix}*.json");
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var wordIds = new HashSet<string>(StringComparer.Ordinal);
@@ -113,30 +113,30 @@ internal static class NorChipCatalog
         foreach (string resourceName in resourceNames)
         {
             using var stream = assembly.GetManifestResourceStream(resourceName)
-                ?? throw new InvalidOperationException($"无法读取嵌入 NOR 目录资源：{resourceName}");
+                ?? throw new InvalidOperationException($"Failed to read embedded NOR catalog resource: {resourceName}");
             var doc = JsonSerializer.Deserialize<CatalogDocument>(stream, JsonOptions)
-                ?? throw new InvalidOperationException($"NOR 目录 JSON 反序列化结果为空：{resourceName}");
+                ?? throw new InvalidOperationException($"NOR catalog JSON deserialized to null: {resourceName}");
             if (doc.SchemaVersion != SupportedSchemaVersion)
-                throw new InvalidOperationException($"不支持的 NOR 目录 schemaVersion：{doc.SchemaVersion}（{resourceName}）");
+                throw new InvalidOperationException($"Unsupported NOR catalog schemaVersion: {doc.SchemaVersion} ({resourceName})");
 
             for (int i = 0; i < doc.Entries.Count; i++)
             {
                 var dto = doc.Entries[i];
                 if (string.IsNullOrWhiteSpace(dto.Id) || !ids.Add(dto.Id))
-                    throw new InvalidOperationException($"NOR 目录 id 为空或重复：{dto.Id}（{resourceName}）");
+                    throw new InvalidOperationException($"NOR catalog id is empty or duplicated: {dto.Id} ({resourceName})");
                 if (string.IsNullOrWhiteSpace(dto.Family))
-                    throw new InvalidOperationException($"NOR 目录条目 family 为空：{dto.Id}（{resourceName}）");
+                    throw new InvalidOperationException($"NOR catalog entry family is empty: {dto.Id} ({resourceName})");
                 if (dto.CapacityMiB <= 0)
-                    throw new InvalidOperationException($"NOR 目录条目 capacityMiB 非法：{dto.Id} = {dto.CapacityMiB}（{resourceName}）");
+                    throw new InvalidOperationException($"Invalid NOR catalog entry capacityMiB: {dto.Id} = {dto.CapacityMiB} ({resourceName})");
                 if (dto.WriteDefault <= 0)
-                    throw new InvalidOperationException($"NOR 目录条目 writeDefault 非法：{dto.Id} = {dto.WriteDefault}（{resourceName}）");
+                    throw new InvalidOperationException($"Invalid NOR catalog entry writeDefault: {dto.Id} = {dto.WriteDefault} ({resourceName})");
                 if (dto.ByteProgramLimit <= 0)
-                    throw new InvalidOperationException($"NOR 目录条目 byteProgramLimit 非法：{dto.Id} = {dto.ByteProgramLimit}（{resourceName}）");
+                    throw new InvalidOperationException($"Invalid NOR catalog entry byteProgramLimit: {dto.Id} = {dto.ByteProgramLimit} ({resourceName})");
 
                 string? wordId = NormalizeSignature(dto.Id, "wordId", dto.WordId, 16, wordIds);
                 string? byteId = NormalizeSignature(dto.Id, "byteId", dto.ByteId, 8, byteIds);
                 if (wordId is null && byteId is null)
-                    throw new InvalidOperationException($"NOR 目录条目至少需要 wordId 或 byteId：{dto.Id}（{resourceName}）");
+                    throw new InvalidOperationException($"NOR catalog entry requires at least wordId or byteId: {dto.Id} ({resourceName})");
 
                 ValidateRules(dto.Id, "variantRules", dto.VariantRules);
                 ValidateRules(dto.Id, "byteVariantRules", dto.ByteVariantRules);
@@ -158,7 +158,7 @@ internal static class NorChipCatalog
         }
 
         if (list.Count == 0)
-            throw new InvalidOperationException("NOR 目录条目不能为空。");
+            throw new InvalidOperationException("NOR catalog entries cannot be empty.");
 
         return list.ToArray();
     }
@@ -168,16 +168,16 @@ internal static class NorChipCatalog
         if (raw is null) return null;
         string key = raw.Trim().ToUpperInvariant();
         if (key.Length == 0 || key.Length % 2 != 0 || key.Length > maxHexLength)
-            throw new InvalidOperationException($"NOR 目录条目 {id} 的 {field} 长度非法：{raw}");
+            throw new InvalidOperationException($"Invalid {field} length in NOR catalog entry {id}: {raw}");
         for (int i = 0; i < key.Length; i++)
         {
             char c = key[i];
             bool hex = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F');
             if (!hex)
-                throw new InvalidOperationException($"NOR 目录条目 {id} 的 {field} 包含非十六进制字符：{raw}");
+                throw new InvalidOperationException($"Non-hex character in {field} of NOR catalog entry {id}: {raw}");
         }
         if (!seen.Add(key))
-            throw new InvalidOperationException($"NOR 目录 {field} 签名重复：{key}（条目 {id}）");
+            throw new InvalidOperationException($"Duplicate NOR catalog {field} signature: {key} (entry {id})");
         return key;
     }
 
@@ -187,7 +187,7 @@ internal static class NorChipCatalog
         for (int i = 0; i < rules.Count; i++)
         {
             if (string.IsNullOrWhiteSpace(rules[i].Name))
-                throw new InvalidOperationException($"NOR 目录条目 {id} 的 {field}[{i}] 缺少 name");
+                throw new InvalidOperationException($"Missing name in {field}[{i}] of NOR catalog entry {id}");
         }
     }
 

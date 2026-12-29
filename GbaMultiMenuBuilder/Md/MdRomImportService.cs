@@ -50,11 +50,17 @@ public static class MdRomImportService
         return archive.Entries.Any(e => Path.GetExtension(e.Name).ToLowerInvariant() is ".gba" or ".agb" or ".gb" or ".gbc" or ".nes");
     }
 
+    private static bool IsZh => (GbaMultiMenuBuilder.Services.AppConfigService.LoadLanguageCode() ?? "").StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+    private static string Msg(string zh, string en) => IsZh ? zh : en;
+
     public static string ImportStatus(MdRomCandidate item, string? error = null) => error ?? item.Assessment.Kind switch
     {
-        MdCartridgeKind.Svp => "MD · 排除：SVP", MdCartridgeKind.WritableRom => "MD · 排除：可写ROM",
-        MdCartridgeKind.Sega32X => "MD · 排除：32X", MdCartridgeKind.Disc => "MD · 排除：光盘镜像",
-        MdCartridgeKind.Invalid => "MD · 待确认格式/ROM头", _ => "MD · 已读取，待核心验证"
+        MdCartridgeKind.Svp => Msg("MD · 排除：SVP", "MD · Excluded: SVP"),
+        MdCartridgeKind.WritableRom => Msg("MD · 排除：可写ROM", "MD · Excluded: Writable ROM"),
+        MdCartridgeKind.Sega32X => Msg("MD · 排除：32X", "MD · Excluded: 32X"),
+        MdCartridgeKind.Disc => Msg("MD · 排除：光盘镜像", "MD · Excluded: Disc image"),
+        MdCartridgeKind.Invalid => Msg("MD · 待确认格式/ROM头", "MD · Needs format/header check"),
+        _ => Msg("MD · 已读取，待核心验证", "MD · Loaded, pending core check")
     };
     private static bool IsRomEntry(ZipArchiveEntry entry) => !string.IsNullOrEmpty(entry.Name) &&
         !entry.FullName.Replace('\\', '/').StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase) &&
@@ -65,7 +71,7 @@ public static class MdRomImportService
     {
         cancellationToken.ThrowIfCancellationRequested();
         var source = new FileInfo(Path.GetFullPath(path));
-        if (!source.Exists) throw new FileNotFoundException("找不到ROM文件。ROM file not found.", path);
+        if (!source.Exists) throw new FileNotFoundException(Msg("找不到ROM文件。", "ROM file not found."), path);
         List<MdRomCandidate> result = [];
         if (source.Extension.Equals(".zip", StringComparison.OrdinalIgnoreCase))
         {
@@ -87,7 +93,7 @@ public static class MdRomImportService
             result.RemoveAll(item => item.Encoding == MdRomEncoding.Unknown &&
                 Path.GetFileName(item.EntryName).ToLowerInvariant() is "readme.md" or "license.md" or "changelog.md" or "notice.md");
             if (result.Count == 1) result[0] = result[0] with { Title = Path.GetFileNameWithoutExtension(source.Name) };
-            if (result.Count == 0) throw new InvalidDataException("ZIP中没有MD ROM（.md / .bin / .gen / .smd / .32x）。No MD ROM found in ZIP.");
+            if (result.Count == 0) throw new InvalidDataException(Msg("ZIP中没有MD ROM（.md / .bin / .gen / .smd / .32x）。", "No MD ROM found in ZIP."));
         }
         else
         {
@@ -99,16 +105,16 @@ public static class MdRomImportService
 
     private static MdRomCandidate Inspect(Stream input, long length, string name, string title, FileInfo source, int? index)
     {
-        if (length > MaxRomBytes + 512L) return Failed(length, name, title, source, index, "ROM超过32 MiB地址窗口。ROM exceeds the 32 MiB window.");
+        if (length > MaxRomBytes + 512L) return Failed(length, name, title, source, index, Msg("ROM超过32 MiB地址窗口。", "ROM exceeds the 32 MiB window."));
         byte[] prefix = new byte[(int)Math.Min(MdCartridgePolicy.PrefixBytes, length)];
         input.ReadExactly(prefix);
         Span<byte> header = stackalloc byte[512];
         MdCartridgePolicy.TryDecodeHeader(prefix, length, header, out var encoding);
         var assessment = MdCartridgePolicy.Inspect(prefix, length, name) ??
-            new(MdCartridgeKind.Invalid, "", "未识别到标准MD头；保留文件，待确认格式或板型。No recognizable MD header; format or board needs review.");
+            new(MdCartridgeKind.Invalid, "", Msg("未识别到标准MD头；保留文件，待确认格式或板型。", "No recognizable MD header; format or board needs review."));
         long romBytes = length - (encoding is MdRomEncoding.Smd or MdRomEncoding.CopierHeader ? 512 : 0);
         if (romBytes > MaxRomBytes || romBytes % 2 != 0)
-            return Failed(length, name, title, source, index, "ROM长度无效或超出32 MiB。Invalid ROM length or over 32 MiB.");
+            return Failed(length, name, title, source, index, Msg("ROM长度无效或超出32 MiB。", "Invalid ROM length or over 32 MiB."));
         return new(source.FullName, index, name, title, length, romBytes, encoding, assessment, source.Length, source.LastWriteTimeUtc);
     }
 
@@ -124,14 +130,14 @@ public static class MdRomImportService
         if (!candidate.CanRead) throw new InvalidDataException(candidate.Assessment.Message);
         var source = new FileInfo(candidate.SourcePath);
         if (!source.Exists || source.Length != candidate.ContainerBytes || source.LastWriteTimeUtc != candidate.ContainerModifiedUtc)
-            throw new InvalidDataException("源文件已改变，请重新导入。Source changed; import it again.");
+            throw new InvalidDataException(Msg("源文件已改变，请重新导入。", "Source changed; import it again."));
         if (candidate.ArchiveIndex is int index)
         {
             using var archive = MdZipFile.OpenRead(source.FullName);
-            if (index < 0 || index >= archive.Entries.Count) throw new InvalidDataException("ZIP目录已改变。ZIP entries changed.");
+            if (index < 0 || index >= archive.Entries.Count) throw new InvalidDataException(Msg("ZIP目录已改变。", "ZIP entries changed."));
             var entry = archive.Entries[index];
             if (entry.FullName != candidate.EntryName || entry.Length != candidate.SourceBytes)
-                throw new InvalidDataException("ZIP内容已改变，请重新导入。ZIP content changed; import it again.");
+                throw new InvalidDataException(Msg("ZIP内容已改变，请重新导入。", "ZIP content changed; import it again."));
             using var input = entry.Open();
             return ReadAndNormalize(input, candidate, cancellationToken);
         }
@@ -148,15 +154,15 @@ public static class MdRomImportService
         {
             cancellationToken.ThrowIfCancellationRequested();
             int count = input.Read(original, read, Math.Min(65536, original.Length - read));
-            if (count == 0) throw new InvalidDataException("ROM数据不完整。Truncated ROM data.");
+            if (count == 0) throw new InvalidDataException(Msg("ROM数据不完整。", "Truncated ROM data."));
             read += count;
         }
-        if (input.ReadByte() != -1) throw new InvalidDataException("ROM长度已改变。ROM length changed.");
+        if (input.ReadByte() != -1) throw new InvalidDataException(Msg("ROM长度已改变。", "ROM length changed."));
         var assessment = MdCartridgePolicy.Inspect(original, original.Length, candidate.EntryName);
         Span<byte> header = stackalloc byte[512];
         MdCartridgePolicy.TryDecodeHeader(original, original.Length, header, out var encoding);
         if (assessment is null || assessment.Excluded || encoding != candidate.Encoding || assessment.ProductCode != candidate.Assessment.ProductCode)
-            throw new InvalidDataException("ROM类型已改变，请重新导入。ROM type changed; import it again.");
+            throw new InvalidDataException(Msg("ROM类型已改变，请重新导入。", "ROM type changed; import it again."));
         if (encoding == MdRomEncoding.BigEndian) return original;
         if (encoding == MdRomEncoding.WordSwapped)
         {

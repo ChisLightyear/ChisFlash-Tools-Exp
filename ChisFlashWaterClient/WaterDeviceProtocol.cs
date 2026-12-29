@@ -52,13 +52,19 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     internal void MarkWriteActivity() => HasWriteActivity = true;
 
+    internal void NotifyCartPowerApplied()
+    {
+        bootSettled = false;
+        ApplyBootSettleIfNeeded();
+    }
+
     internal void ApplyBootSettleIfNeeded()
     {
         if (bootSettled || PowerPolicy is not { Mode: CartridgePowerMode.DelayedPowerOff, BootSettleMs: > 0 } policy)
             return;
         bootSettled = true;
         int ms = policy.BootSettleMs.Value;
-        PowerLog?.Invoke(ClientText.Tf("client", "power_boot_settle", "供电策略：上电稳定等待 {0}ms。", ms));
+        PowerLog?.Invoke(ClientText.Tf("client", "power_boot_settle", "Power policy: waiting {0}ms for cartridge boot settle.", ms));
         WaitPowerDelay(ms, allowCancel: true);
     }
 
@@ -67,7 +73,7 @@ public sealed class WaterDeviceProtocol : IDisposable
         if (!HasWriteActivity || PowerPolicy is not { Mode: CartridgePowerMode.DelayedPowerOff, SaveCommitHoldMs: > 0 } policy)
             return;
         int ms = policy.SaveCommitHoldMs.Value;
-        PowerLog?.Invoke(ClientText.Tf("client", "power_commit_hold", "供电策略：写入已完成，保持供电等待 {0}ms 以便卡带固化。", ms));
+        PowerLog?.Invoke(ClientText.Tf("client", "power_commit_hold", "Power policy: write completed, holding power for {0}ms to allow commit.", ms));
         WaitPowerDelay(ms, allowCancel: false);
     }
 
@@ -93,10 +99,18 @@ public sealed class WaterDeviceProtocol : IDisposable
 
     internal bool WriteLegacyRomBucket(int bucket, int timeout) => Bus.WriteLegacyRomBucket(bucket, timeout);
 
+    internal WaterDeviceProtocol(ICartridgeBusTransport bus)
+    {
+        port = new NullSerialLink("TEST");
+        active = bus;
+    }
+
     public WaterDeviceProtocol(string portName, Action<int>? transferObserver = null)
     {
         this.transferObserver = transferObserver;
-        port = SerialLinkFactory.Create(portName);
+        port = Ch347DeviceDiscovery.IsCh347Port(portName)
+            ? new NullSerialLink(portName)
+            : SerialLinkFactory.Create(portName);
         port.BaudRate = 9600;
     }
 
@@ -117,7 +131,11 @@ public sealed class WaterDeviceProtocol : IDisposable
         var restore = BankSaveRestore;
         BankSaveRestore = null;
         LegacySramRestoreException? failure = null;
-        try { restore?.Finish(this); }
+        try
+        {
+            using (active?.BeginCleanupScope())
+                restore?.Finish(this);
+        }
         catch (LegacySramRestoreException ex) { failure = ex; throw; }
         finally
         {
@@ -167,6 +185,89 @@ public sealed class WaterDeviceProtocol : IDisposable
         var connection = new GbLinkBusTransport(port, transferObserver);
         GbLinkBooted = connection.OpenGba(allowMultiboot);
         active = connection;
+    }
+
+    internal void OpenChisBreadBacon(ProgrammerModule programmer, bool initializeCartPower)
+    {
+        if (!Ch347DeviceDiscovery.IsCh347Port(PortName))
+            throw new NotSupportedException(ClientText.T("client", "bacon_requires_ch347_port",
+                "Bacon programmers require a CH347 USB SPI device port, not a standard serial port."));
+        var spi = Ch347DeviceDiscovery.Open(PortName);
+        ChisBreadBaconTransport? transport = null;
+        try
+        {
+            BaconFirmwareProbe.EnsureExpectedFirmware(spi, programmer);
+            transport = new ChisBreadBaconTransport(spi, transferObserver, TransferCancellation, BeforeRomWrite, programmer);
+            transport.Open(initializeCartPower);
+        }
+        catch
+        {
+            if (transport is not null)
+            {
+                try { transport.Close(); } catch { }
+            }
+            else
+            {
+                try { spi.Dispose(); } catch { }
+            }
+            throw;
+        }
+        active = transport;
+    }
+
+    internal void OpenBeggarBacon(ProgrammerModule programmer, bool initializeCartPower)
+    {
+        if (!Ch347DeviceDiscovery.IsCh347Port(PortName))
+            throw new NotSupportedException(ClientText.T("client", "bacon_requires_ch347_port",
+                "Bacon programmers require a CH347 USB SPI device port, not a standard serial port."));
+        var spi = Ch347DeviceDiscovery.Open(PortName);
+        BeggarBaconTransport? transport = null;
+        try
+        {
+            BaconFirmwareProbe.EnsureExpectedFirmware(spi, programmer);
+            transport = new BeggarBaconTransport(spi, transferObserver, TransferCancellation, BeforeRomWrite, programmer,
+                onCartPowerApplied: NotifyCartPowerApplied);
+            transport.Open(initializeCartPower);
+        }
+        catch
+        {
+            if (transport is not null)
+            {
+                try { transport.Close(); } catch { }
+            }
+            else
+            {
+                try { spi.Dispose(); } catch { }
+            }
+            throw;
+        }
+        active = transport;
+    }
+
+    private sealed class NullSerialLink(string portName) : ISerialLink
+    {
+        private NotSupportedException NotSerial() =>
+            new(ClientText.T("client", "ch347_serial_protocol_unsupported",
+                "CH347 USB SPI ports only support Bacon programmers and cannot use serial protocols."));
+
+        public string PortName { get; } = portName;
+        public int BaudRate { get; set; }
+        public int ReadTimeout { get; set; }
+        public int WriteTimeout { get; set; }
+        public bool DtrEnable { get; set; }
+        public bool RtsEnable { get; set; }
+        public bool IsOpen => false;
+        public int BytesToRead => 0;
+        public Stream BaseStream => throw NotSerial();
+        public void Open() => throw NotSerial();
+        public void Close() { }
+        public int Read(byte[] buffer, int offset, int count) => throw NotSerial();
+        public int ReadByte() => throw NotSerial();
+        public string ReadTo(string value) => throw NotSerial();
+        public void Write(byte[] buffer, int offset, int count) => throw NotSerial();
+        public void DiscardInBuffer() { }
+        public void DiscardOutBuffer() { }
+        public void Dispose() { }
     }
 
     internal bool TryOpenCarbonateCameraLk(ProgrammerModule carbonate)

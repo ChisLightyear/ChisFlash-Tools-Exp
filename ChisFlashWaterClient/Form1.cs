@@ -39,6 +39,7 @@ public partial class Form1 : DpiAwareForm
         WaterLinkSram,
         WaterLinkMultiNor,
         WaterLinkChdr,
+        SuperChis,
         Chm1,
         Chm1NoBattery,
         Mbc5EightMiB,
@@ -1360,6 +1361,8 @@ public partial class Form1 : DpiAwareForm
         ProgrammerKind? programmerKind,
         BurnProfileMode fallbackMode)
     {
+        if (scanResult?.IsSuperChis == true && GetSelectedBeggarCartMode() == BeggarCartMode.Gba)
+            return BurnProfileMode.SuperChis;
         if (scanResult?.StandardWaterLinkId is not null && GetSelectedBeggarCartMode() == BeggarCartMode.Gba)
             return BurnProfileMode.WaterLinkSram;
         if (scanResult?.IsChwq == true && GetSelectedBeggarCartMode() == BeggarCartMode.Gba)
@@ -1493,9 +1496,11 @@ public partial class Form1 : DpiAwareForm
         module.Open(protocol, initializeCartPower);
         runtimeInfo = protocol.RuntimeInfo;
         protocol.ConfigurePowerPolicy(GetActivePowerPolicy(), AppendLog);
-        if (entry.Kind == ProgrammerKind.BeggarLegacy && module.Protocol is ProgrammerProtocol.Chis or ProgrammerProtocol.GbLink)
+        if (entry.Kind == ProgrammerKind.BeggarLegacy &&
+            module.Protocol is ProgrammerProtocol.Chis or ProgrammerProtocol.GbLink or ProgrammerProtocol.BaconBeggar or ProgrammerProtocol.BaconChisBread)
             ConfigureLegacySramRestore(protocol, entry, initializeCartPower);
-        protocol.ApplyBootSettleIfNeeded();
+        if (!protocol.Bus.DefersCartPowerOn)
+            protocol.ApplyBootSettleIfNeeded();
         return bucket;
     }
 
@@ -1519,7 +1524,7 @@ public partial class Form1 : DpiAwareForm
     {
         var scan = !analyzing && string.Equals(lastScannedPortName, protocol.PortName, StringComparison.OrdinalIgnoreCase)
             ? currentScanResult : null;
-        if (scan is not null && (scan.IsChwq || scan.StandardWaterLinkId is not null || scan.IsVfhram || scan.IsBeggarMaxGbcMode)) return;
+        if (scan is not null && (scan.IsSuperChis || scan.IsChwq || scan.StandardWaterLinkId is not null || scan.IsVfhram || scan.IsBeggarMaxGbcMode)) return;
         if (scan is not null && RomRangeReader.UsesDirectLinearGbaAddressing(scan, IsGbaSingleProfile(GetSelectedBurnProfileMode()))) return;
         string id = string.IsNullOrWhiteSpace(entry.PnpDeviceId) ? entry.PortName : entry.PnpDeviceId;
         string gbLinkHint = entry.Module is GbLinkProgrammer
@@ -1785,9 +1790,20 @@ public partial class Form1 : DpiAwareForm
 
         if (isBeggarMaxGbcMode &&
             gbcMenuLanguage == GbcMenuLanguageMode.English &&
-            !string.IsNullOrWhiteSpace(row.CartEntry?.HeaderTitle))
+            row.CartEntry is { } gbcEntry)
         {
-            return row.CartEntry.HeaderTitle;
+            string dirTitle = gbcEntry.Title;
+            if (!string.IsNullOrWhiteSpace(dirTitle) && dirTitle.All(c => c is >= ' ' and <= '~'))
+            {
+                string trimmed = dirTitle.Trim();
+                if (trimmed.Length > 16) trimmed = trimmed[..16].TrimEnd();
+                if (!string.IsNullOrWhiteSpace(trimmed)) return trimmed;
+            }
+
+            if (!string.IsNullOrWhiteSpace(gbcEntry.HeaderTitle))
+            {
+                return gbcEntry.HeaderTitle;
+            }
         }
 
         return row.CartEntry?.Title ?? string.Empty;

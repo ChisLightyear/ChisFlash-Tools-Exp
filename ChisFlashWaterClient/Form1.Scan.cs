@@ -137,6 +137,21 @@ public partial class Form1
             AppendLog(Tf("log", "port_enum_failed", "Port enumeration failed: {0}", ex.Message));
         }
 
+        try
+        {
+            foreach (var ch347 in new Ch347ProgrammerDiscoveryProvider().Discover(activeProbe: allowFallbackSelection, log: AppendLog))
+            {
+                if (!serialPorts.ContainsKey(ch347.PortName))
+                {
+                    AddSerialPortEntry(ch347.PortName, ch347.DeviceId, ch347.DisplayLabel, null, ch347.Module, ch347.PortName, ch347.FirmwareBadge);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog(Tf("log", "port_enum_failed", "Port enumeration failed: {0}", ex.Message));
+        }
+
         int waterLinkCount = serialPorts.Values.Count(entry => entry.DetectedModule?.Workflow == ProgrammerWorkflow.WaterLink);
         int beggarCount = serialPorts.Values.Count(entry => entry.DetectedModule?.Workflow == ProgrammerWorkflow.BeggarCompatible);
         int unknownCount = serialPorts.Values.Count(entry => entry.DetectedModule is null);
@@ -191,11 +206,18 @@ public partial class Form1
         if (entry?.DetectedModule is null)
             comboBoxProgrammerType.Items.Add(new ProgrammerTypeChoice(null, T("ui", "select_programmer_type", "Select type")));
 
-        foreach (var module in ProgrammerModules.Choices)
+        bool isCh347 = Ch347DeviceDiscovery.IsCh347Port(entry?.PortName);
+        IEnumerable<ProgrammerModule> available = isCh347
+            ? [ProgrammerModules.BeggarBacon, ProgrammerModules.ChisBreadBacon]
+            : ProgrammerModules.Choices.Where(m => m is not BaconProgrammerBase);
+
+        foreach (var module in available)
             comboBoxProgrammerType.Items.Add(new ProgrammerTypeChoice(module, module.DisplayName(entry?.PnpDeviceId)));
 
-        comboBoxProgrammerType.SelectedItem = comboBoxProgrammerType.Items.Cast<ProgrammerTypeChoice>()
-            .First(choice => choice.Module == entry?.Module);
+        var selectedChoice = comboBoxProgrammerType.Items.Cast<ProgrammerTypeChoice>()
+            .FirstOrDefault(choice => choice.Module == entry?.Module)
+            ?? comboBoxProgrammerType.Items.Cast<ProgrammerTypeChoice>().First();
+        comboBoxProgrammerType.SelectedItem = selectedChoice;
     }
 
     private void RefreshSerialPortLabels()
@@ -492,6 +514,11 @@ public partial class Form1
             return false;
         }
 
+        if (Ch347DeviceDiscovery.IsCh347Port(portName))
+        {
+            return Ch347DeviceDiscovery.IsDevicePresent(portName);
+        }
+
         return SerialPort.GetPortNames()
             .Any(name => string.Equals(name, portName, StringComparison.OrdinalIgnoreCase));
     }
@@ -636,9 +663,12 @@ public partial class Form1
             "GB-Link", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) == DialogResult.OK;
     }
 
-    private static bool Requires01GScanSaveBackup(WaterCartScanResult probe, BurnProfileMode profile)
+    internal static bool Requires01GScanSaveBackup(WaterCartScanResult probe, BurnProfileMode profile)
     {
+        if (probe.IsSuperChis) return false;
         if (probe.IsChwq || probe.StandardWaterLinkId is not null) return false;
+        if (probe.NoCartridgeDetected || (!probe.HasNorId && !probe.IsChm1 && probe.Geometry.DeviceSizeBytes <= 0))
+            return false;
         if (WaterCartScanner.IsGba01GNor(probe.NorId)) return true;
         if (probe.Geometry.DeviceSizeBytes > 0 && !probe.Geometry.IsCfiWindowBlank)
             return probe.Geometry.DeviceSizeBytes == 0x08000000;
@@ -1837,18 +1867,18 @@ public partial class Form1
             AppendLog(T(
                 "log",
                 "wl_mapping_legacy_repair_hint",
-                "检测到旧版无校验 WL 映射格式。新菜单不再接受这种格式。点击“更新菜单”即可重写自带新菜单并重建映射区。"));
+                "Detected an old WL mapping format without checksum. The new menu no longer accepts it. Click 'Update Menu' to rebuild the mapping sector."));
         }
         else if (CanUpgradeCurrentScan(out _))
         {
-            AppendLog(T("log", "legacy_menu_upgrade_hint", "检测到旧菜单，可以点击“更新菜单”。"));
+            AppendLog(T("log", "legacy_menu_upgrade_hint", "Legacy menu detected. You can click 'Update Menu'."));
         }
         else if (UsesSelectedWaterLinkTargetMode() && result.MagicMetadataSync.IsApplicable && result.MagicMetadataSync.NeedsRepair)
         {
             AppendLog(Tf(
                 "log",
                 "magic_metadata_repair_hint",
-                "检测到魔术管理元数据不同步。仅菜单项: {0}，仅映射项: {1}，不匹配: {2}，顺序不连续: {3}。可以点击“更新菜单”。",
+                "Detected stale or desynced Magic metadata. itemlist-only: {0}, mapping-only: {1}, mismatched slots: {2}, non-sequential mapping slots: {3}. You can click 'Update Menu'.",
                 FormatSlotListForHint(result.MagicMetadataSync.MenuOnlySlots),
                 FormatSlotListForHint(result.MagicMetadataSync.MappingOnlySlots),
                 FormatSlotListForHint(result.MagicMetadataSync.SlotRangeMismatchSlots),

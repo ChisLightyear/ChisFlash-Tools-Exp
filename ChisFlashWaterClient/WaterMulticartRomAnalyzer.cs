@@ -52,6 +52,22 @@ public static class WaterMulticartRomAnalyzer
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceFilePath);
 
+        using (var fs = new FileStream(sourceFilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            if (fs.Length <= WaterCartScanner.BucketSizeBytes)
+            {
+                return null;
+            }
+
+            byte[] head = new byte[200];
+            fs.ReadExactly(head);
+            if (!HasValidGbaHeader(head) ||
+                !WaterCartScanner.LooksLikeGbaMenuHeader(head, WaterCartScanner.DecodeGbaHeaderTitle(head)))
+            {
+                return null;
+            }
+        }
+
         byte[] imageBytes = File.ReadAllBytes(sourceFilePath);
         WaterCartScanResult scanResult = WaterCartScanner.ScanOfflineRomImage(imageBytes);
 

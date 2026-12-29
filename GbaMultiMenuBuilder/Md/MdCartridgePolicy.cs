@@ -16,7 +16,9 @@ public sealed record MdCartridgeAssessment(MdCartridgeKind Kind, string ProductC
 public static class MdCartridgePolicy
 {
     internal const int PrefixBytes = 512 + 16384;
-    private const string MdRouteRequired = "请在主窗口仅选择MD游戏，使用MD合卡通道。Select only MD games in the main window to build an MD cartridge.";
+    private static bool IsZh => (GbaMultiMenuBuilder.Services.AppConfigService.LoadLanguageCode() ?? "").StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+    private static string Msg(string zh, string en) => IsZh ? zh : en;
+    private static string MdRouteRequired => Msg("请在主窗口仅选择MD游戏，使用MD合卡通道。", "Select only MD games in the main window to build an MD cartridge.");
 
     // These files may enter the inspection path, never the existing GBA/GB/NES builder.
     public static bool IsDiagnosticExtension(string extension) => extension.ToLowerInvariant() is
@@ -32,25 +34,25 @@ public static class MdCartridgePolicy
         string extension = Path.GetExtension(name).ToLowerInvariant();
         if (prefix.StartsWith("SEGADISCSYSTEM"u8) ||
             (prefix.Length >= 32 && prefix[16..].StartsWith("SEGADISCSYSTEM"u8)) || extension is ".iso" or ".cue")
-            return new(MdCartridgeKind.Disc, "", "不支持 Mega-CD／光盘镜像。Mega-CD and disc images are not supported.");
+            return new(MdCartridgeKind.Disc, "", Msg("不支持 Mega-CD／光盘镜像。", "Mega-CD and disc images are not supported."));
 
         Span<byte> header = stackalloc byte[512];
         if (!TryDecodeHeader(prefix, length, header, out _)) return ExplicitInvalid(extension);
         string console = Text(header.Slice(0x100, 16));
         string product = Text(header.Slice(0x180, 14));
         if (console.Contains("32X", StringComparison.Ordinal) || extension == ".32x")
-            return new(MdCartridgeKind.Sega32X, product, "不支持 32X 卡带。32X cartridges are not supported.");
+            return new(MdCartridgeKind.Sega32X, product, Msg("不支持 32X 卡带。", "32X cartridges are not supported."));
         if (HasId(product, "MK-1229") || HasId(product, "G-7001"))
-            return new(MdCartridgeKind.Svp, product, "不支持 SVP 卡带《Virtua Racing》。SVP / Virtua Racing is not supported.");
+            return new(MdCartridgeKind.Svp, product, Msg("不支持 SVP 卡带《Virtua Racing》。", "SVP / Virtua Racing is not supported."));
         // Literal question marks are present in this board's product ID;
         // do not reject every unrelated T-68xxxxx product as a wildcard.
         if (HasId(product, "T-68???-"))
             return new(MdCartridgeKind.WritableRom, product,
-                "不支持《Game no Kanzume Otokuyou》的运行时写 ROM 功能。Writable-ROM cartridges are excluded from the MBCX read-only profile.");
+                Msg("不支持《Game no Kanzume Otokuyou》的运行时写 ROM 功能。", "Writable-ROM cartridges are excluded from the MBCX read-only profile."));
         if (HasId(product, "T-574013") || HasId(product, "T-574023"))
-            return new(MdCartridgeKind.PierSolar, product, "Pier Solar 在保留范围内，待核心验证。Pier Solar remains in scope; core validation pending.");
+            return new(MdCartridgeKind.PierSolar, product, Msg("Pier Solar 在保留范围内，待核心验证。", "Pier Solar remains in scope; core validation pending."));
         return new(MdCartridgeKind.ReadOnlyCandidate, product,
-            "未发现已列出的排除类型；这不代表所有特殊板型均已识别。No listed exclusion detected; unknown special boards are not qualified.");
+            Msg("未发现已列出的排除类型；这不代表所有特殊板型均已识别。", "No listed exclusion detected; unknown special boards are not qualified."));
     }
 
     internal static bool TryDecodeHeader(ReadOnlySpan<byte> prefix, long length, Span<byte> header, out MdRomEncoding encoding)
@@ -82,7 +84,7 @@ public static class MdCartridgePolicy
     private static bool HasSignature(ReadOnlySpan<byte> header) => Text(header.Slice(0x100, 16)).TrimStart().StartsWith("SEGA", StringComparison.Ordinal);
 
     private static MdCartridgeAssessment? ExplicitInvalid(string extension) => extension is ".md" or ".gen" or ".smd" or ".32x"
-        ? new(MdCartridgeKind.Invalid, "", "无法识别有效 MD ROM 头或容器。Invalid or unrecognized MD ROM header/container.") : null;
+        ? new(MdCartridgeKind.Invalid, "", Msg("无法识别有效 MD ROM 头或容器。", "Invalid or unrecognized MD ROM header/container.")) : null;
 
     private static string Text(ReadOnlySpan<byte> data) =>
         new(Encoding.ASCII.GetString(data).Select(c => c is >= ' ' and <= '~' ? char.ToUpperInvariant(c) : ' ').ToArray());

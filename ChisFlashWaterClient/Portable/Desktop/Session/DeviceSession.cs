@@ -21,10 +21,11 @@ internal sealed partial class Form1 : IDisposable
     private WaterCartEntry? selectedEntry;
     private long lastReportMs = long.MinValue;
     private string lastMixLoggedMessage = "";
-    private readonly bool defaultWaitcntPatchEnabled = AppConfigService.LoadWaitcntPatchEnabled();
+    private static readonly AsyncLocal<Action<string>?> ActiveLogTap = new();
     internal TransferMetricsTracker Metrics { get; } = new();
 
     internal Action<string> Log { get; init; } = _ => { };
+    internal Action<string, string>? ProgressLog { get; init; }
     internal Action<TransferProgress> Progress { get; init; } = _ => { };
     internal required Func<string, bool> Confirm { get; init; }
     internal Func<string, bool?>? ConfirmRtcSync { get; init; }
@@ -50,7 +51,7 @@ internal sealed partial class Form1 : IDisposable
     private CartridgePowerPolicy? GetActivePowerPolicy() => FindCartridge(Profile)?.Power;
     private ICartridgeSaveIoStrategy? GetActiveSaveIo() => CartridgeModuleResolver.ResolveByLegacyMode(Profile.ToString())?.SaveIo;
     private GbaMenuSelection GetSelectedGbaMenuSelection() => menuSelection;
-    private GbcMenuLanguageMode GetSelectedGbcMenuLanguageMode() => gbcFreeMenuDraft ?? GbcMenuLanguageMode.English;
+    private GbcMenuLanguageMode GetSelectedGbcMenuLanguageMode() => gbcFreeMenuDraft ?? preferredGbcMenuLanguage;
     private bool TryGetSelectedEntry(out WaterCartEntry? entry) => (entry = selectedEntry) is not null;
     private bool ConfirmLegacyRepower(string message) => Confirm(message);
     private bool ConfirmGbLinkInsertion() => Confirm(ShellText("请保持 GBA 开机，插入卡带后继续。", "Keep the GBA on and insert the cartridge before continuing."));
@@ -69,7 +70,20 @@ internal sealed partial class Form1 : IDisposable
         else if (choice?.Module?.Protocol == ProgrammerProtocol.Mtp)
             choice = choice with { Port = "MTP::" + choice.Id };
         if (choice?.Module?.Protocol == ProgrammerProtocol.Mtp) manual = null;
-        if (choice?.Port != port?.PortName || choice?.Id != port?.PnpDeviceId) ManualProfile = false;
+        if (choice is not null && manual is not null)
+        {
+            bool isCh347 = Ch347DeviceDiscovery.IsCh347Port(choice.Port);
+            bool isBacon = manual is BaconProgrammerBase;
+            if (isCh347 && !isBacon)
+                throw new NotSupportedException(T("client", "ch347_serial_protocol_unsupported",
+                    "CH347 USB SPI ports only support Bacon programmers and cannot use serial protocols."));
+            if (!isCh347 && isBacon)
+                throw new NotSupportedException(T("client", "bacon_requires_ch347_port",
+                    "Bacon programmers require a CH347 USB SPI device port, not a standard serial port."));
+        }
+        bool portChanged = !string.Equals(choice?.Port, port?.PortName, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(choice?.Id, port?.PnpDeviceId, StringComparison.OrdinalIgnoreCase);
+        if (portChanged) ManualProfile = false;
         legacyCoverWindow.Invalidate();
         serialPorts.Clear();
         port = choice is null ? null : new SerialPortEntry(choice.Port, choice.Id, choice.Module, null, choice.Description)
@@ -86,13 +100,25 @@ internal sealed partial class Form1 : IDisposable
         var capabilities = ActiveCapabilities;
         if (!capabilities.SupportsGb && IsGb) SetMode(false);
         if (!capabilities.SupportsGba && !IsGb) SetMode(true);
+        if (portChanged && IsGb && Profile != BurnProfileMode.GbcUnselected)
+        {
+            ManualProfile = false;
+            Profile = BurnProfileMode.GbcUnselected;
+        }
         if (Module == choice?.Module) runtimeInfo = choice?.RuntimeInfo;
     }
 
     internal void Connect()
     {
         if (IsMtpSession) return;
-        if (port?.Module is not { } programmer || port.ManualModule is not null || Ch340Programmer.MatchesUsbId(port.PnpDeviceId)) return;
+        if (port?.Module is not { } programmer) return;
+        if (Ch347DeviceDiscovery.IsCh347Port(port.PortName))
+        {
+            programmer.ConfirmPort(port.PortName, info => runtimeInfo = info);
+            AppConfigService.SaveLastProgrammerPort(port.PortName);
+            return;
+        }
+        if (port.ManualModule is not null || Ch340Programmer.MatchesUsbId(port.PnpDeviceId)) return;
         programmer.ConfirmPort(port.PortName, info => runtimeInfo = info);
         AppConfigService.SaveLastProgrammerPort(port.PortName);
     }
@@ -168,7 +194,7 @@ internal sealed partial class Form1 : IDisposable
         else if (!scan.IsBeggarMaxGbcMode && IsGb) SetMode(gb: false);
         currentScanResult = scan;
         if (scan.IsMtpMode) Profile = BurnProfileMode.WaterLinkChdr;
-        else if (!ApplyChdrDetection(scan)) TryApplyOfficialDetection(scan);
+        else if (!ApplySuperChisDetection(scan) && !ApplyChdrDetection(scan)) TryApplyOfficialDetection(scan);
         LoadInstalled(scan);
     }
 
@@ -179,11 +205,80 @@ internal sealed partial class Form1 : IDisposable
                 "This official cartridge has a read-only Mask ROM (export ROM and transfer saves only)."));
     }
 
+    internal sealed record ProfileChoiceEntry(string Label, BurnProfileMode? Mode, bool IsHeader, bool IsPlaceholder = false);
+
+    internal string? UnanalyzedGbaProfileHint
+    {
+        get
+        {
+            if (IsGb || IsMtpSession || ManualProfile || IsOfficialCartridgeSession || GameCount > 0 || HasMenu || changed) return null;
+            if (HasActiveScanResult() && currentScanResult?.NoCartridgeDetected != true) return null;
+            return port is null
+                ? ShellText("请选择卡带类型", "Select cartridge type")
+                : T("ui", "analyze_cart_first", "Please analyze the cartridge");
+        }
+    }
+
+    internal IReadOnlyList<ProfileChoiceEntry> ProfileChoices(bool includeCameraTool = false, bool includeUnanalyzedPrompt = false)
+    {
+        var all = Profiles(includeCameraTool).ToList();
+        if (IsMtpSession || all.Count <= 1)
+            return all.Select(m => new ProfileChoiceEntry(ProfileName(m), m, false)).ToList();
+
+        var result = new List<ProfileChoiceEntry>();
+        void AddGroup(string label, IEnumerable<BurnProfileMode> items)
+        {
+            var list = items.ToList();
+            if (list.Count == 0) return;
+            result.Add(new ProfileChoiceEntry(label, null, true));
+            foreach (var mode in list)
+                result.Add(new ProfileChoiceEntry(ProfileName(mode), mode, false));
+        }
+
+        if (!IsGb)
+        {
+            if (includeUnanalyzedPrompt && UnanalyzedGbaProfileHint is { } hint)
+                result.Add(new ProfileChoiceEntry(hint, null, IsHeader: false, IsPlaceholder: true));
+            AddGroup(T("client", "profile_group_official", ShellText("正版卡", "Official")),
+                all.Where(m => OfficialCartridgeDetector.IsOfficialLegacyMode(m.ToString())));
+            AddGroup(T("client", "profile_group_multicart", ShellText("合卡", "Multicart")),
+                all.Where(m => !OfficialCartridgeDetector.IsOfficialLegacyMode(m.ToString()) &&
+                               GbaCartridgeProfiles.Find(m)?.IsSingleGame != true));
+            AddGroup(T("client", "profile_group_single", ShellText("单卡", "Single game")),
+                all.Where(m => !OfficialCartridgeDetector.IsOfficialLegacyMode(m.ToString()) &&
+                               GbaCartridgeProfiles.Find(m)?.IsSingleGame == true));
+            return result;
+        }
+
+        if (all.Contains(BurnProfileMode.GbcUnselected))
+            result.Add(new ProfileChoiceEntry(ProfileName(BurnProfileMode.GbcUnselected), BurnProfileMode.GbcUnselected, false));
+
+        var rest = all.Where(m => m != BurnProfileMode.GbcUnselected).ToList();
+        AddGroup(T("client", "profile_group_official_gb", ShellText("正版 / 配件", "Official / Accessories")),
+            rest.Where(m => OfficialCartridgeDetector.IsOfficialLegacyMode(m.ToString())));
+        AddGroup(T("client", "profile_group_multicart_gb", ShellText("合卡 / MIX", "Multicart / MIX")),
+            rest.Where(m => !OfficialCartridgeDetector.IsOfficialLegacyMode(m.ToString()) &&
+                            m is BurnProfileMode.Mbc5EightMiB or BurnProfileMode.GbcSixteenInOne or
+                                 BurnProfileMode.BeggarMaxSram or BurnProfileMode.BeggarMaxLegacyFree or
+                                 BurnProfileMode.FcMbcx));
+        AddGroup(T("client", "profile_group_single_gb", ShellText("单卡 / 专用", "Single / Special")),
+            rest.Where(m => !OfficialCartridgeDetector.IsOfficialLegacyMode(m.ToString()) &&
+                            m is not (BurnProfileMode.Mbc5EightMiB or BurnProfileMode.GbcSixteenInOne or
+                                      BurnProfileMode.BeggarMaxSram or BurnProfileMode.BeggarMaxLegacyFree or
+                                      BurnProfileMode.FcMbcx)));
+        return result;
+    }
+
     internal IEnumerable<BurnProfileMode> Profiles(bool includeCameraTool = false)
     {
         if (IsMtpSession) { yield return BurnProfileMode.WaterLinkChdr; yield break; }
         if (IsGb)
         {
+            if (HasActiveScanResult() && currentScanResult?.IsVfhram == true)
+            {
+                yield return BurnProfileMode.Vfhram;
+                yield break;
+            }
             if (IsOfficialCartridgeSession)
             {
                 foreach (string name in OfficialCartridgeDetector.GbcOfficialLegacyModes)
@@ -210,9 +305,9 @@ internal sealed partial class Form1 : IDisposable
                 if (Enum.TryParse<BurnProfileMode>(name, out var officialMode))
                     yield return officialMode;
         }
-        foreach (var mode in new[] { BurnProfileMode.BeggarFram, BurnProfileMode.BeggarNoBattery,
-            BurnProfileMode.Chm1, BurnProfileMode.Chm1NoBattery, BurnProfileMode.WaterLinkSram,
-            BurnProfileMode.WaterLinkMultiNor, BurnProfileMode.WaterLinkChdr })
+        foreach (var mode in new[] { BurnProfileMode.WaterLinkSram, BurnProfileMode.WaterLinkMultiNor,
+            BurnProfileMode.WaterLinkChdr, BurnProfileMode.SuperChis, BurnProfileMode.Chm1, BurnProfileMode.Chm1NoBattery,
+            BurnProfileMode.BeggarNoBattery, BurnProfileMode.BeggarFram })
             yield return mode;
         foreach (var option in GbaCartridgeProfiles.WritableSingleGameProfiles) yield return option.Mode;
     }
@@ -239,12 +334,27 @@ internal sealed partial class Form1 : IDisposable
         return true;
     }
 
+    internal bool ShouldPromptDiscardOnProfileSwitch(BurnProfileMode target)
+    {
+        if (!Changed || target == Profile) return false;
+        bool switchingBetweenFixedSlots =
+            Profile is BurnProfileMode.Mbc5EightMiB or BurnProfileMode.GbcSixteenInOne &&
+            target is BurnProfileMode.Mbc5EightMiB or BurnProfileMode.GbcSixteenInOne;
+        return !switchingBetweenFixedSlots;
+    }
+
     internal void SelectProfile(BurnProfileMode profile)
     {
         if (IsMtpSession) return;
+        if (IsGb && HasActiveScanResult() && currentScanResult?.IsVfhram == true && profile != BurnProfileMode.Vfhram)
+            throw new InvalidOperationException(ShellText("已检出 VFHRAM 卡带，已锁定为 VFHRAM 专用卡型以保护系统区。",
+                "VFHRAM cartridge detected. Profile is locked to VFHRAM to protect the system area."));
+        // 先按旧 Profile 清理已安装视图，避免 ClearInstalled 作用于新固定槽布局。
+        ClearInstalled();
         Profile = profile;
-        ResetWorkspace();
+        ResetWorkspace(clearFixedSlots: false);
         if (currentScanResult is not null) LoadInstalled(currentScanResult);
+        if (IsFixed) changed = ActiveMbc5LayoutChanged;
     }
 
     internal long OperationId => Metrics.OperationId;
@@ -276,6 +386,15 @@ internal sealed partial class Form1 : IDisposable
                 using var io = new FcIo(this, name, default);
                 return FcCardEngine.Scan(io, default, MixProgress);
             });
+            if (currentScanResult?.IsVfhram == true)
+            {
+                mixSnapshot = null;
+                mixGames.Clear();
+                Profile = BurnProfileMode.Vfhram;
+                AppendLog(ShellText("已检出 VFHRAM 卡带，已自动切换并锁定为 VFHRAM 专用卡型。",
+                    "Detected VFHRAM cartridge. Switched and locked to VFHRAM profile."));
+                return;
+            }
             LoadInstalled(currentScanResult!);
             if (mixSnapshot.Warning is { } warning) AppendLog(warning);
             AppConfigService.SaveLastProgrammerPort(name);
@@ -286,11 +405,14 @@ internal sealed partial class Form1 : IDisposable
         currentScanResult = result;
         lastScannedPortName = name;
         RememberGbcProfileCapacity(result);
-        bool chdrDetected = !preserveProfile && ApplyChdrDetection(result);
-        bool officialDetected = !preserveProfile && !chdrDetected && TryApplyOfficialDetection(result);
+        bool superChisDetected = !preserveProfile && ApplySuperChisDetection(result);
+        bool chdrDetected = !preserveProfile && !superChisDetected && ApplyChdrDetection(result);
+        bool officialDetected = !preserveProfile && !superChisDetected && !chdrDetected && TryApplyOfficialDetection(result);
         if (preserveProfile)
         {
-            Profile = IsGb && !Profiles().Contains(previousProfile) ? BurnProfileMode.GbcUnselected : previousProfile;
+            Profile = IsGb && result.IsVfhram
+                ? BurnProfileMode.Vfhram
+                : IsGb && !Profiles().Contains(previousProfile) ? BurnProfileMode.GbcUnselected : previousProfile;
         }
         else if (IsGb)
         {
@@ -301,7 +423,7 @@ internal sealed partial class Form1 : IDisposable
                 if (gbcFreeProfileAutoMatched) Profile = BurnProfileMode.BeggarMaxSram;
                 else if (Profile == BurnProfileMode.GbcUnselected && result.DetectedGbcHardwareRtc)
                 {
-                    Profile = result.Geometry.DeviceSizeBytes == 0x800000
+                    Profile = result.Geometry.DeviceSizeBytes is > 0 and <= 0x800000
                         ? BurnProfileMode.MbcxRtcEightMiB
                         : BurnProfileMode.MbcxRtcThirtyTwoMiB;
                     AppendLog(Tf("client", "gbc_rtc_cart_auto_detected", "Detected hardware RTC cartridge: {0}", ProfileName(Profile)));
@@ -309,7 +431,7 @@ internal sealed partial class Form1 : IDisposable
                 if (result.IsVfhram) Profile = BurnProfileMode.Vfhram;
             }
         }
-        else if (!chdrDetected && !officialDetected && !ManualProfile && !changed)
+        else if (!superChisDetected && !chdrDetected && !officialDetected && !ManualProfile && !changed)
         {
             var fallback = GbaCartridgeProfiles.Find(Profile)?.Nor.IsReadOnly == true
                 ? GetDefaultBurnProfileMode(kind) : Profile;
@@ -320,6 +442,11 @@ internal sealed partial class Form1 : IDisposable
         LoadInstalled(result);
         AppConfigService.SaveLastProgrammerPort(name);
         AppendLog($"{name} · {result.ChipName} · {result.RawNorIdHex} · {result.CapacitySummary}");
+        if (configuration)
+        {
+            foreach (var advice in EvaluateScanAdvice())
+                AppendLog(advice.Message);
+        }
     }
 
     internal bool ManualProfile { get; set; }
@@ -331,7 +458,9 @@ internal sealed partial class Form1 : IDisposable
 
     private void ForgetHardware(bool resetProgrammer = true)
     {
+        var prevScan = currentScanResult;
         if (resetProgrammer) runtimeInfo = null;
+        ClearMenuHeaderTitleDrafts(prevScan);
         currentScanResult = null;
         lastScannedPortName = "";
         ClearGbcProfileCapacity();
@@ -347,8 +476,38 @@ internal sealed partial class Form1 : IDisposable
         lastMixLoggedMessage = "";
     }
 
-    private void AppendLog(string message) => Log(message);
-    private void AppendProgressLog(string key, string message) => Log(message);
+    private void AppendLog(string message)
+    {
+        ActiveLogTap.Value?.Invoke(message);
+        Log(message);
+    }
+    internal bool WouldDeviceSwitchDiscardWorkspace(DeviceChoice? choice, ProgrammerModule? manual = null)
+    {
+        if (!Changed) return false;
+        var nextModule = choice?.Port.StartsWith("MTP::", StringComparison.Ordinal) == true
+            ? ProgrammerModules.WaterLinkMtp
+            : manual ?? choice?.Module;
+        bool nextIsMtp = nextModule?.Protocol == ProgrammerProtocol.Mtp ||
+                         choice?.Port.StartsWith("MTP::", StringComparison.Ordinal) == true;
+        if (nextIsMtp)
+            return IsGb || Profile != BurnProfileMode.WaterLinkChdr;
+
+        bool portChanged = !string.Equals(choice?.Port, port?.PortName, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(choice?.Id, port?.PnpDeviceId, StringComparison.OrdinalIgnoreCase);
+        var nextCaps = nextModule?.DescribeCapabilities(choice?.RuntimeInfo) ?? ProgrammerCapabilities.Unknown;
+        if (!nextCaps.SupportsGb && IsGb) return true;
+        if (!nextCaps.SupportsGba && !IsGb) return true;
+        if (portChanged && IsGb && Profile != BurnProfileMode.GbcUnselected) return true;
+        return false;
+    }
+
+    private void AppendProgressLog(string key, string message)
+    {
+        if (ProgressLog is not null && !string.IsNullOrWhiteSpace(key))
+            ProgressLog(key, message);
+        else
+            Log(message);
+    }
     private void ReportTransferredBytes(int count)
     {
         Metrics.ReportTransferredBytes(count);
@@ -402,6 +561,9 @@ internal sealed partial class Form1 : IDisposable
 
     private long StartLandscapeErase() => Stopwatch.GetTimestamp();
 
+    internal bool SmartDiffWriteEnabled { get; set; } = true;
+    internal bool VerifyAfterWriteEnabled { get; set; }
+
     private void FinishLandscapeErase(long start, int bytes) => Metrics.RecordErase(start, bytes);
 
     private void CompleteLegacyGbaRomProgress(int romBytes, (TimeSpan Erase, TimeSpan Program) timing) =>
@@ -410,10 +572,10 @@ internal sealed partial class Form1 : IDisposable
     private void CompleteGbaRomProgress(WaterDeviceProtocol protocol)
     {
         var timing = protocol.RomTiming;
-        CompleteGbaRomProgress(timing.ImageBytes, timing.ProgrammedBytes, timing.Erase, timing.Program);
+        CompleteGbaRomProgress(timing.ImageBytes, timing.ProgrammedBytes, timing.Erase, timing.Program, timing.SkippedIdenticalSectors);
     }
 
-    internal void CompleteGbaRomProgress(long imageBytes, long programmedBytes, TimeSpan erase, TimeSpan program)
+    internal void CompleteGbaRomProgress(long imageBytes, long programmedBytes, TimeSpan erase, TimeSpan program, int skippedIdenticalSectors = 0)
     {
         Metrics.RecordRomTransfer(imageBytes, programmedBytes, erase, program);
         CompleteMeasuredProgress(appendSummaryLog: false);
@@ -424,7 +586,10 @@ internal sealed partial class Form1 : IDisposable
         double seconds = program.TotalSeconds;
         if (programmedBytes == 0)
         {
-            AppendLog(Tf("log", "rom_program_all_blank", "Programming took {0:F3} s. All sectors were FF and were skipped.", seconds));
+            if (skippedIdenticalSectors > 0 && erase == TimeSpan.Zero)
+                AppendLog(Tf("log", "rom_program_all_identical", "Smart diff: all {0} sector(s) already match; skipped erase and write.", skippedIdenticalSectors));
+            else if (skippedIdenticalSectors == 0)
+                AppendLog(Tf("log", "rom_program_all_blank", "Programming took {0:F3} s. All sectors were FF and were skipped.", seconds));
             return;
         }
         if (seconds < 0.001)

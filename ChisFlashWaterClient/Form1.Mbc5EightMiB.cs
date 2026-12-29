@@ -401,19 +401,20 @@ public partial class Form1
         return dialog.ShowDialog(this) == DialogResult.OK ? AddMbc5FilesAsync(dialog.FileNames, slot) : Task.CompletedTask;
     }
 
-    private Mbc5SlotContent ReadMbc5File(string path, bool menuSlot, int capacity, bool maxMode)
+    private Mbc5SlotContent ReadMbc5File(string path, bool menuSlot, int capacity, bool maxMode, string? displayName = null)
     {
         FileInfo file = new(path);
         if (file.Length < 0x150 || file.Length > capacity)
             throw new InvalidOperationException(Mbc5Text("invalid_rom", $"文件必须是包含有效头部的GB/GBC ROM，大小不能超过{Mbc5ImageSize}。", $"Use a GB/GBC ROM with a valid header, no larger than {Mbc5ImageSize}."));
+        string label = string.IsNullOrWhiteSpace(displayName) ? Path.GetFileName(path) : displayName;
         byte[] bytes = File.ReadAllBytes(path);
         if (menuSlot && maxMode && Mbc5MaxMenuIdentity.IsKnownExtendedMenu(bytes))
-            return new(bytes, bytes.Length, 0, Path.GetFileName(path), Path.GetFileName(path));
+            return new(bytes, bytes.Length, 0, label, label);
         var metadata = GameBoyRomHeaderService.Read(path, bytes);
         if (!metadata.HasValidNintendoLogo)
             throw new InvalidOperationException(Mbc5Text("invalid_header", "未找到有效GB ROM标志，请检查文件。", "The GB ROM logo is invalid; check the file."));
         return new(bytes, checked((int)metadata.EffectiveRomSizeBytes), metadata.EffectiveRamBankCount * 0x2000,
-            Path.GetFileName(path), Path.GetFileName(path));
+            label, label);
     }
 
     private bool Mbc5GameOneRequiresSmallerRom(Mbc5EightMiBLayout layout, int slot, long size)
@@ -716,7 +717,13 @@ public partial class Form1
     private void WriteMbc5ImageOnDevice(string port, WaterCartScanResult expected, byte[] image, CancellationToken cancellationToken) =>
         WriteGbcImageOnDevice(port, expected, image, cancellationToken);
 
-    private void WriteGbcImageOnDevice(string port, WaterCartScanResult expected, byte[] image, CancellationToken cancellationToken)
+    private void WriteGbcImageOnDevice(
+        string port,
+        WaterCartScanResult expected,
+        byte[] image,
+        CancellationToken cancellationToken,
+        bool isRtcSingleGame = false,
+        int? sourceRomBytes = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var protocol = new WaterDeviceProtocol(port, ReportTransferredBytes);
@@ -724,14 +731,29 @@ public partial class Form1
         OpenProgrammerProtocol(protocol, ProgrammerKind.BeggarLegacy);
         // 现场读数为空时，按所选镜像的布局擦写。
         GbcCfiBurnGeometry burn = ReadGbcBurnGeometry(protocol, expected.Geometry, image.Length);
-        if (protocol.GbLinkGbc is { } link) link.UseMbcx = burn.DeviceSizeBytes == 0x2000000;
-        // 盖中盖用 CFI 解析出的容量判断是否有足够的 Flash 空间。
-        if (image.Length > burn.DeviceSizeBytes)
-            throw new InvalidOperationException(ClientText.T("client", "gb_image_exceeds_nor", "The image is larger than the available NOR capacity."));
-
+        if (protocol.GbLinkGbc is { } link) link.UseMbcx = !isRtcSingleGame && burn.DeviceSizeBytes == 0x2000000;
         IReadOnlyList<(int Offset, int Size)> sectors = burn.Sectors;
+        byte[] writeImage = image;
+        if (isRtcSingleGame)
+        {
+            var (rtcSectors, rtcWriteLen) = GbcRtcRomValidator.ResolveRtcWriteWindow(
+                burn.Sectors, burn.DeviceSizeBytes, sourceRomBytes ?? image.Length, image.Length);
+            sectors = rtcSectors;
+            if (rtcWriteLen < image.Length)
+                writeImage = image[..rtcWriteLen];
+            if (writeImage.Length > burn.DeviceSizeBytes)
+                throw new InvalidOperationException(ClientText.T("client", "gb_image_exceeds_nor", "The image is larger than the available NOR capacity."));
+            AppendLog(ShellText(
+                $"MBC3/MBC30 写入窗口：0x000000-0x{writeImage.Length - 1:X6}（{sectors.Count} 个扇区，避免 8 位 Bank 回卷重复擦除）。",
+                $"MBC3/MBC30 write window: 0x000000-0x{writeImage.Length - 1:X6} ({sectors.Count} sector(s), preventing 8-bit bank wrap-around erase)."));
+        }
+        else if (image.Length > burn.DeviceSizeBytes)
+        {
+            // 盖中盖用 CFI 解析出的容量判断是否有足够的 Flash 空间。
+            throw new InvalidOperationException(ClientText.T("client", "gb_image_exceeds_nor", "The image is larger than the available NOR capacity."));
+        }
         const string title = "GB/GBC NOR";
-        int banks = image.Length / GbcNorImageWriter.BankBytes;
+        int banks = writeImage.Length / GbcNorImageWriter.BankBytes;
         int total = checked(sectors.Count + banks);
         BeginMeasuredProgress(title, total, total);
         TimeSpan eraseElapsed = TimeSpan.Zero;
@@ -763,8 +785,8 @@ public partial class Form1
                 "Start writing: {0} | 0x{1:X6}-0x{2:X6} | {3}",
                 title,
                 0u,
-                (uint)Math.Max(0, image.Length - 1),
-                FormatMiBSize(image.Length)));
+                (uint)Math.Max(0, writeImage.Length - 1),
+                FormatMiBSize(writeImage.Length)));
         }
         try
         {
@@ -791,6 +813,7 @@ public partial class Form1
                     if (!protocol.TryProgramGbcRom((uint)(GetBeggarMaxBankBaseAddress(protocol, bank) + offset), data.AsSpan(offset, 4096).ToArray(), (ushort)burn.BufferWriteBytes, BeggarMaxWriteTimeoutMs))
                         throw new IOException("GB ROM programming failed.");
                 }
+                if (bank == 0) selectedBank = -1;
                 programElapsed += System.Diagnostics.Stopwatch.GetElapsedTime(bankWriteStart);
                 programmedBytes += data.Length;
             };
@@ -839,9 +862,33 @@ public partial class Form1
                 rawEraseSector(offset, size);
                 eraseElapsed += System.Diagnostics.Stopwatch.GetElapsedTime(sectorEraseStart);
             };
-            GbcNorImageWriter.WriteForSectorMap(image, burn.DeviceSizeBytes, sectors,
+            GbcNorImageWriter.WriteForSectorMap(writeImage, burn.DeviceSizeBytes, sectors,
                 eraseSector, programBank, restoreBank, progress, cancellationToken);
-            CompleteGbaRomProgress(image.Length, programmedBytes, eraseElapsed, programElapsed);
+            if (isRtcSingleGame && (sourceRomBytes ?? 0) > 0x200000 && protocol.GbLinkGbc is null)
+            {
+                byte[] sample1 = new byte[16];
+                byte[] sample80 = new byte[16];
+                selectedBank = -1;
+                if (!SelectBank(0x01) || !protocol.TryReadGbc(0x4000, sample1, BeggarMaxWriteTimeoutMs) ||
+                    !SelectBank(0x80) || !protocol.TryReadGbc(0x4000, sample80, BeggarMaxWriteTimeoutMs))
+                {
+                    throw new IOException(ShellText(
+                        "MBC30 4 MiB 回读校验失败：无法读取 Bank 0x01 或 0x80。",
+                        "MBC30 4 MiB readback verification failed: could not read bank 0x01 or 0x80."));
+                }
+                SelectBank(0);
+                if (!sample1.AsSpan().SequenceEqual(writeImage.AsSpan(0x4000, 16)) ||
+                    !sample80.AsSpan().SequenceEqual(writeImage.AsSpan(0x200000, 16)))
+                {
+                    throw new IOException(ShellText(
+                        "MBC30 4 MiB 寻址校验失败（Bank 0x01 或 Bank 0x80 数据不一致）。该卡带 CPLD 可能仅支持 7 位 MBC3（最大 2 MiB），不支持 MBC30（4 MiB）。",
+                        "MBC30 4 MiB addressing verification failed (bank 0x01 or bank 0x80 mismatch). This cartridge CPLD may only support 7-bit MBC3 (max 2 MiB), not MBC30 (4 MiB)."));
+                }
+                AppendLog(ShellText(
+                    "MBC30 4 MiB 寻址校验通过（Bank 0x01 与 Bank 0x80 独立回读一致）。",
+                    "MBC30 4 MiB addressing verified (independent bank 0x01 and 0x80 readback matched)."));
+            }
+            CompleteGbaRomProgress(writeImage.Length, programmedBytes, eraseElapsed, programElapsed);
         }
         catch { AbortMeasuredProgress(); throw; }
     }

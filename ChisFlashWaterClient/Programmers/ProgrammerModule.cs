@@ -23,6 +23,8 @@ internal enum ProgrammerProtocol
     GbLink,
     Mori,
     Mtp,
+    BaconBeggar,
+    BaconChisBread,
 }
 
 internal readonly record struct ProgrammerRuntimeInfo(
@@ -73,6 +75,9 @@ internal abstract class ProgrammerModule(
 
     internal virtual ProgrammerModule ConfirmPort(string portName, Action<ProgrammerRuntimeInfo>? confirmed = null)
     {
+        if (Ch347DeviceDiscovery.IsCh347Port(portName))
+            throw new NotSupportedException(Services.LocalizedText.T("client", "ch347_serial_protocol_unsupported",
+                "CH347 USB SPI ports only support Bacon programmers and cannot use serial protocols."));
         if (Protocol == ProgrammerProtocol.Gbx)
         {
             using var protocol = new WaterDeviceProtocol(portName);

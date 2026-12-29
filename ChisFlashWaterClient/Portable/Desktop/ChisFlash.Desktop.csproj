@@ -5,7 +5,7 @@
     <Builder>../../../GbaMultiMenuBuilder</Builder>
     <AvaloniaVersion>11.3.23</AvaloniaVersion>
     <VersionPrefix>2.0.46</VersionPrefix>
-    <ClientRevision>51</ClientRevision>
+    <ClientRevision>52</ClientRevision>
     <VersionSuffix>beta.$(ClientRevision)</VersionSuffix>
     <FileVersion>$(VersionPrefix).$(ClientRevision)</FileVersion>
     <InformationalVersion>2.046 r$(ClientRevision) Beta</InformationalVersion>
@@ -30,6 +30,9 @@
     <Content Include="../../Assets/GB-Link-NOTICE.txt;$(Builder)/Fc/Mesen-LICENSE" Link="LICENSES/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../LICENSES/GBA-menu-GPL-3.0.txt" Link="LICENSES/GBA-menu-GPL-3.0.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../LICENSES/Fusion-Pixel-OFL-1.1.txt" Link="LICENSES/Fusion-Pixel-OFL-1.1.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../LICENSES/NOTICE.txt" Link="LICENSES/NOTICE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../Assets/Native/win-x64/CH347DLLA64.DLL" Link="CH347DLLA64.DLL" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true"
+             Condition="'$(RuntimeIdentifier)' == 'win-x64' or ('$(RuntimeIdentifier)' == '' and $([System.Runtime.InteropServices.RuntimeInformation]::IsOSPlatform($([System.Runtime.InteropServices.OSPlatform]::Windows))) and '$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)' == 'X64')" />
   </ItemGroup>
   <Target Name="IncludeDotnetNotices" AfterTargets="ComputeResolvedFilesToPublishList" Condition="'$(SelfContained)' == 'true'">
     <ItemGroup>
@@ -39,6 +42,6 @@
     </ItemGroup>
   </Target>
   <Target Name="CreateExternalAssetFolders" AfterTargets="Publish">
-    <MakeDir Directories="$(PublishDir)/covers;$(PublishDir)/Assets/Fonts" />
+    <MakeDir Directories="$(PublishDir)/covers;$(PublishDir)/Assets/Fonts;$(PublishDir)/Cores" />
   </Target>
 </Project>

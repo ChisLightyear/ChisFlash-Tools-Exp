@@ -13,6 +13,31 @@ GbaMultiMenuBuilder/Fc/Mesen-LICENSE.
 The local C# implementation follows the upstream database and NES header
 metadata rules; no emulator executable is bundled or launched.
 
+Online cover art is fetched on demand from libretro-thumbnails
+(https://thumbnails.libretro.com/) via jsDelivr (https://www.jsdelivr.com/),
+referencing No-Intro naming (https://no-intro.org/) and GameDB-GBA
+(https://github.com/niemasd/GameDB-GBA). Cover images are not bundled with
+the application; all artwork rights belong to their respective owners.
+
+Optional libretro preview cores (https://www.libretro.com/), including mGBA
+(https://mgba.io/) and SameBoy (https://sameboy.github.io/), are NOT bundled
+with the application and are downloaded on demand only when the user invokes
+emulator preview.
+
+Batteryless save patching references gba-auto-batteryless-patcher by
+metroid-maniac (https://github.com/metroid-maniac/gba-auto-batteryless-patcher).
+Cartridge and programmer protocol references include ChisFlash & Bacon
+(https://github.com/ChisBread), beggar_socket
+(https://github.com/julpage/beggar_socket), FlashGBX by Lesserkuma
+(https://github.com/lesserkuma/FlashGBX), GB-Link Cart Doctor
+(https://github.com/GB-Link/gb-cart-doctor-web; see LICENSES/GB-Link-NOTICE.txt),
+and pret/pokeemerald (https://github.com/pret/pokeemerald) for Gen 3 RTC save
+layout references.
+
+Cross-platform frameworks and libraries include .NET (https://dot.net/),
+Avalonia UI (https://avaloniaui.net/), and SkiaSharp
+(https://github.com/mono/SkiaSharp).
+
 The project has not assigned a repository-wide licence. Third-party components
 retain their respective licences and notices. A separately distributed .NET
 runtime must retain its own licences and third-party notices.

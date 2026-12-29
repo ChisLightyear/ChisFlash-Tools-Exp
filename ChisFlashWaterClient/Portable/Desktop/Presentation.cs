@@ -1,5 +1,8 @@
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
 using ChisFlashWaterClient.Programmers;
 using ChisFlashWaterClient.Services;
 using Profile = ChisFlashWaterClient.Form1.BurnProfileMode;
@@ -8,6 +11,43 @@ namespace ChisFlashWaterClient.Desktop;
 
 public sealed partial class MainWindow
 {
+    private MenuItem? menuDeleteMapping;
+    private MenuItem? ctxDeleteMapping;
+    private MenuItem? menuToggleWaitcnt;
+    private MenuItem? menuEditMenuTitle;
+    private MenuItem? ctxEditMenuTitle;
+    private MenuItem? menuChangeBackground;
+    private MenuItem? menuExportBackground;
+    private MenuItem? menuGbcPreviewSettings;
+    private MenuItem? menuMixTitlePreview;
+    private MenuItem? ctxMixTitlePreview;
+    private MenuItem? menuMixBatchNesCheck;
+    private MenuItem? menuMixToggleEnable;
+    private MenuItem? ctxMixToggleEnable;
+    private MenuItem? menuDetectMagic;
+    private MenuItem? menuFragmentTest;
+    private MenuItem? menuRepairMenu;
+    private MenuItem? menuChm1Convert;
+    private MenuItem? menuRebuildMax;
+    private MenuItem? menuRebuildMix;
+    private MenuItem? menuUnlockPpb;
+    private MenuItem? menuSuperChisExportFw;
+    private MenuItem? menuSuperChisSdramTest;
+    private MenuItem? menuEraseConfig;
+    private MenuItem? menuEraseNor;
+    private MenuItem? menuClearSave;
+    private MenuItem? ctxClearSave;
+    private Separator? menuChipSaveSep;
+    private MenuItem? menuExportChipSave;
+    private MenuItem? menuImportChipSave;
+    private MenuItem? menuClearChipSave;
+    private Separator? ctxChipSaveSep;
+    private MenuItem? ctxExportChipSave;
+    private MenuItem? ctxImportChipSave;
+    private MenuItem? ctxClearChipSave;
+    private MenuItem? previewEmuItem;
+    private MenuItem? previewStaticItem;
+
     private void Localize()
     {
         Title = $"{TClient("desk_title", "ChisFlash Water Client")} {DesktopApp.DisplayVersion}";
@@ -55,14 +95,19 @@ public sealed partial class MainWindow
         SaveButton.Content = TClient("desk_export_save", "Export save");
         MatchCoversButton.Content = TClient("desk_btn_match_covers", "Match covers");
         ManageCoversButton.Content = TClient("desk_btn_manage_covers", "Covers…");
+        WaitcntAllCheck.Content = TClient("desk_waitcnt_all", "WAITCNT All");
+        ToolTip.SetTip(WaitcntAllCheck, TClient("desk_waitcnt_all_tip", "Toggle the WAITCNT patch for all pending GBA games and save as the default for new imports."));
         ExportButton.Content = TClient("desk_export_image", "Export image");
         BurnButton.Content = TClient("desk_start_burn", "Start burn");
         LogButton.Content = TClient("desk_log", "Log");
+        ClearLogButton.Content = TClient("desk_clear_log", "Clear Log");
         ToolTip.SetTip(Up, TClient("desk_move_up", "Move up"));
         ToolTip.SetTip(Down, TClient("desk_move_down", "Move down"));
         ToolTip.SetTip(Sizes, TClient("desk_offline_cap", "Offline image capacity"));
         ToolTip.SetTip(MatchCoversButton, TClient("desk_btn_match_covers_tip", "Match covers for GBA games with missing or cleared covers (keeps existing and manual covers)"));
         ToolTip.SetTip(ManageCoversButton, TClient("desk_btn_manage_covers_tip", "Manage, pick, clear, or fetch covers in a compact list"));
+        if (previewEmuItem is not null) previewEmuItem.Header = TClient("preview_open_emulator", "Emulator preview…");
+        if (previewStaticItem is not null) previewStaticItem.Header = TClient("desk_static_preview_enlarge", "Enlarge static preview…");
         BuildMenus();
     }
 
@@ -119,40 +164,176 @@ public sealed partial class MainWindow
         };
         var openGithubItem = new MenuItem { Header = T("updates", "release_notes_github", "View releases on GitHub") };
         openGithubItem.Click += (_, _) => OpenReleasesPage(ClientReleaseUpdate.ReleasesPage);
+        var aboutItem = new MenuItem { Header = TClient("desk_menu_about", "About & Acknowledgements…") };
+        aboutItem.Click += (_, _) => OpenAboutDialog();
         string helpHeader = availableUpdate is not null
             ? T("updates", "help_available", "Help · Update available")
             : T("updates", "help", "Help");
+
+        menuDeleteMapping = Command(TClient("desk_menu_delete_mapping", "Delete mapping only…"), DeleteSelectedMappingOnly);
+        ctxDeleteMapping = Command(TClient("desk_menu_delete_mapping", "Delete mapping only…"), DeleteSelectedMappingOnly);
+        menuToggleWaitcnt = Command(TClient("desk_menu_waitcnt_toggle", "Toggle all WAITCNT patches"), () =>
+        {
+            session.ToggleAllWaitcntPatches();
+            return Task.CompletedTask;
+        });
+        menuEditMenuTitle = Command(TClient("desk_menu_edit_menu_title", "Edit menu header title…"), EditMenuHeaderTitleDialog);
+        ctxEditMenuTitle = Command(TClient("desk_menu_edit_menu_title", "Edit menu header title…"), EditMenuHeaderTitleDialog);
+        menuChangeBackground = Command(TClient("desk_menu_change_bg", "Change LK background…"), ChooseBackground);
+        menuExportBackground = Command(TClient("desk_menu_export_bg", "Export LK background…"), ExportBackground);
+        menuGbcPreviewSettings = Command(TClient("desk_menu_gbc_preview", "GBC preview & font…"), OpenGbcMenuPreviewDialog);
+        menuMixTitlePreview = Command(T("fc", "title_preview", "12px title preview"), PreviewMixTitleDialog);
+        ctxMixTitlePreview = Command(T("fc", "title_preview", "12px title preview"), PreviewMixTitleDialog);
+        menuMixBatchNesCheck = Command(T("fc", "rebuild_config", "Check / rebuild NES configuration"), BatchCheckNesConfigurationsDialog);
+        menuMixToggleEnable = Command(TClient("desk_mix_toggle_enable", "Enable / skip selected game"), ToggleSelectedMixGameEnabled);
+        ctxMixToggleEnable = Command(TClient("desk_mix_toggle_enable", "Enable / skip selected game"), ToggleSelectedMixGameEnabled);
+        menuDetectMagic = Command(TClient("desk_menu_detect_magic", "Detect Magic support…"), DetectMagicSupport);
+        menuFragmentTest = Command(TClient("desk_menu_fragment_test", "Fragmented save test (read-only)…"), RunFragmentedSaveSlotTest);
+        menuRepairMenu = Command(TClient("desk_menu_repair_menu", "Repair / recover menu…"), RepairOrRecoverMenu);
+        menuChm1Convert = Command(TClient("desk_menu_chm1_convert", "CHM1 01G/02G layout conversion…"), ConvertChm1Layout);
+        menuRebuildMax = Command(TClient("desk_menu_rebuild_max", "Rebuild MAX / MBCX menu…"), RebuildBeggarMaxMenu);
+        menuRebuildMix = MaintenanceCommand(Maintenance.RebuildMix, TClient("desk_menu_rebuild_mix", "Rebuild MIX configuration…"));
+        menuUnlockPpb = MaintenanceCommand(Maintenance.UnlockPpb, TClient("desk_menu_unlock_ppb", "Unlock PPB…"));
+        menuSuperChisExportFw = Command(TClient("superchis_menu_export_fw", "Export SuperFW firmware…"), ExportSuperChisFirmware, true);
+        menuSuperChisSdramTest = Command(TClient("superchis_menu_sdram_test", "SuperChis SDRAM self-test (32 MiB)…"), RunSuperChisSdramTest, true);
+        menuEraseConfig = MaintenanceCommand(Maintenance.EraseConfiguration, TClient("desk_menu_erase_cfg", "Erase configuration…"));
+        menuEraseNor = MaintenanceCommand(Maintenance.EraseNor, TClient("desk_menu_erase_nor", "Erase entire NOR…"));
+        menuClearSave = ClearSave();
+        ctxClearSave = ClearSave();
+        menuChipSaveSep = new Separator();
+        menuExportChipSave = Command(TClient("desk_menu_export_chip_save", "Export current chip save…"), ExportChipSave);
+        menuImportChipSave = Command(TClient("desk_menu_import_chip_save", "Import current chip save…"), ImportChipSave);
+        menuClearChipSave = Command(TClient("desk_menu_clear_chip_save", "Clear current chip save…"), ClearChipSave);
+        ctxChipSaveSep = new Separator();
+        ctxExportChipSave = Command(TClient("desk_menu_export_chip_save", "Export current chip save…"), ExportChipSave);
+        ctxImportChipSave = Command(TClient("desk_menu_import_chip_save", "Import current chip save…"), ImportChipSave);
+        ctxClearChipSave = Command(TClient("desk_menu_clear_chip_save", "Clear current chip save…"), ClearChipSave);
 
         Commands.ItemsSource = new[]
         {
             Group("ROM", Command(TClient("desk_menu_add_rom", "Add ROM…"), () => AddGames(false)), Replace(), RomOut(),
                 Command(TClient("desk_menu_nes_cfg", "NES configuration…"), ConfigureNes),
+                menuMixBatchNesCheck,
+                menuMixTitlePreview,
+                menuMixToggleEnable,
                 Command(TClient("desk_menu_edit_game", "Edit game…"), EditRow), new Separator(),
+                menuToggleWaitcnt,
+                menuDeleteMapping,
                 Command(TClient("desk_menu_remove_sel", "Remove selected"), RemoveSelected), Command(TClient("desk_menu_clear_ws", "Clear workspace"), ClearWorkspace),
                 new Separator(), Command(TClient("desk_menu_export_img", "Export image…"), ExportImage, true)),
             Group(TClient("desk_menu_cartridge", "Cartridge"), Command(TClient("desk_menu_refresh", "Refresh devices"), () => RefreshDevices(true)),
                 Command(TClient("desk_analyze", "Analyze cart"), Scan),
                 Command(LocalizedText.T("client", "cfg_menu_item", "Cartridge Configuration…"), OpenCartridgeConfig),
                 Command(TClient("desk_menu_burn", "Start burn…"), ProgramCard, true), new Separator(),
-                MaintenanceCommand(Maintenance.RebuildMix, TClient("desk_menu_rebuild_mix", "Rebuild MIX configuration…")),
-                MaintenanceCommand(Maintenance.UnlockPpb, TClient("desk_menu_unlock_ppb", "Unlock PPB…")),
-                MaintenanceCommand(Maintenance.EraseConfiguration, TClient("desk_menu_erase_cfg", "Erase configuration…")),
-                MaintenanceCommand(Maintenance.EraseNor, TClient("desk_menu_erase_nor", "Erase entire NOR…"))),
-            Group(TClient("desk_menu_saves", "Saves"), SaveOut(), SaveIn(), new Separator(), ClearSave()),
-            Group(TClient("desk_menu_resources", "Resources"), Command(TClient("desk_menu_choose_menu", "Choose menu…"), AddMenu), Cover(), ClearCoverItem(), ManageCovers(),
-                Command(TClient("desk_menu_batch_online_cover", "Match missing covers"), BatchFetchOnlineCovers, true),
-                Command(TClient("desk_menu_online_cover_source", "Online cover source…"), ChooseOnlineCoverSource),
+                menuDetectMagic,
+                menuFragmentTest,
+                new Separator(),
+                menuRepairMenu,
+                menuChm1Convert,
+                menuRebuildMax,
+                new Separator(),
+                menuRebuildMix,
+                menuUnlockPpb,
+                menuSuperChisExportFw,
+                menuSuperChisSdramTest,
+                menuEraseConfig,
+                menuEraseNor),
+            Group(TClient("desk_menu_saves", "Saves"), SaveOut(), SaveIn(), new Separator(), menuClearSave,
+                menuChipSaveSep, menuExportChipSave, menuImportChipSave, menuClearChipSave),
+            Group(TClient("desk_menu_resources", "Resources"),
+                Command(TClient("desk_menu_choose_menu", "Choose menu…"), AddMenu),
+                menuEditMenuTitle,
                 Command(TClient("desk_menu_sync_gba", "Sync GBA menus…"), SyncMenu, true),
                 autoSyncGbaMenuItem,
-                Command(TClient("desk_menu_change_bg", "Change LK background…"), ChooseBackground),
-                Command(TClient("desk_menu_choose_font", "Choose GB / MIX font…"), ChooseFont)),
-            Group(helpHeader, checkUpdateItem, autoUpdateItem, new Separator(), openGithubItem),
+                new Separator(),
+                Command(TClient("preview_menu_item", "Emulator Preview…"), () => OpenEmulatorPreviewAsync(false)),
+                menuGbcPreviewSettings,
+                new Separator(),
+                Cover(), ClearCoverItem(), ManageCovers(),
+                Command(TClient("desk_menu_batch_online_cover", "Match missing covers"), BatchFetchOnlineCovers, true),
+                Command(TClient("desk_menu_online_cover_source", "Online cover source…"), ChooseOnlineCoverSource),
+                new Separator(),
+                menuChangeBackground,
+                menuExportBackground,
+                Command(TClient("desk_menu_choose_font", "Choose / import GB / MIX font…"), ChooseFont),
+                new Separator(),
+                Command(T("resources", "open_fonts", "Open Fonts Folder…"),
+                    () => { OpenDirectoryEnsured(GbaMultiMenuBuilder.Services.GbcFontService.GetBuiltInFontsDirectory()); return Task.CompletedTask; }),
+                Command(T("resources", "open_covers", "Open Covers Folder…"),
+                    () => { OpenDirectoryEnsured(GbaMultiMenuBuilder.Services.GbaCoverCatalog.GetLocalCatalogDirectory()); return Task.CompletedTask; })),
+            Group(helpHeader, checkUpdateItem, autoUpdateItem, new Separator(), openGithubItem, new Separator(), aboutItem),
         };
-        Games.ContextMenu = new ContextMenu
+        var gameContextItems = new object[]
         {
-            ItemsSource = new object[] { Command(TClient("desk_menu_edit_game", "Edit game…"), EditRow), Replace(), RomOut(), Cover(), ClearCoverItem(), ManageCovers(),
-                new Separator(), SaveOut(), SaveIn(), ClearSave(), new Separator(), Command(TClient("desk_menu_remove_sel", "Remove selected"), RemoveSelected) },
+            Command(TClient("desk_menu_edit_game", "Edit game…"), EditRow), ctxEditMenuTitle, Replace(), RomOut(),
+            ctxMixToggleEnable, ctxMixTitlePreview,
+            Command(TClient("preview_selected_game", "Preview Selected Game…"), () => OpenEmulatorPreviewAsync(true)),
+            new Separator(),
+            Cover(), ClearCoverItem(), ManageCovers(),
+            new Separator(), SaveOut(), SaveIn(), ctxClearSave,
+            ctxChipSaveSep, ctxExportChipSave, ctxImportChipSave, ctxClearChipSave,
+            new Separator(), ctxDeleteMapping, Command(TClient("desk_menu_remove_sel", "Remove selected"), RemoveSelected),
         };
+        var ctxMenuAddOrReplace = Command(TClient("desk_menu_add_menu", "Add menu…"), AddMenu);
+        var ctxMenuExportFixed = Command(T("client", "menu_export_fixed_rom", "Export menu ROM…"), ExportGame);
+        var ctxMenuPreview = Command(TClient("preview_menu_item", "Emulator Preview…"), () => OpenEmulatorPreviewAsync(false));
+        var ctxMenuRemove = Command(TClient("desk_menu_remove_menu", "Remove pending menu"), RemoveSelected);
+        var ctxEmptyAddRom = Command(TClient("desk_menu_add_rom", "Add ROM…"), () => AddGames(session.IsFixed));
+        var contextMenu = new ContextMenu { ItemsSource = gameContextItems };
+        contextMenu.Opening += (_, e) =>
+        {
+            var row = Selected;
+            if (row is null || row.Disabled)
+            {
+                e.Cancel = true;
+                return;
+            }
+            if (row.Index == -1)
+            {
+                ctxMenuAddOrReplace.Header = session.IsSuperChisSession
+                    ? TClient("superchis_menu_update_fw", "Update SuperFW firmware…")
+                    : session.HasMenu
+                        ? TClient("desk_menu_replace_menu", "Replace menu…")
+                        : TClient("desk_menu_add_menu", "Add menu…");
+                ctxMenuAddOrReplace.IsEnabled = !busy && session.CanHaveMenu;
+                ctxEditMenuTitle.IsVisible = session.CanEditMenuHeaderTitle(out int _, out string _, out string _);
+                ctxEditMenuTitle.IsEnabled = ctxEditMenuTitle.IsVisible && !busy;
+                ctxMenuExportFixed.Header = session.IsSuperChisSession
+                    ? TClient("superchis_menu_export_fw", "Export SuperFW firmware…")
+                    : T("client", "menu_export_fixed_rom", "Export menu ROM…");
+                ctxMenuExportFixed.IsVisible = session.IsSuperChisSession
+                    ? session.HasVerifiedSuperChisHardware && session.Scan?.SuperChisFirmware is not null
+                    : session.CanExportFixedMenuSlot();
+                ctxMenuExportFixed.IsEnabled = ctxMenuExportFixed.IsVisible && !busy;
+                ctxMenuPreview.IsVisible = !session.IsSuperChisSession && session.CanLaunchEmulatorPreview(-1, false);
+                ctxMenuPreview.IsEnabled = ctxMenuPreview.IsVisible && !busy;
+                ctxMenuRemove.Header = session.IsSuperChisSession
+                    ? TClient("superchis_menu_remove_fw", "Remove pending firmware")
+                    : TClient("desk_menu_remove_menu", "Remove pending menu");
+                ctxMenuRemove.IsVisible = (session.IsSuperChisSession ? session.HasSuperChisFirmwareDraft : !row.Empty) && !busy;
+                contextMenu.ItemsSource = new object[]
+                {
+                    ctxMenuAddOrReplace,
+                    ctxEditMenuTitle,
+                    ctxMenuExportFixed,
+                    ctxMenuPreview,
+                    new Separator(),
+                    ctxMenuRemove,
+                };
+                return;
+            }
+            if (row.Empty)
+            {
+                ctxEmptyAddRom.Header = session.IsFixed
+                    ? TClient("desk_menu_add_rom", "Add ROM…")
+                    : TClient("desk_menu_add_rom", "Add ROM…");
+                ctxEmptyAddRom.IsEnabled = !busy;
+                contextMenu.ItemsSource = new object[] { ctxEmptyAddRom };
+                return;
+            }
+            contextMenu.ItemsSource = gameContextItems;
+        };
+        Games.ContextMenu = contextMenu;
     }
 
     internal void Render()
@@ -171,9 +352,18 @@ public sealed partial class MainWindow
             }
             var capabilities = session.ActiveCapabilities;
             bool mtp = capabilities.UsesMtpObjectStorage;
-            PortLabel.Text = mtp ? LocalizedText.T("value", "mtp_usb") : TClient("desk_port", "Serial port");
+            bool isCh347 = Ch347DeviceDiscovery.IsCh347Port(session.PortName);
+            PortLabel.Text = mtp
+                ? LocalizedText.T("value", "mtp_usb")
+                : isCh347
+                    ? LocalizedText.T("value", "ch347_usb", "USB SPI")
+                    : TClient("desk_port", "Serial port");
             ModuleLabel.Text = mtp ? MtpCartridgeSession.Text("mtp_protocol") : TClient("desk_programmer", "Programmer");
-            modules = mtp ? [session.Module] : [null, .. ProgrammerModules.Choices];
+            modules = mtp
+                ? [session.Module]
+                : isCh347
+                    ? [null, ProgrammerModules.BeggarBacon, ProgrammerModules.ChisBreadBacon]
+                    : [null, .. ProgrammerModules.Choices.Where(m => m is not BaconProgrammerBase)];
             Modules.ItemsSource = modules.Select(m => m?.DisplayName((Ports.SelectedItem as DeviceChoice)?.Id)
                 ?? TClient("desk_select_programmer", "Select programmer")).ToArray();
             Modules.SelectedIndex = Math.Max(0, Array.IndexOf(modules, session.Module));
@@ -181,11 +371,22 @@ public sealed partial class MainWindow
             Profiles.IsEnabled = Sizes.IsEnabled = !mtp;
             Modes.SelectedIndex = session.IsGb ? 1 : 0;
             Modes.IsEnabled = capabilities.SupportsGba && capabilities.SupportsGb;
-            profiles = session.Profiles(includeCameraTool: true).ToArray();
-            Profiles.ItemsSource = profiles.Select(session.ProfileName).ToArray();
-            Profiles.SelectedIndex = Array.IndexOf(profiles, session.Profile);
+            var profileItems = session.ProfileChoices(includeCameraTool: true, includeUnanalyzedPrompt: false)
+                .Select(BuildProfileComboItem).ToArray();
+            Profiles.ItemsSource = profileItems;
+            if (session.UnanalyzedGbaProfileHint is { } profileHint)
+            {
+                Profiles.PlaceholderText = profileHint;
+                Profiles.SelectedItem = null;
+            }
+            else
+            {
+                Profiles.PlaceholderText = null;
+                Profiles.SelectedItem = profileItems.FirstOrDefault(i => i.Tag is Profile p && p == session.Profile)
+                                        ?? profileItems.FirstOrDefault(i => i.Tag is Profile);
+            }
             Sizes.SelectedIndex = Array.IndexOf(capacities, session.CapacityMiB);
-            Sizes.IsVisible = !session.IsGb && !session.IsSingle;
+            Sizes.IsVisible = !session.IsGb && !session.IsSingle && !session.IsSuperChisSession;
             var moduleBundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
             bool hasConfig = moduleBundle?.Config.IsAvailable == true;
             ConfigButton.IsVisible = hasConfig;
@@ -193,25 +394,56 @@ public sealed partial class MainWindow
             ConfigSummary.Text = FormatConfigSummary(moduleBundle);
             ToolTip.SetTip(ConfigSummary, moduleBundle?.Config.NotReadyReason ?? ConfigSummary.Text);
             MenuButton.IsVisible = session.CanHaveMenu;
-            MenuButton.Content = session.HasMenu ? TClient("desk_change_menu", "Change menu") : TClient("desk_add_menu", "Add menu");
+            MenuButton.Content = session.IsSuperChisSession
+                ? TClient("superchis_btn_update_fw", "Update FW…")
+                : session.HasMenu ? TClient("desk_change_menu", "Change menu") : TClient("desk_add_menu", "Add menu");
             RenderHardwareCard(scan, session.ActiveIdentity);
             ColHeader.Text = session.IsMix ? "Mapper" : TClient("desk_col_header", "Header");
             var rows = session.Rows().ToArray();
             Games.ItemsSource = rows;
             Games.SelectedItem = rows.FirstOrDefault(r => r.Index == selection) ?? rows.FirstOrDefault(r => r.Index >= 0 && !r.Empty);
-            EmptyHint.IsVisible = session.GameCount == 0 && !session.IsFixed;
+            EmptyHint.IsVisible = session.GameCount == 0 && !session.IsFixed && !session.IsSingle;
             DropTitle.Text = TClient("desk_drop_title", "Drop games here or click Add ROM");
             DropDetails.Text = session.IsMix ? "NES  ·  MD  ·  SNES  ·  ZIP" : session.IsGb ? "GB  ·  GBC  ·  ZIP" : "GBA  ·  AGB  ·  ZIP";
             var cap = session.GetCapacitySummary();
             string count = TfClient("desk_game_count", "{0} games", session.GameCount);
             static string FormatMiBNum(long bytes) => $"{bytes / 1048576d:0.##}";
-            if (session.GameCount == 0 && cap.AllocatedTotalBytes == 0)
+            if (session.IsMix)
+            {
+                var mixSum = session.EvaluateMixWorkspaceSummary();
+                Summary.Text = mixSum.PlanError is not null
+                    ? mixSum.PlanError
+                    : $"{mixSum.CheckedCount}/{mixSum.TotalCount} · {mixSum.EndBytes / 1048576d:0.##}/{mixSum.CapacityBytes / 1048576d:0.##} MiB · SRAM {mixSum.DedicatedBanks}/60+{mixSum.SharedBanks}/4";
+                Summary.Classes.Set("over-capacity", mixSum.PlanError is not null);
+                ToolTip.SetTip(Summary, mixSum.DetailTooltip);
+                WorkspaceInfoBanner.IsVisible = mixSum.TotalCount > 0 || mixSum.PlanError is not null;
+                WorkspaceInfoText.Text = mixSum.SummaryLine;
+                WorkspaceInfoText.Foreground = mixSum.PlanError is not null
+                    ? Brushes.IndianRed
+                    : (this.TryFindResource("Muted", ActualThemeVariant, out var mb) && mb is IBrush b1 ? b1 : Brushes.Gray);
+                ToolTip.SetTip(WorkspaceInfoBanner, mixSum.DetailTooltip);
+            }
+            else if (session.IsFixed)
+            {
+                var banner = session.DescribeFixedSlotBanner();
+                WorkspaceInfoBanner.IsVisible = banner.Visible;
+                WorkspaceInfoText.Text = banner.Text;
+                WorkspaceInfoText.Foreground = banner.IsWarning
+                    ? Brushes.DarkOrange
+                    : (this.TryFindResource("Muted", ActualThemeVariant, out var mb) && mb is IBrush b2 ? b2 : Brushes.Gray);
+                ToolTip.SetTip(WorkspaceInfoBanner, banner.DetailTooltip);
+            }
+            else
+            {
+                WorkspaceInfoBanner.IsVisible = false;
+            }
+            if (!session.IsMix && session.GameCount == 0 && cap.AllocatedTotalBytes == 0)
             {
                 Summary.Text = count;
                 Summary.Classes.Set("over-capacity", false);
                 ToolTip.SetTip(Summary, count);
             }
-            else if (cap.IsOverCapacity)
+            else if (!session.IsMix && cap.IsOverCapacity)
             {
                 Summary.Text = TfClient("desk_summary_over_cap",
                     "{0}  ·  {1} / {2} MiB (Over by {3} MiB)",
@@ -222,14 +454,17 @@ public sealed partial class MainWindow
                     FormatMiBNum(cap.RawGamesBytes), FormatMiBNum(cap.MenuReservedBytes),
                     FormatMiBNum(cap.AllocatedTotalBytes), FormatMiBNum(cap.CapacityBytes), FormatMiBNum(cap.OverflowBytes)));
             }
-            else
+            else if (!session.IsMix)
             {
                 Summary.Classes.Set("over-capacity", false);
-                if (cap.CapacityBytes > 0)
+                if (session.IsOfficialGba && cap.AllocatedTotalBytes == 0)
                 {
-                    Summary.Text = TfClient("desk_summary_cap",
-                        "{0}  ·  {1} / {2} MiB",
-                        count, FormatMiBNum(cap.AllocatedTotalBytes), FormatMiBNum(cap.CapacityBytes));
+                    Summary.Text = session.FormatCapacitySummaryText(cap);
+                    ToolTip.SetTip(Summary, Summary.Text);
+                }
+                else if (cap.CapacityBytes > 0)
+                {
+                    Summary.Text = session.FormatCapacitySummaryText(cap);
                     ToolTip.SetTip(Summary, cap.AllocatedTotalBytes != cap.RawGamesBytes
                         ? TfClient("desk_summary_cap_tip",
                             "Raw ROMs {0} MiB + menu ({1} MiB) with bucket alignment = {2} / {3} MiB",
@@ -248,22 +483,144 @@ public sealed partial class MainWindow
         UpdateActions();
     }
 
+    private ComboBoxItem BuildProfileComboItem(Form1.ProfileChoiceEntry entry)
+    {
+        if (entry.IsPlaceholder)
+        {
+            return new ComboBoxItem
+            {
+                Content = new TextBlock
+                {
+                    Text = entry.Label,
+                    FontStyle = FontStyle.Italic,
+                    Foreground = this.TryFindResource("Muted", ActualThemeVariant, out var mv) && mv is IBrush mb ? mb : Brushes.Gray,
+                },
+                Tag = "unanalyzed_hint",
+                IsEnabled = false,
+                Focusable = false,
+            };
+        }
+        if (!entry.IsHeader)
+            return new ComboBoxItem { Content = entry.Label, Tag = entry.Mode!.Value };
+
+        IBrush FindBrush(string key) =>
+            this.TryFindResource(key, ActualThemeVariant, out var v) && v is IBrush b ? b : Brushes.Gray;
+        var ruleBrush = FindBrush("Rule");
+        var mutedBrush = FindBrush("Muted");
+        var headerGrid = new Grid
+        {
+            ColumnDefinitions = ColumnDefinitions.Parse("*,Auto,*"),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var leftLine = new Border { Height = 1, Background = ruleBrush, VerticalAlignment = VerticalAlignment.Center };
+        var text = new TextBlock
+        {
+            Text = entry.Label,
+            FontSize = 11,
+            FontWeight = FontWeight.SemiBold,
+            Foreground = mutedBrush,
+            Margin = new Thickness(8, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var rightLine = new Border { Height = 1, Background = ruleBrush, VerticalAlignment = VerticalAlignment.Center };
+        headerGrid.Children.Add(leftLine);
+        Grid.SetColumn(text, 1);
+        headerGrid.Children.Add(text);
+        Grid.SetColumn(rightLine, 2);
+        headerGrid.Children.Add(rightLine);
+
+        return new ComboBoxItem
+        {
+            Content = headerGrid,
+            IsEnabled = false,
+            Focusable = false,
+            IsHitTestVisible = false,
+            Padding = new Thickness(10, 5, 10, 3),
+        };
+    }
+
     private void UpdateActions()
     {
         bool game = Selected is { Index: >= 0, Empty: false };
-        RemoveButton.IsEnabled = Selected is { Empty: false };
-        EditButton.IsEnabled = game && !session.IsRtc && session.Profile != Profile.Vfhram;
-        ExportGameButton.IsEnabled = game;
-        SaveButton.IsEnabled = game || session.IsMix;
+        bool fixedMenuSelected = Selected?.Index == -1 && session.CanExportFixedMenuSlot();
+        bool superChisFwSelected = Selected?.Index == -1 && session.IsSuperChisSession &&
+            session.HasVerifiedSuperChisHardware && session.Scan?.SuperChisFirmware is not null;
+        bool menuTitleEditable = Selected?.Index == -1 && session.CanEditMenuHeaderTitle(out _, out _, out _);
+        RemoveButton.IsEnabled = Selected is { Empty: false } &&
+            !(Selected.Index == -1 && session.IsSuperChisSession && !session.HasSuperChisFirmwareDraft);
+        EditButton.IsEnabled = (game && !session.IsRtc && session.Profile != Profile.Vfhram) || menuTitleEditable;
+        ExportGameButton.IsEnabled = game || fixedMenuSelected || superChisFwSelected;
+        SaveButton.IsEnabled = game || session.IsMix || (session.IsSuperChisSession && session.HasVerifiedSuperChisHardware);
         bool canCovers = session.CanBatchMatchCovers;
         MatchCoversButton.IsVisible = ManageCoversButton.IsVisible = canCovers;
         MatchCoversButton.IsEnabled = ManageCoversButton.IsEnabled = canCovers && session.GameCount > 0;
-        bool canMove = game && !session.ActiveCapabilities.UsesMtpObjectStorage && !session.IsFixed;
+        bool canMove = game && session.CanReorder;
         Up.IsEnabled = canMove && Selected!.Index > 0;
         Down.IsEnabled = canMove && Selected!.Index < session.GameCount - 1;
-        ExportButton.IsEnabled = session.HasContent;
+        ExportButton.IsEnabled = session.HasContent && !session.IsSuperChisSession;
         ClearButton.IsEnabled = session.HasContent;
         BurnButton.IsEnabled = session.HasContent || session.Changed;
+        int selIdx = game ? Selected!.Index : -1;
+        if (menuDetectMagic is not null) menuDetectMagic.IsEnabled = session.CanDetectMagicSupport(out _);
+        if (menuFragmentTest is not null) menuFragmentTest.IsEnabled = session.CanRunFragmentedSaveSlotTest(out _);
+        if (menuRepairMenu is not null) menuRepairMenu.IsEnabled = session.ResolvePrimaryRepairAction(out _) != RepairActionKind.None;
+        if (menuChm1Convert is not null) menuChm1Convert.IsEnabled = session.CanManageChm1();
+        if (menuRebuildMax is not null) menuRebuildMax.IsEnabled = session.CanRebuildBeggarMaxMenu(out _);
+        if (menuRebuildMix is not null) menuRebuildMix.IsEnabled = session.CanMaintain(Maintenance.RebuildMix, out _);
+        if (menuUnlockPpb is not null) menuUnlockPpb.IsEnabled = session.CanMaintain(Maintenance.UnlockPpb, out _);
+        bool isSuperChis = session.IsSuperChisSession;
+        if (menuSuperChisExportFw is not null)
+        {
+            menuSuperChisExportFw.IsVisible = isSuperChis;
+            menuSuperChisExportFw.IsEnabled = isSuperChis && session.HasVerifiedSuperChisHardware && session.Scan?.SuperChisFirmware is not null && !busy;
+        }
+        if (menuSuperChisSdramTest is not null)
+        {
+            menuSuperChisSdramTest.IsVisible = isSuperChis;
+            menuSuperChisSdramTest.IsEnabled = isSuperChis && session.HasVerifiedSuperChisHardware && !busy;
+        }
+        if (menuEraseConfig is not null) menuEraseConfig.IsEnabled = session.CanMaintain(Maintenance.EraseConfiguration, out _);
+        if (menuEraseNor is not null) menuEraseNor.IsEnabled = session.CanMaintain(Maintenance.EraseNor, out _);
+        bool canDeleteMap = game && session.CanDeleteMappingOnly(selIdx);
+        if (menuDeleteMapping is not null) menuDeleteMapping.IsEnabled = canDeleteMap;
+        if (ctxDeleteMapping is not null) ctxDeleteMapping.IsEnabled = canDeleteMap;
+        bool canWaitcntAll = session.CanToggleWaitcntWorkspace;
+        WaitcntAllCheck.IsVisible = canWaitcntAll;
+        WaitcntAllCheck.IsEnabled = canWaitcntAll && !busy;
+        if (canWaitcntAll)
+        {
+            bool prevUpdating = updating;
+            updating = true;
+            try { WaitcntAllCheck.IsChecked = session.GetWorkspaceWaitcntCheckState(); }
+            finally { updating = prevUpdating; }
+        }
+        if (menuToggleWaitcnt is not null) menuToggleWaitcnt.IsEnabled = canWaitcntAll;
+        bool canEditMenuTitle = session.CanEditMenuHeaderTitle(out _, out _, out _);
+        if (menuEditMenuTitle is not null) menuEditMenuTitle.IsEnabled = canEditMenuTitle;
+        if (ctxEditMenuTitle is not null) { ctxEditMenuTitle.IsVisible = Selected?.Index == -1; ctxEditMenuTitle.IsEnabled = canEditMenuTitle; }
+        if (menuChangeBackground is not null) menuChangeBackground.IsEnabled = session.CanReplaceLkBackground(out _, out _);
+        if (menuExportBackground is not null) menuExportBackground.IsEnabled = session.CanExportCurrentLkBackground();
+        if (menuGbcPreviewSettings is not null) menuGbcPreviewSettings.IsEnabled = session.IsGb && session.HasMenu && !session.IsFixed;
+        bool isMixGame = session.IsMix && game;
+        if (menuMixTitlePreview is not null) { menuMixTitlePreview.IsVisible = session.IsMix; menuMixTitlePreview.IsEnabled = isMixGame; }
+        if (ctxMixTitlePreview is not null) { ctxMixTitlePreview.IsVisible = session.IsMix; ctxMixTitlePreview.IsEnabled = isMixGame; }
+        if (menuMixBatchNesCheck is not null) { menuMixBatchNesCheck.IsVisible = session.IsMix; menuMixBatchNesCheck.IsEnabled = session.IsMix && session.GameCount > 0; }
+        if (menuMixToggleEnable is not null) { menuMixToggleEnable.IsVisible = session.IsMix; menuMixToggleEnable.IsEnabled = isMixGame; }
+        if (ctxMixToggleEnable is not null) { ctxMixToggleEnable.IsVisible = session.IsMix; ctxMixToggleEnable.IsEnabled = isMixGame; }
+        bool canClearSave = game && session.CanClearEntrySave(selIdx, out _);
+        if (menuClearSave is not null) menuClearSave.IsEnabled = canClearSave;
+        if (ctxClearSave is not null) ctxClearSave.IsEnabled = canClearSave;
+        var chip = session.DescribeChipSave();
+        bool showTopChip = chip.CanExport;
+        if (menuChipSaveSep is not null) menuChipSaveSep.IsVisible = showTopChip;
+        if (menuExportChipSave is not null) { menuExportChipSave.IsVisible = showTopChip; menuExportChipSave.IsEnabled = chip.CanExport; }
+        if (menuImportChipSave is not null) { menuImportChipSave.IsVisible = showTopChip; menuImportChipSave.IsEnabled = chip.CanImport; }
+        if (menuClearChipSave is not null) { menuClearChipSave.IsVisible = showTopChip; menuClearChipSave.IsEnabled = chip.CanClear; }
+        bool showCtxChip = game && session.CanOperateChipSaveForRow(selIdx) && chip.CanExport;
+        if (ctxChipSaveSep is not null) ctxChipSaveSep.IsVisible = showCtxChip;
+        if (ctxExportChipSave is not null) { ctxExportChipSave.IsVisible = showCtxChip; ctxExportChipSave.IsEnabled = chip.CanExport; }
+        if (ctxImportChipSave is not null) { ctxImportChipSave.IsVisible = showCtxChip; ctxImportChipSave.IsEnabled = chip.CanImport; }
+        if (ctxClearChipSave is not null) { ctxClearChipSave.IsVisible = showCtxChip; ctxClearChipSave.IsEnabled = chip.CanClear; }
         UpdateActionHighlights();
         var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
         if (UpdateGpioCard(bundle))
@@ -273,14 +630,17 @@ public sealed partial class MainWindow
             (prev as IDisposable)?.Dispose();
             Preview.IsVisible = false;
             PreviewHint.IsVisible = false;
+            PreviewStateBadge.IsVisible = false;
             return;
         }
         GpioCard.IsVisible = false;
         Preview.IsVisible = true;
         PreviewHint.IsVisible = true;
         PreviewHint.Text = TClient("desk_preview_hint", "Menu preview");
-        ToolTip.SetTip(Preview, session.Changed ? TClient("desk_preview_pending", "Pending preview · Click to enlarge")
-            : TClient("desk_preview_installed", "Installed preview · Click to enlarge"));
+        var previewBadge = session.DescribeMenuPreviewState();
+        PreviewStateBadge.IsVisible = previewBadge.ShowBadge;
+        PreviewStateBadgeText.Text = previewBadge.BadgeText;
+        ToolTip.SetTip(Preview, previewBadge.DetailText);
         var old = Preview.Source;
         Preview.Source = null;
         (old as IDisposable)?.Dispose();
@@ -351,18 +711,45 @@ public sealed partial class MainWindow
             return true;
         }
 
-        // 无时钟单卡：优先展示陀螺仪实时卡片（1.2V / 1.2L），其余展示外设摘要
+        // 无时钟单卡：优先展示陀螺仪实时卡片（正版 RZWJ / 1.2V / 1.2L / 倾角），其余展示外设摘要
         bool hasGyro = bundle.Gpio.Gyro == CartridgeGyroKind.Present;
         if (hasGyro)
         {
+            bool isOfficialGyro = bundle.Entry.Id == "gba.official.gyro-rumble";
+            bool isOfficialTilt = bundle.Entry.Id == "gba.official.tilt";
             string rumbleLabel = bundle.Gpio.Rumble switch
             {
                 CartridgeRumbleKind.Linear => TClient("gpio_linear", "Linear"),
                 CartridgeRumbleKind.Standard => TClient("gpio_rumble_standard", "Rumble"),
                 _ => "GPIO",
             };
-            GpioTitle.Text = TClient("gpio_gyro", "Gyro") + " · " + rumbleLabel;
-            if (lastGyroSample is { IsDetected: true } g)
+            if (previewGyroSensorLost)
+            {
+                GpioTitle.Text = "⚠ " + TClient("gpio_gyro", "Gyro") + " · " + rumbleLabel;
+                GpioPrimary.FontSize = 14;
+                GpioPrimary.Text = TClient("gpio_cart_removed", "Cartridge removed");
+                GpioSecondary.Text = TClient("gpio_no_sensor_signal", "No sensor response");
+                GpioBadge.Text = TClient("gpio_reinsert_hint", "Reinsert or re-analyze");
+                ToolTip.SetTip(GpioCard, TClient("imu_cart_removed", "⚠ Cartridge removed or sensor unresponsive (will resume on reinsert)."));
+                return true;
+            }
+            GpioTitle.Text = (previewGyroMonitorActive ? "● " : "") + TClient("gpio_gyro", "Gyro") + " · " + rumbleLabel;
+            if (isOfficialGyro)
+            {
+                if (lastOfficialGyroSample is { IsDetected: true } og)
+                {
+                    GpioPrimary.FontSize = 18;
+                    GpioPrimary.Text = $"{og.EstimatedDegreesPerSecond:+0.0;-0.0;0.0} dps";
+                    GpioSecondary.Text = $"ADC 0x{og.Adc12:X3} ({og.Adc12})";
+                }
+                else
+                {
+                    GpioPrimary.FontSize = 15;
+                    GpioPrimary.Text = TClient("gpio_official_gyro", "GPIO Gyro");
+                    GpioSecondary.Text = TClient("gpio_piezo_sensor", "Piezo Gyro (GPIO)");
+                }
+            }
+            else if (lastGyroSample is { IsDetected: true } g)
             {
                 GpioPrimary.FontSize = 18;
                 GpioPrimary.Text = $"{g.DegreesPerSecond:+0.0;-0.0;0.0} dps";
@@ -377,12 +764,18 @@ public sealed partial class MainWindow
             else
             {
                 GpioPrimary.FontSize = 15;
-                GpioPrimary.Text = TClient("gpio_z_tilt", "Z-Gyro / Tilt");
-                GpioSecondary.Text = bundle.Config is HapticBankV2ConfigStrategy hb
-                    ? TfClient("gpio_haptic_slots", "{0}-slot haptics", hb.ExpectedSlotCount)
-                    : TClient("gpio_lsm6dsr_sensor", "LSM6DSR sensor");
+                GpioPrimary.Text = isOfficialTilt
+                    ? TClient("gpio_tilt_only", "Tilt Sensor")
+                    : TClient("gpio_z_tilt", "Z-Gyro / Tilt");
+                GpioSecondary.Text = isOfficialTilt
+                    ? TClient("gpio_tilt_sram", "SRAM Tilt (0x8000)")
+                    : bundle.Config is HapticBankV2ConfigStrategy hb
+                        ? TfClient("gpio_haptic_slots", "{0}-slot haptics", hb.ExpectedSlotCount)
+                        : TClient("gpio_lsm6dsr_sensor", "LSM6DSR sensor");
             }
-            GpioBadge.Text = TClient("gpio_click_monitor", "Click to monitor");
+            GpioBadge.Text = previewGyroMonitorActive
+                ? TClient("gpio_live_details", "Live · Click for details")
+                : TClient("gpio_click_monitor", "Click to monitor");
             ToolTip.SetTip(GpioCard, TClient("gpio_card_gyro_tip", "Click to open live gyro / tilt monitor"));
             return true;
         }
@@ -488,20 +881,27 @@ public sealed partial class MainWindow
             hasCartResponse: session.HasCartResponse);
         CardLabel.Text = model.CardLabel;
         Chip.Text = model.CardValue;
+        ToolTip.SetTip(Chip, Chip.Text);
         NorIdLabel.Text = model.Field1Label;
         NorId.Text = model.Field1Value;
         ToolTip.SetTip(NorId, NorId.Text);
         CapacityLabel.Text = model.Field2Label;
         Capacity.Text = model.Field2Value;
+        ToolTip.SetTip(Capacity, Capacity.Text);
         SectorLabel.Text = model.Field3Label;
         Sector.Text = model.Field3Value;
+        ToolTip.SetTip(Sector, Sector.Text);
         MenuLabel.Text = model.Field4Label;
         CardMenu.Text = model.Field4Value;
+        ToolTip.SetTip(CardMenu, CardMenu.Text);
         GameLabel.Text = model.Field5Label;
         CardGames.Text = model.Field5Value;
+        ToolTip.SetTip(CardGames, CardGames.Text);
         BufferLabel.Text = model.Field6Label;
         Buffer.Text = model.Field6Value;
+        ToolTip.SetTip(Buffer, Buffer.Text);
         ConnectionLabel.Text = model.StatusLabel;
         ConnectionStatus.Text = model.StatusValue;
+        ToolTip.SetTip(ConnectionStatus, ConnectionStatus.Text);
     }
 }

@@ -46,21 +46,21 @@ internal static class NorCartridgeHints
     private static Dictionary<string, HintEntry> LoadEmbeddedHints()
     {
         using var stream = typeof(NorCartridgeHints).Assembly.GetManifestResourceStream(HintsResourceName)
-            ?? throw new InvalidOperationException($"缺少嵌入 NOR 兼容提示资源：{HintsResourceName}");
+            ?? throw new InvalidOperationException($"Missing embedded NOR compatibility hints resource: {HintsResourceName}");
         var doc = JsonSerializer.Deserialize<HintsDocument>(stream, JsonOptions)
-            ?? throw new InvalidOperationException("NOR 兼容提示 JSON 反序列化结果为空。");
+            ?? throw new InvalidOperationException("NOR compatibility hints JSON deserialized to null.");
         if (doc.SchemaVersion != SupportedSchemaVersion)
-            throw new InvalidOperationException($"不支持的 NOR 兼容提示 schemaVersion：{doc.SchemaVersion}");
+            throw new InvalidOperationException($"Unsupported NOR compatibility hints schemaVersion: {doc.SchemaVersion}");
 
         var map = new Dictionary<string, HintEntry>(doc.Hints.Count, StringComparer.Ordinal);
         foreach (var dto in doc.Hints)
         {
             if (string.IsNullOrWhiteSpace(dto.NorId))
-                throw new InvalidOperationException("NOR 兼容提示存在空的 norId。");
+                throw new InvalidOperationException("NOR compatibility hints contain an empty norId.");
             if (!NorChipCatalog.ContainsId(dto.NorId))
-                throw new InvalidOperationException($"NOR 兼容提示引用了不存在的 norId：{dto.NorId}");
+                throw new InvalidOperationException($"NOR compatibility hints reference unknown norId: {dto.NorId}");
             if (!map.TryAdd(dto.NorId, new HintEntry(dto.NorId, dto.GbaCategory, dto.Is01G, dto.GbcSectorLayout)))
-                throw new InvalidOperationException($"NOR 兼容提示 norId 重复：{dto.NorId}");
+                throw new InvalidOperationException($"Duplicate NOR compatibility hints norId: {dto.NorId}");
         }
         return map;
     }

@@ -17,14 +17,22 @@ public partial class Form1
         catch (InvalidDataException exception)
         {
             throw new InvalidDataException(exception.Message == "RTC_ROM_SIZE"
-                ? RtcText("size_error", "RTC模式只允许一个32K～2M的GB/GBC游戏；文件大小和头部声明的寻址大小均不能超过2M。", "RTC mode accepts one 32 KiB–2 MiB GB/GBC game. Neither the file nor its declared addressable size may exceed 2 MiB.")
+                ? RtcText("size_error", "RTC模式只允许一个32K～4M的GB/GBC游戏（标准MBC3最大2M，MBC30最大4M）；文件大小和头部声明的寻址大小均不能超过4M。", "RTC mode accepts one 32 KiB–4 MiB GB/GBC game (standard MBC3 up to 2 MiB, MBC30 up to 4 MiB). Neither the file nor its declared addressable size may exceed 4 MiB.")
                 : RtcText("header_error", "未找到有效GB/GBC头部，请检查ROM文件。", "The GB/GBC ROM header is invalid; check the ROM file."));
         }
     }
 
-    private string RtcHeaderNotice(GbcRtcRomInspection inspection) => inspection.HasMbc3Rtc
-        ? RtcText("detected", "头部已识别为MBC3 RTC游戏", "Header identifies an MBC3 RTC game") + $" (0x{inspection.CartridgeType:X2})"
-        : RtcText("not_rtc", "提示：头部未标记当前卡型使用的MBC3 RTC（0x0F/0x10），请确认所选游戏；仍可继续导出或烧录。", "Warning: the header does not identify MBC3 RTC (0x0F/0x10) for this cartridge profile. Check the game; export/programming remain available.") + $" (0x{inspection.CartridgeType:X2})";
+    private string RtcHeaderNotice(GbcRtcRomInspection inspection)
+    {
+        if (inspection.HasMbc3Rtc)
+        {
+            string label = inspection.IsMbc30
+                ? RtcText("detected_mbc30", "头部已识别为MBC30 RTC游戏（支持4M ROM / 64K SRAM）", "Header identifies an MBC30 RTC game (up to 4 MiB ROM / 64 KiB SRAM)")
+                : RtcText("detected", "头部已识别为MBC3 RTC游戏", "Header identifies an MBC3 RTC game");
+            return label + $" (0x{inspection.CartridgeType:X2})";
+        }
+        return RtcText("not_rtc", "提示：头部未标记当前卡型使用的MBC3 RTC（0x0F/0x10），请确认所选游戏；仍可继续导出或烧录。", "Warning: the header does not identify MBC3 RTC (0x0F/0x10) for this cartridge profile. Check the game; export/programming remain available.") + $" (0x{inspection.CartridgeType:X2})";
+    }
     private bool IsGbcImageWorkspaceActive => gbcImageWorkspace is not null && workspaceLayout.Controls.Contains(gbcImageWorkspace);
 
     private void ApplyGbcProfileWorkspace()
@@ -67,7 +75,7 @@ public partial class Form1
     private void RefreshGbcImageDetails()
     {
         if (gbcImageDetails is null) return;
-        string note = RtcText("single_notice", "RTC单游戏：最多2M，检查GB/GBC头部及RTC类型；不添加合卡菜单。", "RTC single game: maximum 2 MiB; checks the GB/GBC header and RTC type. No multicart menu is added.");
+        string note = RtcText("single_notice", "RTC单游戏：最多4M（MBC3≤2M / MBC30≤4M），检查GB/GBC头部及RTC类型；不添加合卡菜单。", "RTC single game: maximum 4 MiB (MBC3≤2 MiB / MBC30≤4 MiB); checks the GB/GBC header and RTC type. No multicart menu is added.");
         gbcImageDetails.Text = GetBurnProfileModeDisplayName(GetSelectedBurnProfileMode()) + Environment.NewLine + Environment.NewLine + note + Environment.NewLine + Environment.NewLine +
             (gbcImageData is null ? T("gbc_profile", "add_image", "Import one ROM / BIN") : gbcImageName + " · " + FormatMiBSize(gbcImageData.Length)) + Environment.NewLine +
             RtcText("physical_capacity", "NOR容量", "NOR capacity") + ": " + FormatMiBSize(SelectedGbcImageCapacity());
@@ -86,7 +94,7 @@ public partial class Form1
                 gbcImageDetails.ForeColor = Color.Firebrick;
             }
         }
-        groupBoxList.Text = GetBurnProfileModeDisplayName(GetSelectedBurnProfileMode()) + " · " + RtcText("single_title", "单游戏 ≤2M", "Single game ≤2 MiB");
+        groupBoxList.Text = GetBurnProfileModeDisplayName(GetSelectedBurnProfileMode()) + " · " + RtcText("single_title", "单游戏 ≤4M", "Single game ≤4 MiB");
     }
 
     private async Task SelectGbcImageFileAsync()
@@ -102,7 +110,7 @@ public partial class Form1
         string[] files = paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         if (files.Length != 1) throw new InvalidDataException(RtcText("one_game", "RTC模式每次只允许导入一个游戏ROM。", "RTC mode accepts exactly one game ROM."));
         long length = new FileInfo(files[0]).Length;
-        if (length < 0x8000 || length > GbcRtcRomValidator.MaximumGameBytes) throw new InvalidDataException(RtcText("size_error", "RTC游戏必须为32K～2M，不能导入整卡合卡镜像。", "RTC games must be 32 KiB–2 MiB; complete multicart images cannot be imported."));
+        if (length < 0x8000 || length > GbcRtcRomValidator.MaximumGameBytes) throw new InvalidDataException(RtcText("size_error", "RTC游戏必须为32K～4M，不能导入整卡合卡镜像。", "RTC games must be 32 KiB–4 MiB; complete multicart images cannot be imported."));
         SetBusy(true, RtcText("reading", "正在检查RTC游戏ROM…", "Checking RTC game ROM…"));
         try
         {
@@ -120,7 +128,7 @@ public partial class Form1
         }
         finally
         {
-            void CompleteImport() => SetBusy(false, RtcText("ready", "RTC单游戏：最大2M", "RTC single game: maximum 2 MiB"));
+            void CompleteImport() => SetBusy(false, RtcText("ready", "RTC单游戏：最大4M", "RTC single game: maximum 4 MiB"));
             if (InvokeRequired) Invoke(new Action(CompleteImport));
             else CompleteImport();
         }
@@ -180,7 +188,7 @@ public partial class Form1
         activeBurnCancellation = cancellation;
         isBurnCancellationRequested = false;
         SetBusy(true, T("gbc_profile", "writing", "Erasing and writing the complete image..."));
-        try { await Task.Run(() => WriteGbcImageOnDevice(port, scan, image, cancellation.Token)); }
+        try { await Task.Run(() => WriteGbcImageOnDevice(port, scan, image, cancellation.Token, isRtcSingleGame: true, sourceRomBytes: gbcImageData.Length)); }
         finally
         {
             activeBurnCancellation = null;

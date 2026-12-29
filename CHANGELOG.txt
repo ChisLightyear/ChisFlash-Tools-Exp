@@ -1,4 +1,28 @@
-﻿2.046 r51 - 2026-12-28
+﻿2.046 r52 - 2026-12-29
+
+- Added a 3-layer modular NOR write engine (`NorWritePlan`, `INorFlashBackend`, `NorFlashWriteEngine`) and dual Bacon CH347 SPI programmer support (ChisBread mainline and Beggar Bacon) on both desktop (`CH347DLLA64.DLL` on `win-x64`) and Android USB OTG (`AndroidUsbCh347Manager`).
+- Added modular, on-demand libretro emulator core preview (`Portable/Preview`, `EmulatorPreviewDialog`, and Android `MainView.Preview`) with audio playback, pause/resume static-live switching without restarting the core, live menu switching, cover updates, and Set as Cover from the current frame. Emulator cores are not bundled and are downloaded only on request (falling back to Skia static preview when missing).
+- Added full SuperChis 128 MiB management (firmware block 0 update/export, zero-erase append TOC directory management, 128/64/32 KiB FRAM export, and burn preflight safeguards), expanded GBC MBC30 RTC single-game support up to 4 MiB, and fixed post-burn automatic rescan leaving GBC RTC workspaces in a pending state.
+- Fixed multiple user-reported bugs and UI gaps:
+  - Restored full 128 KiB automatic save export for ChisFlash 1.1 cartridges (fixing the 64 KiB truncation regression on Pokémon Emerald Seaglass / FLASH 1M saves).
+  - Fixed multi-file drag-and-drop ordering, restored separator dividers in the cartridge profile dropdown and Resources menu, added cover CSV missing-column protection with opt-in standard CSV creation (never modifying user CSVs silently), and hardened Android USB permission tracking and SAF in-place writes.
+  - Added live official GBA gyro/tilt monitoring (with zero-point calibration, 120 ms rumble pulse, and cartridge removal detection) and a compact About & Acknowledgements dialog with clickable project links (`LICENSES/NOTICE.txt` bundled across desktop and Android).
+- Completed repository-wide bilingual localization cleanup: expanded `zh_CN.ini` and `en_US.ini` symmetrically to 2,815 keys (zero duplicates, zero missing keys, zero placeholder mismatches, zero CJK in `en_US.ini`), removed hardcoded Chinese strings and Chinese fallbacks across desktop, Android, shared core, and `GbaMultiMenuBuilder` modules, and added permanent automated checks (`LocalizationChecks`). Kept GBA NS/NS Lite unset menu language initialized from client UI language while preserving existing `SettingsMagic = 0x53` cart settings.
+
+The desktop client passed 1,919 offline checks (`ChisFlash.DesktopChecks`) and real-hardware verification on GBA 1.0V, GBA 1.1V RTC, official GBA gyro, SuperChis 128 MiB, 1.0G `CHM1` fragment-managed multicart, and GBC 32 MiB `MBCX · RTC` (including full 4 MiB MBC30 flash/readback and original *Pokémon Yellow* restore). Android Release built with 0 warnings / 0 errors and is signed with the existing release key (on-device Android OTG and Raspberry Pi OS verification pending).
+
+- 新增三层模块化 NOR 写入引擎（`NorWritePlan`、`INorFlashBackend`、`NorFlashWriteEngine`）与双版本 Bacon CH347 SPI 烧录器适配（ChisBread 主线与叫花培根），覆盖桌面端（`win-x64` 附带 `CH347DLLA64.DLL`）与 Android USB OTG（`AndroidUsbCh347Manager`）。
+- 新增积木化按需下载 libretro 模拟器核心预览（`Portable/Preview`、`EmulatorPreviewDialog` 及 Android `MainView.Preview`），支持音频输出、静态/动态暂停切换（不重启核心）、实时换菜单、更新封面及将当前画面设为封面；默认不打包核心，未下载时自动降级为 Skia 静态预览。
+- 新增 SuperChis 128 MiB 全功能管理（块 0 固件更新/导出、零擦除追加目录管理、128/64/32 KiB FRAM 导出及烧录预检保护），放宽 GBC MBC30 RTC 单游戏上限至 4 MiB，并修复 GBC RTC 烧录后自动重扫仍卡在「待写入」状态的问题。
+- 修复多项用户反馈问题并完善界面细节：
+  - 修复 ChisFlash 1.1 默认「自动」导出存档被截断为 64 KiB 的回退问题，恢复完整 128 KiB 导出（兼容《宝可梦 翡翠海玻璃》等 FLASH 1M 存档）。
+  - 修复多文件拖拽顺序乱序、恢复烧录卡下拉框与「资源」菜单分组分隔线、补充自定义封面 CSV 缺列保护与询问后新建标准模板（不擅自修改用户原文件），并加固 Android USB 权限并发追踪与 SAF 原地写入。
+  - 新增正版 GBA 陀螺仪实时监控（含零点校准、120 ms 震动点动与拔卡检测）及可点击链接的「关于与致谢」弹窗（双端交付包补齐 `LICENSES/NOTICE.txt`）。
+- 完成全仓多国语言清理与补全：`zh_CN.ini` / `en_US.ini` 对称扩展至 2,815 个键（0 重复、0 缺键、0 占位符冲突、`en_US.ini` 0 中文残留），清空桌面、安卓、共享核心与 `GbaMultiMenuBuilder` 的残留硬编码中文与中文 fallback，并新增自动化守护测试（`LocalizationChecks`）。GBA NS/NS Lite 菜单未设置时维持跟随客户端 UI 语言，原卡已有 `SettingsMagic = 0x53` 设置保持不变。
+
+桌面版通过 1,919 项离线检查（`ChisFlash.DesktopChecks`），并完成 GBA 1.0V、GBA 1.1V RTC、正版陀螺仪、SuperChis 128 MiB、1.0G `CHM1` 碎片管理及 GBC 32 MiB `MBCX · RTC`（含 4 MiB MBC30 全量烧录回读与原卡《宝可梦 黄》无损还原）实卡验证；Android Release 构建 0 警告 0 错误并沿用正式签名密钥（Android OTG 真机与树莓派仍待实测）。
+
+2.046 r51 - 2026-12-28
 
 - Added generic GBA FLASH 1M-to-SRAM save patching (`GbaGenericFlashSramPatchService`) via static Thumb/JEDEC flow analysis instead of hardcoded game lists, enabling homebrew/hack ROMs such as Diablo to save reliably; fixed control-flow dominance checks so blank-cart and empty-save paths never corrupt Bank 1 or write to invalid addresses.
 - Introduced a unified `TransferMetricsTracker` state machine separating protocol bytes, phase progress bytes, image coverage, and actual NOR programmed bytes (excluding skipped `0xFF` sectors). Restored detailed per-sector erase/program logs, fixed post-burn auto-rescan overwriting the erase/write speed summary, and corrected bottom-bar throughput calculations.

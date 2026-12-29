@@ -4,52 +4,52 @@ ChisFlash Water manages games, menus and saves on ChisFlash cartridges. Chis Mul
 
 ## Download
 
-**[Download ChisFlash Water Client 2.046 r51 for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r51/ChisFlash-Water-2.046-r51-Beta-win-x64.zip)**
+**[Download ChisFlash Water Client 2.046 r52 for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r52/ChisFlash-Water-2.046-r52-Beta-win-x64.zip)**
 
-**Android** · [ARM64 APK](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r51/ChisFlash-Water-2.046-r51-Beta-android-arm64.apk)
+**Android** · [ARM64 APK](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r52/ChisFlash-Water-2.046-r52-Beta-android-arm64.apk)
 
-**Windows** · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r51/ChisFlash-Water-2.046-r51-Beta-win-arm64.zip)
+**Windows** · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r52/ChisFlash-Water-2.046-r52-Beta-win-arm64.zip)
 
-**Linux** · [x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r51/ChisFlash-Water-2.046-r51-Beta-linux-x64.tar.gz) · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r51/ChisFlash-Water-2.046-r51-Beta-linux-arm64.tar.gz) · [ARM32 (ARMv7)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r51/ChisFlash-Water-2.046-r51-Beta-linux-arm.tar.gz)
+**Linux** · [x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r52/ChisFlash-Water-2.046-r52-Beta-linux-x64.tar.gz) · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r52/ChisFlash-Water-2.046-r52-Beta-linux-arm64.tar.gz) · [ARM32 (ARMv7)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r52/ChisFlash-Water-2.046-r52-Beta-linux-arm.tar.gz)
 
-**macOS** · [Intel](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r51/ChisFlash-Water-2.046-r51-Beta-osx-x64.tar.gz) · [Apple silicon](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r51/ChisFlash-Water-2.046-r51-Beta-osx-arm64.tar.gz)
+**macOS** · [Intel](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r52/ChisFlash-Water-2.046-r52-Beta-osx-x64.tar.gz) · [Apple silicon](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r52/ChisFlash-Water-2.046-r52-Beta-osx-arm64.tar.gz)
 
-[Release notes for r51](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r51) · [Previous release (r50)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r50) · [Android r49](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r49) · [Changelog](CHANGELOG.txt)
+[Release notes for r52](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r52) · [Previous release (r51)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r51) · [r50](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r50) · [Changelog](CHANGELOG.txt)
 
 [Download the English GBA game index (CSV)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/raw/refs/heads/main/docs/gba-game-index.csv) — look up games by four-character code, title and version.
 
 ## Latest update
 
-**Water Client 2.046 r51 · December 28, 2026**
+**Water Client 2.046 r52 · December 29, 2026**
 
-- **Generic GBA FLASH 1M → SRAM save patching**:
-  - Added static Thumb/JEDEC control-flow analysis (`GbaGenericFlashSramPatchService`) to patch homebrew/hack FLASH 1M ROMs (such as *Diablo*) without relying on hardcoded game lists, with dominance-checked bank-switch rewrites preventing blank-cart/empty-save corruption.
-- **Unified transfer metrics, logs & real-cartridge fixes**:
-  - Extracted `TransferMetricsTracker` to separate protocol bytes, phase progress bytes, image range, and actual NOR programmed bytes (excluding skipped `0xFF` sectors); restored per-sector erase/write logs and fixed post-burn rescan overwriting erase/write speed summaries.
-  - Enabled direct linear GBA addressing for 32 MiB single, 1.0V, and official GBA carts; restored Bank 0 after 128 KiB flashcart FLASH save transfers; fixed progress stalls on `CHM1`/multicart ROM exports, single-sector writes, `clear-head`, and menu archive save transfers.
-- **Android progress & wake-lock polish**:
-  - Added percentage and adaptive byte units (`B` / `KiB` / `MiB`) to the progress banner; extended foreground keep-alive through 1.2L haptic sync, post-burn rescan, and large ROM exports; added explicit rescanning state; and reset timers after confirmation/size dialogs and cache copies.
-- **All-platform auto-update & dynamic menu sync retained (r48–r50)**:
-  - All 8 platforms keep startup dynamic GBA menu catalog sync (`ChisFlash-Multicart-Menus`), English-default bundled NS menus with KUMA language preservation, Android native USB MTP, and in-place auto-updates.
+- **3-layer modular NOR write engine & dual Bacon CH347 support**:
+  - Separated planning, hardware backend, and execution (`NorWritePlan`, `INorFlashBackend`, `NorFlashWriteEngine`), and added support for both ChisBread mainline Bacon and Beggar Bacon CH347 SPI programmers on desktop (`win-x64` ships `CH347DLLA64.DLL`) and Android USB OTG.
+- **Modular on-demand libretro emulator preview**:
+  - Preview multicart menus and single ROMs with optional libretro cores (`mGBA` / `SameBoy`), including audio playback, pause/resume static-live switching without restarting the core, live menu switching, cover updates, and **Set as Cover** from the current frame. Cores are **not bundled** and are downloaded only on demand (falling back to Skia static preview when missing).
+- **SuperChis 128 MiB management & 4 MiB MBC30 RTC**:
+  - Full SuperChis block 0 firmware update/export, zero-erase append TOC directory management, 128/64/32 KiB FRAM export, and burn preflight safeguards; expanded GBC MBC30 RTC single-game support to 4 MiB; fixed post-burn rescan leaving GBC RTC workspaces pending.
+- **Bug fixes, peripherals & full i18n cleanup**:
+  - Restored full 128 KiB automatic save export on ChisFlash 1.1 cartridges, fixed multi-file drag-and-drop sorting, restored cartridge dropdown & Resources menu dividers, added cover CSV missing-column protection with opt-in creation, added live official GBA gyro monitoring/calibration/rumble pulse & cart removal detection, and added an **About & Acknowledgements** dialog (`LICENSES/NOTICE.txt` bundled).
+  - Symmetrically expanded `zh_CN.ini` / `en_US.ini` to **2,815 keys** (zero duplicates, zero missing keys, zero CJK in `en_US.ini`), cleaned hardcoded Chinese strings/fallbacks across desktop, Android, shared core, and `GbaMultiMenuBuilder`, and added automated `LocalizationChecks`.
 
-The desktop client passed **1,228 offline checks** and real-hardware regression tests on GBA 32 MiB single (`MX29GL256E/F`), GBC 32 MiB `MBCX · RTC`, GBA 32 MiB `S29GL256S` 1.0V virtual 128 KiB FLASH, and 128 MiB `S29GL01GS` `CHM1` fragment-managed multicart cartridges. Android Release built with 0 warnings / 0 errors (on-device Android OTG and Raspberry Pi OS verification pending).
+The desktop client passed **1,919 offline checks** (`ChisFlash.DesktopChecks`) and real-hardware verification on GBA 1.0V, GBA 1.1V RTC, official GBA gyro, SuperChis 128 MiB, 1.0G `CHM1` fragment-managed multicart, and GBC 32 MiB `MBCX · RTC` (including full 4 MiB MBC30 flash/readback and original *Pokémon Yellow* restore). Android Release built with 0 warnings / 0 errors and is signed with the existing release key (on-device Android OTG and Raspberry Pi OS verification pending).
 
 Download the package for your system and extract the entire folder. On Windows, run `ChisFlash.Desktop.exe`. On Linux, run `./ChisFlash.Desktop`. On macOS, open `ChisFlash Water.app` (unsigned / not notarized). On Android, install the `.apk` (Android 8.0+ / API 26+, ARM64).
 
 <details>
 <summary>中文</summary>
 
-- **通用 GBA FLASH 1M → SRAM 存档补丁升级**：
-  - 新增基于静态 Thumb/JEDEC 控制流分析的通用补丁引擎（`GbaGenericFlashSramPatchService`），无需硬编码游戏库即可泛用支持 `Diablo` 等自制/改版 ROM；补齐切页改写支配性检查，消除空卡/无存档路径误写 Bank 1 或非法地址的问题。
-- **统一传输统计、烧录日志与实卡专项修复**：
-  - 抽取 `TransferMetricsTracker` 状态机，严格区分协议字节、阶段逻辑字节、镜像范围与实际写入 NOR 字节（不含跳空 `0xFF`）；补齐分段擦除/写入日志，修复烧录后自动重扫顶掉速率汇总与底部速率口径误差。
-  - 32 MiB 单卡 / 1.0V / 正版 GBA 启用直连线性寻址；烧录卡 128 KiB FLASH 存档读写结束自动切回 Bank 0；修复 `CHM1`/合卡分桶导出、单扇区/存档槽写入、`clear-head` 卡 `0%` 跳 `100%`（或台阶跳 `50%`），并补齐菜单存档槽导出与芯片 SRAM 读写的完整进度生命周期。
-- **Android 端进度与防息屏体验优化**：
-  - 进度详情栏补齐百分比数字与自适应字节单位（`B` / `KiB` / `MiB`）；前台防息屏保活完整覆盖烧录、1.2L 震动库同步、自动重扫及大 ROM 导出；重扫期间显式切为「正在重扫」；修正弹窗选长度/确认与缓存复制后的计时起点。
-- **完整保留 r48–r50 全部既有功能**：
-  - 全 8 平台继续保留动态在线 GBA 菜单同步（`ChisFlash-Multicart-Menus`）、随包英文默认 NS 菜单与 KUMA 语言保留、Android 原生 USB MTP 与应用内原地自动更新。
+- **三层模块化 NOR 写入引擎与双版本 Bacon CH347 支持**：
+  - 拆分规划、硬件后端与执行层（`NorWritePlan`、`INorFlashBackend`、`NorFlashWriteEngine`），桌面端（`win-x64` 附带 `CH347DLLA64.DLL`）与 Android USB OTG 均已支持 ChisBread 主线 Bacon 与叫花培根两类 CH347 SPI 烧录器。
+- **积木化按需下载 libretro 模拟器核心预览**：
+  - 支持在烧录前预览合卡菜单与单游戏 ROM，内置音频输出、静态/动态暂停切换（不重启核心）、实时换菜单、更新封面与「当前帧设为封面」；默认**不打包核心**，首次点击按需下载，未下载时自动降级为 Skia 静态预览。
+- **SuperChis 128 MiB 全管理与 4 MiB MBC30 RTC**：
+  - 支持块 0 固件更新/导出、零擦除追加目录管理、128/64/32 KiB FRAM 导出及烧录预检保护；放宽 GBC MBC30 RTC 单游戏上限至 4 MiB；修复 GBC RTC 烧录后自动重扫残留「待写入」状态的问题。
+- **反馈问题修复、外设增强与全仓双语清零**：
+  - 修复 ChisFlash 1.1 默认「自动」导出存档被截断为 64 KiB 的回归（恢复完整 128 KiB）、多文件拖拽排序、烧录卡下拉与「资源」菜单分组分隔线、封面 CSV 缺列保护与询问后新建标准模板；新增正版 GBA 陀螺仪实时监控/零点校准/震动点动、拔卡检测与「关于与致谢」弹窗（交付包附带 `LICENSES/NOTICE.txt`）。
+  - `zh_CN.ini` / `en_US.ini` 对称补全至 **2,815 个键**（0 重复、0 缺键、`en_US.ini` 0 中文残留），清空桌面、安卓、共享核心与 `GbaMultiMenuBuilder` 的残留硬编码中文与中文 fallback，并加入 `LocalizationChecks` 自动检查。
 
-桌面版通过 **1,228 项离线检查**，并在实机完成 GBA 32 MiB 单卡（`MX29GL256E/F`）、GBC 32 MiB `MBCX · RTC` 单卡、GBA 32 MiB `S29GL256S` 1.0V 虚拟 128 KiB FLASH 卡与 128 MiB `S29GL01GS` `CHM1` 碎片管理合卡的全链路回归测试；Android Release 构建 0 警告 0 错误（Android OTG 真机与树莓派仍待实测）。
+桌面版通过 **1,919 项离线检查**（`ChisFlash.DesktopChecks`），并完成 GBA 1.0V、GBA 1.1V RTC、正版陀螺仪、SuperChis 128 MiB、1.0G `CHM1` 碎片管理及 GBC 32 MiB `MBCX · RTC`（含 4 MiB MBC30 全量烧录回读与原卡《宝可梦 黄》无损还原）实卡验证；Android Release 构建 0 警告 0 错误并沿用正式签名密钥（Android OTG 真机与树莓派仍待实测）。
 
 请按系统选择对应安装包。Windows 运行 `ChisFlash.Desktop.exe`，Linux 运行 `./ChisFlash.Desktop`，macOS 打开 `ChisFlash Water.app`（未签名/公证），Android 侧载安装 `.apk`（Android 8.0+ / API 26+，ARM64）。
 
@@ -57,6 +57,8 @@ Download the package for your system and extract the entire folder. On Windows, 
 
 <details>
 <summary>Previous versions / 历史版本</summary>
+
+- [v2.046-r51](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r51)
 
 - [v2.046-r50](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r50)
 - [v2.046-r49 (Android)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r49)
@@ -95,7 +97,8 @@ Download the package for your system and extract the entire folder. On Windows, 
 
 - **Online cover art**: [libretro-thumbnails (`Nintendo_-_Game_Boy_Advance`)](https://github.com/libretro-thumbnails/Nintendo_-_Game_Boy_Advance) and the official mirror ([thumbnails.libretro.com](https://thumbnails.libretro.com/)), delivered via [jsDelivr](https://www.jsdelivr.com/). Cover images are not bundled with the app; they are fetched on demand into your local cache and online lookup can be disabled at any time. All artwork rights belong to their respective copyright holders.
 - **GBA multicart menus & embedded font**: Lesserkuma / ZainDORp / orzgithub projects ([GPL v3](LICENSES/GBA-menu-GPL-3.0.txt)), and the embedded **Fusion Pixel** font by TakWolf ([SIL OFL 1.1](LICENSES/Fusion-Pixel-OFL-1.1.txt)).
-- **Cartridge & programmer protocols**: [FlashGBX](https://github.com/lesserkuma/FlashGBX) by Lesserkuma (official GBA/GBC cartridge handling, GBxCart RW / GBFlash protocol and Pocket Camera references), [GB-Link Cart Doctor](https://github.com/GB-Link/gb-cart-doctor-web) (based on FIX94, Lorenzooone, Chishm and Dark Fader; [GB-Link-NOTICE.txt](ChisFlashWaterClient/Assets/GB-Link-NOTICE.txt)), and [pret/pokeemerald](https://github.com/pret/pokeemerald) (Gen 3 save RTC offset layout reference).
+- **Optional preview cores**: [libretro](https://www.libretro.com/) cores including [mGBA](https://mgba.io/) and [SameBoy](https://sameboy.github.io/). Cores are **not bundled** with the client and are downloaded on demand only when launching emulator preview.
+- **Cartridge & programmer protocols**: [ChisFlash & Bacon](https://github.com/ChisBread), [beggar_socket](https://github.com/julpage/beggar_socket), [FlashGBX](https://github.com/lesserkuma/FlashGBX) by Lesserkuma (official GBA/GBC cartridge handling, GBxCart RW / GBFlash protocol and Pocket Camera references), [GB-Link Cart Doctor](https://github.com/GB-Link/gb-cart-doctor-web) (based on FIX94, Lorenzooone, Chishm and Dark Fader; [GB-Link-NOTICE.txt](ChisFlashWaterClient/Assets/GB-Link-NOTICE.txt)), and [pret/pokeemerald](https://github.com/pret/pokeemerald) (Gen 3 save RTC offset layout reference).
 - **NES header database**: `MesenNesDB` from [Mesen2](https://github.com/SourMesen/Mesen2) (based on NES 2.0 header DB / NesCartDB / Nestopia; [Mesen-LICENSE](GbaMultiMenuBuilder/Fc/Mesen-LICENSE)).
 - **Cross-platform frameworks & libraries**: [.NET 9](https://github.com/dotnet/runtime), [Avalonia UI](https://github.com/AvaloniaUI/Avalonia) (with Inter font), [SkiaSharp](https://github.com/mono/SkiaSharp) and HarfBuzzSharp.
 
@@ -106,7 +109,8 @@ See [LICENSES/README.md](LICENSES/README.md) and [LICENSES/NOTICE.txt](LICENSES/
 
 - **在线封面库**：[libretro-thumbnails（`Nintendo_-_Game_Boy_Advance`）](https://github.com/libretro-thumbnails/Nintendo_-_Game_Boy_Advance) 及官方镜像（[thumbnails.libretro.com](https://thumbnails.libretro.com/)），并由 [jsDelivr](https://www.jsdelivr.com/) 提供公共 CDN 加速分发服务。客户端安装包不内置封面图片，仅在用户需要时按需拉取到本地缓存，并可随时切换为「仅本地」关闭在线拉取。所有封面图片的版权归原版权方所有。
 - **GBA 合卡菜单与内置字体**：Lesserkuma / ZainDORp / orzgithub 相关开源项目（[GPL v3](LICENSES/GBA-menu-GPL-3.0.txt)），以及 TakWolf 提供的 **Fusion Pixel（缝合像素字体）**（[SIL OFL 1.1](LICENSES/Fusion-Pixel-OFL-1.1.txt)）。
-- **卡带与烧录器协议参考**：Lesserkuma 的 [FlashGBX](https://github.com/lesserkuma/FlashGBX)（正版 GBA/GBC 卡带读写、GBxCart RW / GBFlash 协议与口袋相机参考）、[GB-Link Cart Doctor](https://github.com/GB-Link/gb-cart-doctor-web)（基于 FIX94、Lorenzooone、Chishm 与 Dark Fader；[GB-Link-NOTICE.txt](ChisFlashWaterClient/Assets/GB-Link-NOTICE.txt)）以及 [pret/pokeemerald](https://github.com/pret/pokeemerald)（Gen 3 存档 RTC 偏置结构参考）。
+- **可选预览核心**：[libretro](https://www.libretro.com/) 核心，包括 [mGBA](https://mgba.io/) 与 [SameBoy](https://sameboy.github.io/)。客户端**不内置**任何模拟器核心，仅在用户启动模拟器预览时按需下载。
+- **卡带与烧录器协议参考**：[ChisFlash & Bacon](https://github.com/ChisBread)、[beggar_socket](https://github.com/julpage/beggar_socket)、Lesserkuma 的 [FlashGBX](https://github.com/lesserkuma/FlashGBX)（正版 GBA/GBC 卡带读写、GBxCart RW / GBFlash 协议与口袋相机参考）、[GB-Link Cart Doctor](https://github.com/GB-Link/gb-cart-doctor-web)（基于 FIX94、Lorenzooone、Chishm 与 Dark Fader；[GB-Link-NOTICE.txt](ChisFlashWaterClient/Assets/GB-Link-NOTICE.txt)）以及 [pret/pokeemerald](https://github.com/pret/pokeemerald)（Gen 3 存档 RTC 偏置结构参考）。
 - **NES 头数据库**：[Mesen2](https://github.com/SourMesen/Mesen2) 的 `MesenNesDB`（基于 NES 2.0 header DB / NesCartDB / Nestopia；[Mesen-LICENSE](GbaMultiMenuBuilder/Fc/Mesen-LICENSE)）。
 - **跨平台框架与基础库**：[.NET 9](https://github.com/dotnet/runtime)、[Avalonia UI](https://github.com/AvaloniaUI/Avalonia)（含 Inter 字体）、[SkiaSharp](https://github.com/mono/SkiaSharp) 与 HarfBuzzSharp。
 

@@ -15,7 +15,7 @@ public static class WaterLinkLayout
     {
         int buckets = capacityBytes / BucketBytes;
         if (capacityBytes % BucketBytes != 0 || buckets < 32 || buckets > MaxBuckets || maps.Count > 512)
-            throw new InvalidDataException("水线映射容量或目录项数量超限。");
+            throw new InvalidDataException("WaterLink mapping capacity or entry count exceeds limit.");
         byte[] sector = Enumerable.Repeat((byte)255, SectorBytes).ToArray();
         int recordOffset = 32 + buckets * 2;
         ushort[] owners = Enumerable.Repeat((ushort)0xFFFF, buckets).ToArray();
@@ -24,14 +24,14 @@ public static class WaterLinkLayout
         {
             int[] map = maps[slot];
             if (map.Length < 1 || map.Length > 8 || map.Distinct().Count() != map.Length)
-                throw new InvalidDataException("水线单游戏映射须包含1～8个不同的4 MiB块。");
+                throw new InvalidDataException("WaterLink single-game mapping must contain 1 to 8 distinct 4 MiB blocks.");
             int record = recordOffset + slot * 32;
             sector[record] = (byte)map.Length;
             for (int index = 0; index < map.Length; index++)
             {
                 int bucket = map[index];
                 if (bucket <= 0 || bucket >= buckets || owners[bucket] != 0xFFFF)
-                    throw new InvalidDataException("水线物理块越界或重复分配。");
+                    throw new InvalidDataException("WaterLink physical block is out of range or duplicated.");
                 owners[bucket] = (ushort)slot;
                 sector[record + 1 + index] = (byte)bucket;
             }

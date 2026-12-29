@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RootNamespace>ChisFlash.Preview</RootNamespace>
+    <AssemblyName>ChisFlash.Preview</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ChisFlash.DesktopChecks" />
+  </ItemGroup>
+</Project>

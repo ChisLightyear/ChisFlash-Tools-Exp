@@ -143,7 +143,9 @@ internal static class CartridgeHardwareInfoBuilder
         string capacity = scan?.Geometry.DeviceSizeBytes > 0 ? $"{scan.Geometry.DeviceSizeBytes / 1048576d:0.##} MiB" : "—";
         string sector = scan?.Geometry.SectorSizeBytes > 0 ? $"{scan.Geometry.SectorSizeBytes / 1024d:0.##} KiB" : "—";
         string buffer = scan?.Geometry.BufferWriteBytes > 0 ? $"{scan.Geometry.BufferWriteBytes} B" : "—";
-        string cardMenu = scan?.IsChdrDetected == true ? TClient("chdr_label", "CHDR v2") :
+        string cardMenu = scan?.IsSuperChis == true
+            ? (scan.SuperChisFirmware?.ShortSummary ?? TClient("desk_not_detected", "Not detected"))
+            : scan?.IsChdrDetected == true ? TClient("chdr_label", "CHDR v2") :
             scan is null || scan.IsNorProbeOnly ? "—" : scan.IsFcMbcxContent ? "MIX" :
             scan.HasBeggarMaxDirectoryHeaders ? "MBCX" : scan.IsSimplifiedNsGbaMenuDetected ? "NS Lite" :
             scan.IsUniversalGbaMenuDetected ? (scan.Games.FirstOrDefault(g => g.IsMenu)?.Title?.Trim() is { Length: > 0 } menuHeader &&
@@ -151,7 +153,9 @@ internal static class CartridgeHardwareInfoBuilder
                 !menuHeader.Equals("LK MULTIMENU", StringComparison.OrdinalIgnoreCase)
                 ? menuHeader : "NS")
             : scan.MenuConfig.IsDetected ? "LK" : TClient("desk_not_detected", "Not detected");
-        string cardGames = scan is null || scan.IsNorProbeOnly && !scan.HasGbaHeaderScan ? "—" :
+        string cardGames = scan?.IsSuperChis == true
+            ? $"{scan.SuperChisDirectory?.Games.Count ?? 0} ({scan.SuperChisDirectory?.UsedBlockCount ?? 0}/{SuperChisLayout.GameBlockCount})"
+            : scan is null || scan.IsNorProbeOnly && !scan.HasGbaHeaderScan ? "—" :
             scan.Games.Count(g => !g.IsMenu).ToString();
         string connStatus = !isOnline ? TClient("desk_conn_offline", "Offline") :
             scan is null ? TClient("desk_conn_pending", "Not analyzed") :
@@ -285,12 +289,23 @@ internal static class CartridgeGpioSummaryBuilder
                 CartridgeRumbleKind.Standard => TClient("gpio_rumble_standard", "Rumble"),
                 _ => "GPIO",
             };
-            string sec = bundle.Config is HapticBankV2ConfigStrategy hb
-                ? TfClient("gpio_haptic_slots", "{0}-slot haptics", hb.ExpectedSlotCount)
-                : TClient("gpio_lsm6dsr_sensor", "LSM6DSR sensor");
+            bool isOfficialGyro = bundle.Entry.Id == "gba.official.gyro-rumble";
+            bool isOfficialTilt = bundle.Entry.Id == "gba.official.tilt";
+            string primary = isOfficialGyro
+                ? TClient("gpio_official_gyro", "GPIO Gyro")
+                : isOfficialTilt
+                    ? TClient("gpio_tilt_only", "Tilt Sensor")
+                    : TClient("gpio_z_tilt", "Z-Gyro / Tilt");
+            string sec = isOfficialGyro
+                ? TClient("gpio_piezo_sensor", "Piezo Gyro (GPIO)")
+                : isOfficialTilt
+                    ? TClient("gpio_tilt_sram", "SRAM Tilt (0x8000)")
+                    : bundle.Config is HapticBankV2ConfigStrategy hb
+                        ? TfClient("gpio_haptic_slots", "{0}-slot haptics", hb.ExpectedSlotCount)
+                        : TClient("gpio_lsm6dsr_sensor", "LSM6DSR sensor");
             return new(true, false, false, true, hasRumble,
                 TClient("gpio_gyro", "Gyro") + " · " + rumbleLabel,
-                TClient("gpio_z_tilt", "Z-Gyro / Tilt"), sec,
+                primary, sec,
                 TClient("gpio_click_monitor", "Click to monitor"));
         }
 

@@ -141,6 +141,9 @@ public sealed class BatterylessPatchService
         }
 
         Buffer.BlockCopy(payload.Bytes, 0, working, payloadBase, payload.Bytes.Length);
+        // 原 ROM 尾部可能以 0x00 填充，必须将 payload 后的对齐存档区清为 NOR 擦除态 0xFF，
+        // 避免实机首次启动加载全 0x00 初始存档或上位机误判为“有存档”。
+        Array.Fill(working, (byte)0xFF, payloadBase + payload.Bytes.Length, AlignmentSize);
         WriteUInt32(working, payloadBase + 4, 0);
         if (payload.SupportsFlashProfile)
         {

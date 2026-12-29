@@ -68,8 +68,11 @@ internal static class ProgrammerDiscoveryAndCapabilitiesChecks
 
     private static void CheckCapabilities(Action<bool, string> check)
     {
-        check(All.Count == 12 && All.Distinct().Count() == 12 && Choices.Count == 11 &&
+        check(All.Count == 14 && All.Distinct().Count() == 14 && Choices.Count == 13 &&
             !Choices.Contains(WaterLinkMtp) && All.Contains(WaterLinkMtp), "Module registry");
+        check(Choices.Contains(BeggarBacon) && Choices.Contains(ChisBreadBacon) &&
+            BeggarBacon.ModeSupport == ProgrammerModeSupport.GbaAndGbc &&
+            ChisBreadBacon.ModeSupport == ProgrammerModeSupport.GbaOnly, "Bacon registry");
         check(WaterLinkMtp.UsbProductIdentity == new UsbProgrammerId("CAFE", "4020") &&
             WaterLinkMtp.Protocol == ProgrammerProtocol.Mtp && WaterLinkMtp.Workflow == ProgrammerWorkflow.WaterLink,
             "MTP registration");
@@ -92,6 +95,8 @@ internal static class ProgrammerDiscoveryAndCapabilitiesChecks
         var expected = new Dictionary<ProgrammerModule, ProgrammerCapabilities>
         {
             [Beggar] = chis,
+            [BeggarBacon] = saves,
+            [ChisBreadBacon] = saves with { SupportsGb = false, SupportsGbcMbc7Eeprom = false, SupportsGbcMbc6FlashWrite = false },
             [Carbonate] = chis with { SupportsCameraLiveView = true },
             [CarbonateFlashGbx] = chis with { SupportsGbaEepromWrite = false, SupportsCameraLiveView = true },
             [WaterLink] = chis with { SupportsGb = false, SupportsGbaAtmelFlash = false,

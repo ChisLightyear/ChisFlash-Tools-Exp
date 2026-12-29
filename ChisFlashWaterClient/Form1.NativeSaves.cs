@@ -66,7 +66,15 @@ public partial class Form1
                 ShowSaveFailure(T("error", "save_action_requires_entry", "Please select a valid game entry first."));
                 return null;
             }
-            return ResolveGbaSingleSaveTarget(entry, GetSelectedBurnProfileMode(), appendChipSuffix: true);
+            try
+            {
+                return ResolveGbaSingleSaveTarget(entry, GetSelectedBurnProfileMode(), appendChipSuffix: true);
+            }
+            catch (InvalidOperationException ex)
+            {
+                ShowSaveFailure(ex.Message);
+                return null;
+            }
         }
 
         if (TryResolveSelectedSaveTarget(out var target, out string failure, forImport: importing))
@@ -313,6 +321,11 @@ public partial class Form1
             if (trackProgress) AbortMeasuredProgress();
             throw;
         }
+        finally
+        {
+            try { TrySwitchBeggarMaxRamBank(protocol, 0); } catch { }
+            try { TrySetBeggarMaxRamEnabled(protocol, false); } catch { }
+        }
     }
 
     private byte[] TransferGbaNativeSave(WaterDeviceProtocol protocol, SelectedSaveStorageKind kind, int length, byte[]? importData = null, bool trackProgress = false)
@@ -330,18 +343,51 @@ public partial class Form1
         if (trackProgress)
             BeginMeasuredProgress(progressTitle, data.Length, Math.Max(1, (data.Length + 4095) / 4096));
         bool flashBankSwitched = false;
+        void WaitMs(int ms)
+        {
+            if (protocol.DelayAction is { } customDelay) customDelay(ms);
+            else Thread.Sleep(ms);
+        }
         try
         {
             if (flash && importData is not null)
             {
+                WriteFlashCommand(0xF0);
+                WriteFlashCommand(0xB0);
+                WriteRamByte(0, 0);
                 WriteFlashCommand(0x80);
                 WriteFlashCommand(0x10);
                 byte[] status = new byte[1];
+                var eraseTimer = System.Diagnostics.Stopwatch.StartNew();
                 do
                 {
-                    Thread.Sleep(200);
+                    if (eraseTimer.ElapsedMilliseconds >= 30000)
+                        throw new IOException(T("error", "flash_save_erase_timeout",
+                            "Timed out waiting for save FLASH chip erase. Check the cartridge model and connection."));
+                    WaitMs(200);
                     if (!protocol.TryReadRam(0, status)) throw new IOException(ShellText("读取 FLASH 擦除状态失败。", "Could not read FLASH erase status."));
                 } while (status[0] != 0xFF);
+
+                byte[] eraseProbe = new byte[16];
+                if (!protocol.TryReadRam(0, eraseProbe))
+                    throw new IOException(ShellText("读取 FLASH 擦除状态失败。", "Could not read FLASH erase status."));
+                if (eraseProbe.AsSpan().IndexOfAnyExcept((byte)0xFF) >= 0)
+                    throw new IOException(T("error", "flash_save_erase_verify_failed",
+                        "Save FLASH erase verification failed: memory did not blank to 0xFF. Confirm the cartridge actually uses a FLASH save chip."));
+                if (data.Length > 0x10000)
+                {
+                    WriteFlashCommand(0xB0);
+                    WriteRamByte(0, 1);
+                    flashBankSwitched = true;
+                    if (!protocol.TryReadRam(0, eraseProbe))
+                        throw new IOException(ShellText("读取 FLASH 擦除状态失败。", "Could not read FLASH erase status."));
+                    if (eraseProbe.AsSpan().IndexOfAnyExcept((byte)0xFF) >= 0)
+                        throw new IOException(T("error", "flash_save_erase_verify_failed",
+                            "Save FLASH erase verification failed: memory did not blank to 0xFF. Confirm the cartridge actually uses a FLASH save chip."));
+                    WriteFlashCommand(0xB0);
+                    WriteRamByte(0, 0);
+                    flashBankSwitched = false;
+                }
             }
 
             for (int offset = 0; offset < data.Length; offset += 4096)
@@ -377,6 +423,32 @@ public partial class Form1
                 }
                 if (trackProgress)
                     AdvanceMeasuredProgress(count, 1, progressTitle);
+            }
+            if (flash && importData is not null)
+            {
+                for (int offset = 0; offset < data.Length; offset += 4096)
+                {
+                    uint address = (uint)(offset & 0xFFFF);
+                    if (address == 0)
+                    {
+                        byte bank = (byte)(offset >> 16);
+                        WriteFlashCommand(0xB0);
+                        WriteRamByte(0, bank);
+                        if (bank != 0) flashBankSwitched = true;
+                    }
+                    int count = Math.Min(4096, data.Length - offset);
+                    byte[] verifyChunk = new byte[count];
+                    if (!protocol.TryReadRam(address, verifyChunk))
+                        throw new IOException(ShellText("读取 GBA 存档失败。", "Could not read the GBA save."));
+                    var expectedSpan = data.AsSpan(offset, count);
+                    for (int i = 0; i < count; i++)
+                    {
+                        if (verifyChunk[i] != expectedSpan[i])
+                            throw new IOException(Tf("error", "flash_save_write_verify_failed",
+                                "Save FLASH verification failed at 0x{0:X5} (expected 0x{1:X2}, read 0x{2:X2}).",
+                                offset + i, expectedSpan[i], verifyChunk[i]));
+                    }
+                }
             }
             if (trackProgress)
                 CompleteMeasuredProgress(progressTitle);

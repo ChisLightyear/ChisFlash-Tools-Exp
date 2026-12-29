@@ -1,3 +1,4 @@
+using ClientText = ChisFlashWaterClient.Services.LocalizedText;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
@@ -142,9 +143,9 @@ internal sealed class VfhramDirectory
         int slot = replacementSlot >= 0 ? replacementSlot : Array.FindIndex(records, item => item is null);
         if (rom.Length < 32768 || rom.Length > 8388608 || slot < 0 ||
             replacementSlot >= 0 && records[slot] is null)
-            throw new InvalidOperationException("VFHRAM 只接受 32 KiB 至 8 MiB 的游戏，目录最多 64 项。");
+            throw new InvalidOperationException(ClientText.T("error", "vfhram_game_size_or_count_invalid", "VFHRAM accepts games between 32 KiB and 8 MiB, up to 64 directory entries."));
         if (!TryOwners(out var owners) || !original.TryOwners(out var activeOwners))
-            throw new InvalidOperationException("VFHRAM 游戏目录无效。");
+            throw new InvalidOperationException(ClientText.T("error", "vfhram_directory_invalid", "Invalid VFHRAM game directory."));
         int storageClass = rom.Length < 0x100000 ? 0 : 1;
         int unit = Unit(storageClass);
         int length = (LogicalSpan(rom.Length) + unit - 1) / unit;
@@ -152,7 +153,7 @@ internal sealed class VfhramDirectory
         int count = storageClass == 0 ? SmallCount : BigCount;
         int[] free = Enumerable.Range(0, count)
             .Where(i => owners[ownerBase + i] == 0xffff && activeOwners[ownerBase + i] == 0xffff).ToArray();
-        if (free.Length < length) throw new InvalidOperationException("VFHRAM 对应分区没有足够的空闲映射单元。");
+        if (free.Length < length) throw new InvalidOperationException(ClientText.T("error", "vfhram_no_free_units", "Not enough free VFHRAM mapping units in the target region."));
         int[] map = free.Take(length).ToArray();
         for (int i = 0; i <= free.Length - length; i++)
         {
@@ -166,7 +167,7 @@ internal sealed class VfhramDirectory
         var previous = records[slot];
         uint id = previous is not null && (previous[0] == 3 || ConfigKeyMatches(previous, key))
             ? U32(previous.AsSpan(8)) : NextIdentity++;
-        if (id >= 0xfffffffe) throw new InvalidOperationException("VFHRAM 游戏编号用尽。");
+        if (id >= 0xfffffffe) throw new InvalidOperationException(ClientText.T("error", "vfhram_game_id_exhausted", "VFHRAM game IDs exhausted."));
         entry[0] = 1;
         rom.AsSpan(0x147, 3).CopyTo(entry.AsSpan(1));
         W32(entry.AsSpan(4), (uint)rom.Length);
@@ -198,7 +199,7 @@ internal sealed class VfhramDirectory
 
     internal (int Address, byte[] Data) PrepareCommit()
     {
-        if (!TryOwners(out var owners)) throw new InvalidOperationException("VFHRAM 游戏目录无效。");
+        if (!TryOwners(out var owners)) throw new InvalidOperationException(ClientText.T("error", "vfhram_directory_invalid", "Invalid VFHRAM game directory."));
         int next = ActiveCopy == CopyA ? CopyB : CopyA;
         byte[] image = new byte[ImageLength];
         originalHeader?.CopyTo(image, 0);

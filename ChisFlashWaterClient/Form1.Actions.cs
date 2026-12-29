@@ -1016,20 +1016,27 @@ public partial class Form1
     private SelectedSaveTargetInfo ResolveGbaSingleSaveTarget(WaterCartEntry entry, BurnProfileMode mode, bool appendChipSuffix)
     {
         var saveIo = CartridgeModuleResolver.ResolveByLegacyMode(mode.ToString())?.SaveIo;
+        if (mode == BurnProfileMode.GbaSingle || saveIo is null || saveIo.Strategy == CartridgeSaveIoStrategy.Unknown)
+        {
+            throw new InvalidOperationException(T(
+                "error",
+                "gba_single_select_model_for_save",
+                "Cannot determine the save chip type (SRAM / FRAM / FLASH / virtual save) in Generic Single-Game mode. Select the exact cartridge model printed on your board (such as ChisFlash 1.0 / 1.1 / 1.1V / 1.2) before exporting or importing saves."));
+        }
         SelectedSaveStorageKind kind = saveIo switch
         {
             { UsesFlashSaveProtocol: true } => SelectedSaveStorageKind.BeggarFlash,
             { UsesFramSaveProtocol: true } => SelectedSaveStorageKind.BeggarFram,
             _ => SelectedSaveStorageKind.BeggarChipRam,
         };
-        string label = saveIo?.ChipStorageLabel ?? kind switch
+        string label = saveIo.ChipStorageLabel ?? kind switch
         {
             SelectedSaveStorageKind.BeggarFlash => "FLASH",
             SelectedSaveStorageKind.BeggarFram => "FRAM",
             _ => "SRAM",
         };
-        int defaultLength = saveIo?.DefaultSaveLengthBytes ?? (kind == SelectedSaveStorageKind.BeggarFlash ? 0x10000 : 0x8000);
-        int maxLength = saveIo?.MaximumSaveLengthBytes ?? 0x20000;
+        int defaultLength = saveIo.DefaultSaveLengthBytes ?? (kind == SelectedSaveStorageKind.BeggarFlash ? 0x20000 : 0x8000);
+        int maxLength = saveIo.MaximumSaveLengthBytes ?? 0x20000;
         return new SelectedSaveTargetInfo
         {
             Entry = entry,
@@ -1552,16 +1559,22 @@ public partial class Form1
             return [];
         }
 
-        BeginMeasuredProgress(T("ui", "export_rom", "Export ROM"), byteCount, CountNorSectors(byteCount, currentScanResult?.Geometry ?? new NorGeometryInfo()));
+        const int ReadChunkBytes = 4096;
+        int totalUnits = Math.Max(1, (byteCount + ReadChunkBytes - 1) / ReadChunkBytes);
+        BeginMeasuredProgress(T("ui", "export_rom", "Export ROM"), byteCount, totalUnits);
         try
         {
             byte[] data = new byte[byteCount];
             int bytesRead = 0;
+            int reportedUnits = 0;
             string detail = BuildProgressDetailText(label, "progress_phase_read", "Read");
             void ReportRead(int length)
             {
                 bytesRead += length;
-                AdvanceMeasuredProgress(length, 0, detail);
+                int completedUnits = Math.Min(totalUnits, (bytesRead + ReadChunkBytes - 1) / ReadChunkBytes);
+                int deltaUnits = completedUnits - reportedUnits;
+                reportedUnits = completedUnits;
+                AdvanceMeasuredProgress(length, deltaUnits, detail);
             }
             bool directLinear = protocol.GbLinkGba is null &&
                 (long)startAddress + byteCount <= ChisFlash10Image.CapacityBytes &&
@@ -2425,6 +2438,7 @@ public partial class Form1
         {
             // 菜单按 SRAM bank 归档。完整导出槽内的存档区域也能保留导入过的第二个 bank。
             SelectedSaveStorageKind.LegacyFlashSlot => Math.Min(maximumLengthBytes, 0x20000),
+            SelectedSaveStorageKind.BeggarFlash => Math.Min(maximumLengthBytes, 0x20000),
             SelectedSaveStorageKind.BeggarChipRam when target.EntrySlot >= 0 => maximumLengthBytes,
             _ => target.SaveLength,
         };
@@ -3770,7 +3784,7 @@ public partial class Form1
         DialogResult confirm = MessageBox.Show(
             this,
             message,
-            T("dialog", "update_menu_confirm_title", "更新菜单"),
+            T("dialog", "update_menu_confirm_title", "Update Menu"),
             rebuildEmptyDirectory ? MessageBoxButtons.YesNo : MessageBoxButtons.YesNoCancel,
             MessageBoxIcon.Warning,
             MessageBoxDefaultButton.Button2);
@@ -3857,7 +3871,7 @@ public partial class Form1
 
         using var dialog = new OpenFileDialog
         {
-            Title = T("dialog", "update_menu_background_title", "更新菜单背景图"),
+            Title = T("dialog", "update_menu_background_title", "Update Menu Background"),
             Filter = T("dialog", "update_menu_background_filter", "PNG Image (*.png)|*.png|All files (*.*)|*.*"),
             Multiselect = false,
             CheckFileExists = true,
@@ -4048,7 +4062,7 @@ public partial class Form1
                 programmerKind,
                 scanSnapshot,
                 updatePlan,
-                T("ui", "force_rebuild_menu", "重建菜单"),
+                T("ui", "force_rebuild_menu", "Rebuild Menu"),
                 preserveCurrentBackground: false,
                 preserveCurrentCovers: !clearConfigArea,
                 rewriteFullHeadArea: clearConfigArea && !rebuildEmptyDirectory));
@@ -4208,7 +4222,7 @@ public partial class Form1
         DialogResult confirm = MessageBox.Show(
             this,
             message,
-            T("dialog", "update_menu_confirm_title", "更新菜单"),
+            T("dialog", "update_menu_confirm_title", "Update Menu"),
             MessageBoxButtons.OKCancel,
             MessageBoxIcon.Information);
 
@@ -4774,7 +4788,7 @@ public partial class Form1
             PreserveCurrentGbaMenuCovers(protocol, programmerKind, scanResult, headAreaImage);
         }
 
-        string progressTitle = operationTitle ?? T("ui", "update_menu", "更新菜单");
+        string progressTitle = operationTitle ?? T("ui", "update_menu", "Update Menu");
         string magicHeadAreaLabel = T("value", "magic_head_area_label", "Magic head 4MiB");
         List<WaterNorWriteSegment> segments = rewriteFullHeadArea
             ? BuildMenuHeadWriteSegments(headAreaImage, updatePlan.MenuConfig.Status, true, magicHeadAreaLabel)
@@ -4931,7 +4945,7 @@ public partial class Form1
 
         string legacyHeadAreaLabel = T("value", "gba_menu_head_area_label", "GBA menu head 4MiB");
         BeginMeasuredProgress(
-            T("ui", "update_menu", "更新菜单"),
+            T("ui", "update_menu", "Update Menu"),
             CountMenuHeadWriteWorkBytes(headAreaImage, scanResult.Geometry, updatePlan.MenuConfig.Status, false, legacyHeadAreaLabel),
             CountMenuHeadWriteUnits(headAreaImage, scanResult.Geometry, updatePlan.MenuConfig.Status, false, legacyHeadAreaLabel));
         AppendLog(Tf("log", "use_gba_menu_rom", "Use GBA menu ROM: {0}", updatePlan.MenuRomPath));
@@ -4957,7 +4971,7 @@ public partial class Form1
             throw new InvalidOperationException(T(
                 "error",
                 "update_menu_background_source_range_invalid",
-                "当前菜单区长度无效，无法在“更新菜单”时保留现有背景图。"));
+                "Current menu area length is invalid, so the existing background cannot be preserved during Update Menu."));
         }
 
         bool inheritedWindow = selectedBucket == 0;
@@ -4969,7 +4983,7 @@ public partial class Form1
             throw new InvalidOperationException(T(
                 "error",
                 "update_menu_current_background_not_found",
-                "无法在当前卡带上定位现有菜单背景图区域。为避免覆盖背景图，已取消本次“更新菜单”。"));
+                "Could not locate the current menu background on the cart. Update Menu was cancelled to avoid overwriting it."));
         }
 
         int paletteOffset = backgroundOffset + bitmapData.Length;
@@ -4978,7 +4992,7 @@ public partial class Form1
             throw new InvalidOperationException(T(
                 "error",
                 "update_menu_bundled_background_not_found",
-                "无法定位自带菜单 ROM 中的背景图区域。为避免覆盖当前背景图，已取消本次“更新菜单”。"));
+                "Could not locate the bundled menu background region. Update Menu was cancelled to avoid overwriting the current background."));
         }
 
         Buffer.BlockCopy(bitmapData, 0, currentMenuArea, backgroundOffset, bitmapData.Length);
@@ -4989,6 +5003,13 @@ public partial class Form1
             : WaterWlMappingCodec.SectorSize;
         int rewriteStart = (backgroundOffset / sectorSize) * sectorSize;
         int rewriteEnd = AlignUpToBoundary(backgroundOffset + MenuBackgroundRegionLengthBytes, sectorSize);
+        if (rewriteStart < 0 || rewriteEnd > currentMenuArea.Length)
+        {
+            throw new InvalidOperationException(T(
+                "error",
+                "update_menu_current_background_not_found",
+                "Could not locate the current menu background on the cart. Update Menu was cancelled to avoid overwriting it."));
+        }
         int rewriteLength = rewriteEnd - rewriteStart;
         byte[] rewriteRange = currentMenuArea.AsSpan(rewriteStart, rewriteLength).ToArray();
 
@@ -5226,7 +5247,7 @@ public partial class Form1
             throw new InvalidOperationException(T(
                 "error",
                 "update_menu_background_source_range_invalid",
-                "当前菜单区长度无效，无法在“更新菜单”时保留现有背景图。"));
+                "Current menu area length is invalid, so the existing background cannot be preserved during Update Menu."));
         }
 
         byte[] currentMenuArea = originalHead?.AsSpan(0, currentMenuAreaLength).ToArray()
@@ -5236,7 +5257,7 @@ public partial class Form1
             throw new InvalidOperationException(T(
                 "error",
                 "update_menu_current_background_not_found",
-                "无法在当前卡带上定位现有菜单背景图区域。为避免覆盖背景图，已取消本次“更新菜单”。"));
+                "Could not locate the current menu background on the cart. Update Menu was cancelled to avoid overwriting it."));
         }
 
         if (!TryResolveMenuBackgroundRegion(targetHeadAreaImage, targetUsesWlLayout, out int targetBackgroundOffset))
@@ -5244,7 +5265,7 @@ public partial class Form1
             throw new InvalidOperationException(T(
                 "error",
                 "update_menu_bundled_background_not_found",
-                "无法定位自带菜单 ROM 中的背景图区域。为避免覆盖当前背景图，已取消本次“更新菜单”。"));
+                "Could not locate the bundled menu background region. Update Menu was cancelled to avoid overwriting the current background."));
         }
 
         Buffer.BlockCopy(
@@ -6358,128 +6379,41 @@ public partial class Form1
             return;
         }
 
-        int sectorSize = geometry.SectorSizeBytes > 0
-            ? geometry.SectorSizeBytes
-            : WaterWlMappingCodec.SectorSize;
-
-        if (sectors.Any(part => part.Address % sectorSize != 0 || part.Data.Length != sectorSize))
-        {
-            // 目录扇区与物理擦除扇区大小可以不同，只补读本次写入没有覆盖的部分。
-            var parts = new Dictionary<uint, List<(int Offset, ReadOnlyMemory<byte> Data, string Label)>>();
-            foreach (var part in sectors)
-            {
-                for (int pos = 0; pos < part.Data.Length;)
-                {
-                    uint address = checked(part.Address + (uint)pos);
-                    int offset = (int)(address % sectorSize);
-                    uint start = address - (uint)offset;
-                    int length = Math.Min(sectorSize - offset, part.Data.Length - pos);
-                    if (!parts.TryGetValue(start, out var pieces)) parts[start] = pieces = [];
-                    pieces.Add((offset, part.Data.AsMemory(pos, length), part.Label));
-                    pos += length;
-                }
-            }
-            List<(uint Address, byte[] Data, string Label)> merged = [];
-            foreach (var (address, pieces) in parts)
-            {
-                int covered = 0;
-                foreach (var piece in pieces.OrderBy(p => p.Offset))
-                {
-                    if (piece.Offset > covered) break;
-                    covered = Math.Max(covered, piece.Offset + piece.Data.Length);
-                }
-                cancellationToken.ThrowIfCancellationRequested();
-                byte[] data = covered == sectorSize ? new byte[sectorSize] :
-                    selectedBucket < 0 ? ReadRomRangeFromDevice(protocol, programmerKind, address, sectorSize) :
-                    ReadRomRangeInWindow(protocol, programmerKind, address, sectorSize, ref selectedBucket, cancellationToken);
-                foreach (var piece in pieces) piece.Data.CopyTo(data.AsMemory(piece.Offset));
-                merged.Add((address, data, pieces[0].Label));
-            }
-            sectors = merged;
-        }
-
         ushort bufferWriteBytes = GetEffectiveBufferWriteBytes(geometry);
-        BeginMeasuredProgressPhase(sectors.Count, true, T("value", "progress_phase_erase", "Erase"), (long)sectors.Count * sectorSize);
+        bool directLinear = programmerKind == ProgrammerKind.BeggarLegacy &&
+            RomRangeReader.UsesDirectLinearGbaAddressing(currentScanResult, IsGbaSingleProfile(GetSelectedBurnProfileMode()));
+        var backend = GbaNorBackends.Create(
+            protocol,
+            geometry,
+            isWaterLink: programmerKind != ProgrammerKind.BeggarLegacy,
+            directLinear: directLinear,
+            bufferWriteBytes: bufferWriteBytes,
+            originalBeggarWindow: false,
+            initialSelectedBucket: selectedBucket);
 
-        long erasePhaseStart = Stopwatch.GetTimestamp();
-        try
-        {
-            foreach (var sector in sectors)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                uint sectorAddress = sector.Address;
-                string label = sector.Label;
-                if (emitLogs)
-                {
-                    AppendLog(Tf("log", "erase_sector", "Erase {0}: 0x{1:X6}", label, sectorAddress));
-                }
+        var patches = sectors
+            .Select(s => new NorWritePatch(s.Address, s.Data, s.Label))
+            .ToArray();
+        var plan = new NorWritePlan(
+            [new NorWriteStage(sectors[0].Label, patches)],
+            new NorWriteOptions(
+                SmartDiff: SmartDiffWriteEnabled,
+                VerifyAfterWrite: VerifyAfterWriteEnabled,
+                SkipBlankProgram: true));
+        var callbacks = NorWriteCallbacks.Create(
+            emitVerboseSectorLogs: emitLogs,
+            beginPhase: (units, erasing, detail, totalBytes) =>
+                BeginMeasuredProgressPhase(units, erasing, detail, totalBytes),
+            advance: (bytesDelta, unitsDelta, detail) =>
+                AdvanceMeasuredProgress(bytesDelta, unitsDelta, detail),
+            startEraseTimer: StartLandscapeErase,
+            finishEraseSector: FinishLandscapeErase,
+            romTiming: protocol.RomTiming,
+            log: AppendLog,
+            logProgress: AppendProgressLog,
+            formatPhaseDetail: BuildProgressDetailText);
 
-                long eraseStart = StartLandscapeErase();
-                if (!TryEraseRomSectorForProgrammer(protocol, programmerKind, sectorAddress, ref selectedBucket))
-                {
-                    throw new InvalidOperationException(
-                        Tf("error", "erase_sector_failed", "Failed to erase {0}.", label) +
-                        BuildProgrammerFailureDetail(protocol, sectorAddress, sectorSize, 0, sectorSize));
-                }
-
-                FinishLandscapeErase(eraseStart, sectorSize);
-                AdvanceMeasuredProgress(
-                    sectorSize,
-                    1,
-                    BuildProgressDetailText(label, "progress_phase_erase", "Erase"));
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-
-            protocol.RomTiming.FinishErase(erasePhaseStart);
-            int sectorsToWrite = 0;
-            long totalWriteBytes = 0;
-            int totalWriteChunks = 0;
-            foreach (var sector in sectors)
-            {
-                if (IsAllBytes(sector.Data, 0xFF)) continue;
-                sectorsToWrite++;
-                totalWriteBytes += sector.Data.Length;
-                totalWriteChunks += Math.Max(1, (sector.Data.Length + NorProgramChunkSizeBytes - 1) / NorProgramChunkSizeBytes);
-            }
-            if (sectorsToWrite > 0)
-                BeginMeasuredProgressPhase(totalWriteChunks, false, T("value", "progress_phase_write", "Write"), totalWriteBytes);
-            long writePhaseStart = Stopwatch.GetTimestamp();
-            foreach (var sector in sectors)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                uint sectorAddress = sector.Address;
-                byte[] sectorData = sector.Data;
-                string label = sector.Label;
-                if (IsAllBytes(sectorData, 0xFF))
-                {
-                    if (emitLogs)
-                    {
-                        AppendLog(Tf("log", "skip_blank_sector", "Skip programming blank {0}: 0x{1:X6}", label, sectorAddress));
-                    }
-                    continue;
-                }
-
-                if (emitLogs)
-                {
-                    AppendLog(Tf("log", "write_sector", "Write {0}: 0x{1:X6}", label, sectorAddress));
-                }
-
-                string writeDetail = BuildProgressDetailText(label, "progress_phase_write", "Write");
-                ProgramNorSectorChunks(protocol, programmerKind, sectorAddress, sectorData, bufferWriteBytes,
-                    label, segmentOffset: 0, emitLogs, cancellationToken, ref selectedBucket,
-                    onChunkWritten: chunkBytes => AdvanceMeasuredProgress(chunkBytes, 1, writeDetail));
-
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-            protocol.RomTiming.FinishProgram(writePhaseStart, (long)sectors.Count * sectorSize, (long)sectorsToWrite * sectorSize);
-        }
-        catch (OperationCanceledException)
-        {
-            RestoreGbaBatchBank(protocol, selectedBucket, reportFailure: false);
-            throw;
-        }
-
-        RestoreGbaBatchBank(protocol, selectedBucket);
+        NorFlashWriteEngine.Execute(backend, plan, callbacks, cancellationToken, restoreBankOnExit: true);
     }
 
     private void RewriteNorSector(

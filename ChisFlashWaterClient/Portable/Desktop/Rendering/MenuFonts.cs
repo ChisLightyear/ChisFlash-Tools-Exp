@@ -24,7 +24,7 @@ namespace GbaMultiMenuBuilder.Services
             var missing = new List<ushort>();
             var bdf = IsTtfFile(fontPath) ? null : LoadAllBdfGlyphs(fontPath);
             using var typeface = bdf is null ? SKTypeface.FromFile(fontPath)
-                ?? throw new InvalidDataException($"无法打开字体 {Path.GetFileName(fontPath)}") : null;
+                ?? throw new InvalidDataException(ChisFlashWaterClient.Services.LocalizedText.Tf("error", "font_open_failed", "Failed to open font: {0}", Path.GetFileName(fontPath))) : null;
             foreach (int code in codepoints.Distinct().Order())
             {
                 byte[]? result = null;

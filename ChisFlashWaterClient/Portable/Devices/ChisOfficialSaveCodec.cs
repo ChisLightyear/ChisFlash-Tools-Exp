@@ -8,7 +8,7 @@ internal sealed class ChisOfficialSaveCodec(IChisSaveBus bus, bool carbonateFlas
     CancellationToken cancellation = default, Action<int>? delay = null)
 {
     private const int IoTimeout = 2000;
-    private const uint EepromWord = 0xFFFF00;
+    private const uint EepromWord = 0xFFFF80;
     private const uint EepromByte = EepromWord << 1;
     private const uint Mbc7Register = 0xA080;
     private const byte Cs = 0x80, Clk = 0x40, Di = 2;

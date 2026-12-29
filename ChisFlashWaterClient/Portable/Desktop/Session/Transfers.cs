@@ -36,7 +36,7 @@ internal sealed partial class Form1
         "snes" => "sfc", "md" => "md", _ => "nes",
     } : ImageExtension;
 
-    internal bool NeedsReadSize(int index) => !IsGb && index >= 0 && index < workspaceRows.Count &&
+    internal bool NeedsReadSize(int index) => !IsGb && !IsSuperChisSession && index >= 0 && index < workspaceRows.Count &&
         workspaceRows[index] is { PendingItem: null, CartEntry: { } entry } && KnownGbaSourceLength(entry) == 0 && !AutomaticGbLinkRead;
 
     internal bool AutomaticGbLinkRead => Module is GbLinkProgrammer && currentScanResult is { } scan &&
@@ -59,7 +59,13 @@ internal sealed partial class Form1
     {
         token.ThrowIfCancellationRequested();
         if (IsMix) return LoadMix([mixGames[index]], token).Single().Data;
-        if (IsFixed) return ActiveMbc5Layout.GetContent(index + 1)!.Data.ToArray();
+        if (IsFixed)
+        {
+            if (index == -1) return ExportFixedMenuSlot().Data;
+            return ActiveMbc5Layout.GetContent(index + 1)!.Data.ToArray();
+        }
+        if (IsSuperChisSession && index == -1)
+            return ExportSuperChisFirmware(token);
         var row = workspaceRows[index];
         if (row.PendingItem is { } item)
         {
@@ -78,6 +84,12 @@ internal sealed partial class Form1
                 else GbaRomHeaderTitle.Write(bytes, title);
             }
             return bytes;
+        }
+        if (IsSuperChisSession)
+        {
+            if (index == -1) return ExportSuperChisFirmware(token);
+            if (workspaceRows[index].CartEntry is { } scEntry)
+                return ExportSuperChisGameRom(scEntry, size, token);
         }
         if (IsMtpSession)
         {
@@ -153,8 +165,52 @@ internal sealed partial class Form1
         return target;
     }
 
+    internal bool HasEmbeddedDCardSave(int index) =>
+        !IsFixed && !IsMix && !IsGb && index >= 0 && index < workspaceRows.Count &&
+        workspaceRows[index].PendingItem?.EmbeddedDCardSave is { Length: > 0 };
+
+    internal sealed record SaveExportLengthChoice(string Label, int? Bytes);
+
+    internal IReadOnlyList<SaveExportLengthChoice> GetExportSaveLengthChoices(int index)
+    {
+        if (IsSuperChisSession)
+            return [new(Tf("dialog", "export_save_size_auto", "Auto ({0})", FormatKiBSize(SuperChisLayout.FramCapacityBytes)), null),
+                    new(FormatKiBSize(0x8000), 0x8000),
+                    new(FormatKiBSize(0x10000), 0x10000),
+                    new(FormatKiBSize(0x20000), 0x20000)];
+        if (IsMtpSession || IsMix || index < 0 || index >= workspaceRows.Count || workspaceRows[index].IsPending)
+            return [];
+        if (OfficialMbc7)
+            return [new("256 B (2K)", 256), new("512 B (4K)", 512)];
+        if (IsGb)
+            return [];
+        if (OfficialEeprom && Scan?.DetectedGbaEepromBytes is null)
+            return [new(T("dialog", "export_save_size_auto_plain", ShellText("自动", "Automatic")), null), new("512 B", 512), new("8 KiB", 8192)];
+        if (IsOfficialGba || IsOfficialGbc)
+            return [];
+
+        var target = SaveTarget(index, false);
+        if (UsesGbLinkNativeSave(target))
+            return [];
+        int limit = GetSelectedSaveMaximumExportBytes(target, currentScanResult!);
+        int autoBytes = GetSelectedSaveAutomaticExportBytes(target, limit);
+        var choices = new List<SaveExportLengthChoice>
+        {
+            new(Tf("dialog", "export_save_size_auto", "Auto ({0})", FormatKiBSize(autoBytes)), null),
+        };
+        foreach (int size in new[] { 0x2000, 0x8000, 0x10000, 0x20000 })
+        {
+            if (size <= limit && (target.Kind != SelectedSaveStorageKind.BeggarFlash || size >= 0x10000))
+                choices.Add(new(FormatKiBSize(size), size));
+        }
+        return choices;
+    }
+
     internal byte[] ExportSave(int index, int? requestedBytes, CancellationToken token)
     {
+        // P1-09: D 卡内嵌存档为纯离线导出，优先于 MTP / 硬件路径返回。
+        if (HasEmbeddedDCardSave(index)) return workspaceRows[index].PendingItem!.EmbeddedDCardSave!;
+        if (IsSuperChisSession) return ExportSuperChisFram(requestedBytes, token);
         if (IsMtpSession)
         {
             var (mtp, game) = MtpGame(index);
@@ -169,7 +225,6 @@ internal sealed partial class Form1
             using var io = new FcIo(this, RequirePort(), token);
             return JsonSerializer.SerializeToUtf8Bytes(FcCardEngine.ExportSaves(io, expected, token, MixProgress));
         }
-        if (!IsFixed && workspaceRows[index].PendingItem?.EmbeddedDCardSave is { } embedded) return embedded;
         var target = SaveTarget(index, false);
         if (target.OfficialGba is { } plan)
         {
@@ -192,6 +247,7 @@ internal sealed partial class Form1
 
     internal void ImportSave(int index, string path, CancellationToken token)
     {
+        if (IsSuperChisSession) { ImportSuperChisFram(path, token); return; }
         if (IsMtpSession)
         {
             var (mtp, game) = MtpGame(index);
@@ -216,6 +272,7 @@ internal sealed partial class Form1
             return;
         }
         string name = RequirePort();
+        EnsureWritableSaveTargetPreconditions();
         byte[] source = File.ReadAllBytes(path);
         if (source.Length == 0) throw new InvalidDataException(ShellText("存档为空。", "Empty save file."));
         if (IsMix)
@@ -225,6 +282,7 @@ internal sealed partial class Form1
             if (!Confirm($"{name} · {Path.GetFileName(path)}\n" + ShellText($"将覆盖 MIX 中匹配的 {saves.Count} 份存档。", $"Restore {saves.Count} matching MIX saves?")))
                 throw new OperationCanceledException();
             using var io = new FcIo(this, name, token);
+            io.EnsureNorPresent();
             FcCardEngine.ImportSaves(io, expected, saves, token, MixProgress);
             return;
         }
@@ -250,18 +308,7 @@ internal sealed partial class Form1
             if (!valid)
                 throw new InvalidDataException(ShellText("FLASH 存档须为 64 或 128 KiB。", "FLASH saves must be 64 or 128 KiB."));
         }
-        string file = $"{Path.GetFileName(path)} · {FormatSaveTransferSize(source.Length)}";
-        string detail = ShellText($"将覆盖 {target.SourceDescription} 中的存档，写入 {FormatSaveTransferSize(length)}。",
-            $"Overwrite the save in {target.SourceDescription} with {FormatSaveTransferSize(length)}?");
-        if (target.OfficialGba is { Io.UsesEepromProtocol: true, DetectedBytes: null })
-            detail += "\n" + Tf("client", "official_eeprom_blank_hint",
-                "If the EEPROM reads as blank, the file size ({0} bytes) determines its addressing mode. Confirm the cartridge capacity before continuing.", length);
-        if (target.OfficialGba?.Io.Strategy == CartridgeSaveIoStrategy.GbaDacs8M)
-            detail = T("client", "official_dacs_confirm", "Overwrite the first 1016 KiB of the DACS save? The last 8 KiB is read-only.");
-        if (target.OfficialGba?.PreserveCalibration == true)
-            detail = T("client", "official_reader_confirm", "Restore the e-Reader save while keeping the cartridge's 8 KiB calibration area?");
-        if (target.OfficialGbc?.Mapper == OfficialGbcMapperKind.Mbc6)
-            detail = T("client", "official_mbc6_confirm", "Write 32 KiB SRAM and erase/program 1 MiB Flash on the MBC6 cartridge?");
+        string confirmText = BuildSaveImportConfirmation(name, path, target, source.Length, rawSource.Length, length);
         if (hasRtcFooter)
         {
             string label = gbaRtc.HasValue
@@ -273,7 +320,7 @@ internal sealed partial class Form1
                         : T("client", "rtc_footer_mbc3_label", "MBC3 48/44 B");
             string prompt = Tf("client", "rtc_import_prompt_body",
                 "This save includes an RTC clock footer ({0}).\n\nSync the cartridge clock using elapsed time?", label);
-            if (!Confirm($"{name} · {target.Entry.Title}\n{file}\n{detail}")) throw new OperationCanceledException();
+            if (!Confirm(confirmText)) throw new OperationCanceledException();
             bool? syncChoice = ConfirmRtcSync is not null ? ConfirmRtcSync(prompt) : true;
             if (syncChoice is null) throw new OperationCanceledException();
             if (syncChoice == false)
@@ -284,7 +331,7 @@ internal sealed partial class Form1
                 Log(T("client", "rtc_import_skip_log", "Skipped RTC clock sync as requested; wrote raw save only."));
             }
         }
-        else if (!Confirm($"{name} · {target.Entry.Title}\n{file}\n{detail}")) throw new OperationCanceledException();
+        else if (!Confirm(confirmText)) throw new OperationCanceledException();
         token.ThrowIfCancellationRequested();
         var data = rawSource[..length];
         ImportSelectedSaveToDevice(name, GetRequiredSelectedProgrammerKind(), currentScanResult!, target, data, gbaRtc, mbc3Rtc, extraGbcRtcFooter);
@@ -293,6 +340,7 @@ internal sealed partial class Form1
 
     internal void ClearSave(int index)
     {
+        if (IsSuperChisSession) { ClearSuperChisFram(default); return; }
         if (IsMtpSession)
         {
             var (mtp, game) = MtpGame(index);
@@ -303,18 +351,102 @@ internal sealed partial class Form1
             return;
         }
         EnsureWritableGbaRom();
+        EnsureWritableSaveTargetPreconditions();
         string name = RequirePort();
         if (IsMix || IsRtc || IsFixed || workspaceRows[index].IsPending)
             throw new InvalidOperationException(ShellText("请选择卡内合卡游戏。", "Select an installed multicart game."));
         selectedEntry = workspaceRows[index].CartEntry;
+        if (IsActiveSaveArchiveEntry(selectedEntry))
+            throw new InvalidOperationException(T("client", "save_clear_active_chip_blocked",
+                "This game is currently active on the SRAM/FRAM chip. Use Clear Current Chip Save instead of clearing the NOR archive slot."));
         if (!TryResolveSelectedSaveTarget(out var target, out string reason, resolveActiveChip: false) || target is null)
             throw new InvalidOperationException(reason);
         if (!target.SupportsClear) throw new InvalidOperationException(T("error", "clear_save_unsupported", "Cannot clear this save."));
-        if (!Confirm($"{name} · {target.Entry.Title}\n{target.SourceDescription}\n" +
-            ShellText("将永久清除此位置的存档。", "Permanently clear the save at this location?")))
+        if (!Confirm(BuildSaveClearConfirmation(name, target)))
             throw new OperationCanceledException();
         ClearSelectedSaveOnDevice(name, GetRequiredSelectedProgrammerKind(), currentScanResult!, target);
         UpdateLocalSaveStateAfterClear(target);
+    }
+
+    internal (string Title, byte[] Data) ExportChipSave(CancellationToken token)
+    {
+        if (IsSuperChisSession) return ("SuperChis FRAM", ExportSuperChisFram(SuperChisLayout.FramCapacityBytes, token));
+        if (!TryResolveChipSaveExportTarget(out var entry, out int saveSizeBytes, out string reason) || entry is null)
+            throw new InvalidOperationException(reason);
+        string name = RequirePort();
+        token.ThrowIfCancellationRequested();
+        var scan = currentScanResult!;
+        var target = MenuSaveTarget(entry, scan, scan.MenuConfig, importing: false, resolveActiveChip: true);
+        string title = FormatSaveEntryTitle(entry);
+        AppendLog(Tf("log", "export_chip_save_start", "Start exporting the current chip save for {0}. Size={1}.",
+            title, FormatKiBSize(saveSizeBytes)));
+        byte[] data = ExportSelectedSaveFromDevice(name, ProgrammerKind.BeggarLegacy, target, saveSizeBytes);
+        return (title, data);
+    }
+
+    internal string ImportChipSave(string path, CancellationToken token)
+    {
+        if (IsSuperChisSession) { ImportSuperChisFram(path, token); return "SuperChis FRAM"; }
+        EnsureWritableGbaRom();
+        EnsureWritableSaveTargetPreconditions();
+        if (!TryResolveChipSaveExportTarget(out var entry, out int saveSizeBytes, out string reason) || entry is null)
+            throw new InvalidOperationException(reason);
+        string name = RequirePort();
+        byte[] source = File.ReadAllBytes(path);
+        if (source.Length <= 0)
+            throw new InvalidDataException(T("log", "import_chip_save_empty", "The selected save file is empty."));
+
+        int bytesToWrite = Math.Min(source.Length, saveSizeBytes);
+        byte[] importData = source.AsSpan(0, bytesToWrite).ToArray();
+        var scan = currentScanResult!;
+        var target = MenuSaveTarget(entry, scan, scan.MenuConfig, importing: true, resolveActiveChip: true);
+        if (!Confirm(BuildSaveImportConfirmation(name, path, target, source.Length, source.Length, bytesToWrite)))
+            throw new OperationCanceledException();
+
+        token.ThrowIfCancellationRequested();
+        string title = FormatSaveEntryTitle(entry);
+        AppendLog(Tf("log", "import_chip_save_start",
+            "Start importing chip save for {0}. File={1}, write size={2}.",
+            title, path, FormatKiBSize(importData.Length)));
+        ImportSelectedSaveToDevice(name, ProgrammerKind.BeggarLegacy, scan, target, importData);
+        if (currentScanResult is not null && entry.EntrySlot >= 0)
+        {
+            currentScanResult.LegacySaveDataByEntrySlot[entry.EntrySlot] = importData.Any(value => value != 0xFF);
+            currentScanResult.LegacySaveStatusTextByEntrySlot.Remove(entry.EntrySlot);
+        }
+        AppendLog(Tf("log", "import_chip_save_done", "Chip save imported successfully: {0}", path));
+        return title;
+    }
+
+    internal string ClearChipSave(CancellationToken token)
+    {
+        if (IsSuperChisSession) { ClearSuperChisFram(token); return "SuperChis FRAM"; }
+        EnsureWritableGbaRom();
+        EnsureWritableSaveTargetPreconditions();
+        if (!TryResolveChipSaveExportTarget(out var entry, out int saveSizeBytes, out string reason) || entry is null)
+            throw new InvalidOperationException(reason);
+        string name = RequirePort();
+        string title = FormatSaveEntryTitle(entry);
+        string confirm = NormalizeDialogText(Tf("dialog", "clear_chip_save_confirm_message",
+            "Clear the current chip save for {0}?\n\nThis will write 0x00 across the current SRAM/FRAM chip area ({1}).\nMenu save slots and ROM data will not be touched.\n\nDo you want to continue?",
+            title, FormatKiBSize(saveSizeBytes)));
+        if (!Confirm($"{name} · {title}\n{confirm}"))
+            throw new OperationCanceledException();
+
+        token.ThrowIfCancellationRequested();
+        AppendLog(Tf("log", "clear_chip_save_start",
+            "Start clearing the current chip save for {0}. Size={1}.",
+            title, FormatKiBSize(saveSizeBytes)));
+        var scan = currentScanResult!;
+        var target = MenuSaveTarget(entry, scan, scan.MenuConfig, importing: true, resolveActiveChip: true);
+        ImportSelectedSaveToDevice(name, ProgrammerKind.BeggarLegacy, scan, target, new byte[saveSizeBytes]);
+        if (currentScanResult is not null && entry.EntrySlot >= 0)
+        {
+            currentScanResult.LegacySaveDataByEntrySlot[entry.EntrySlot] = false;
+            currentScanResult.LegacySaveStatusTextByEntrySlot.Remove(entry.EntrySlot);
+        }
+        AppendLog(T("log", "clear_chip_save_done", "Chip save cleared successfully."));
+        return title;
     }
 
     internal FcGame ReadNesConfiguration(int index)
@@ -328,7 +460,7 @@ internal sealed partial class Form1
         NesConfiguration.Validate(game, info);
         game.Info = info;
         mixGames[index] = game;
-        changed = true;
+        RecalculateChangedState();
     }
 
     internal GbaRtcFooter? ReadGbaRtcFromCart()
@@ -396,6 +528,19 @@ internal sealed partial class Form1
         }
     }
 
+    internal bool UsesOfficialGbaGpioGyro => Profile == BurnProfileMode.OfficialGbaGyroRumble;
+
+    internal bool SupportsLiveGyroPreviewCard
+    {
+        get
+        {
+            if (!HasCartResponse || PortName is null || Module is null) return false;
+            var bundle = CartridgeModuleResolver.ResolveByLegacyMode(Profile.ToString());
+            return bundle is { Nor.IsSingleGame: true, Gpio.Gyro: CartridgeGyroKind.Present } &&
+                   bundle.Entry.Id is "gba.official.gyro-rumble" or "chisflash.1.2v" or "chisflash.1.2l" or "gba.official.tilt";
+        }
+    }
+
     internal GyroSample ReadGyroSampleFromCart()
     {
         using var protocol = OpenSensorSession();
@@ -406,6 +551,48 @@ internal sealed partial class Form1
     {
         using var protocol = OpenSensorSession();
         return CartridgeGyroProtocol.ReadTilt(protocol);
+    }
+
+    internal OfficialGbaGyroSample ReadOfficialGbaGyroFromCart(
+        ushort zeroCenter = OfficialGbaGyroSample.DefaultZeroCenter)
+    {
+        using var protocol = OpenSensorSession();
+        return CartridgeGyroProtocol.ReadOfficialGbaGyro(protocol, zeroCenter);
+    }
+
+    internal void PulseOfficialGbaRumbleOnCart(int durationMs = 120)
+    {
+        using var protocol = OpenSensorSession();
+        CartridgeGyroProtocol.PulseOfficialGbaRumble(protocol, durationMs);
+    }
+
+    internal CartridgeSensorReading ReadActiveCartSensor(
+        WaterDeviceProtocol protocol,
+        ushort? officialGyroZero = null)
+    {
+        if (UsesOfficialGbaGpioGyro)
+        {
+            var og = CartridgeGyroProtocol.ReadOfficialGbaGyro(
+                protocol,
+                officialGyroZero ?? OfficialGbaGyroSample.DefaultZeroCenter);
+            return new CartridgeSensorReading(CartridgeSensorKind.OfficialGbaGpioGyro, OfficialGyro: og);
+        }
+
+        var g = CartridgeGyroProtocol.ReadGyro(protocol);
+        if (g.IsDetected)
+            return new CartridgeSensorReading(CartridgeSensorKind.ChisSramGyro, ChisGyro: g);
+
+        var t = CartridgeGyroProtocol.ReadTilt(protocol);
+        if (t.Ready)
+            return new CartridgeSensorReading(CartridgeSensorKind.ChisSramTilt, ChisTilt: t);
+
+        return new CartridgeSensorReading(CartridgeSensorKind.None, ChisGyro: g, ChisTilt: t);
+    }
+
+    internal CartridgeSensorReading ReadActiveCartSensorOnce(ushort? officialGyroZero = null)
+    {
+        using var protocol = OpenSensorSession();
+        return ReadActiveCartSensor(protocol, officialGyroZero);
     }
 
     internal HapticLibraryStatus QueryHapticsLibraryFromCart(CancellationToken ct = default)

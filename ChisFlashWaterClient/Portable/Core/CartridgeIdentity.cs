@@ -175,6 +175,26 @@ internal static class CartridgeIdentityBuilder
             return new(CartridgeCategory.None, CartridgePlatform.GBA, CartridgeConfidence.Unknown,
                 false, selectedLegacyMode, null, null, "—", null, GbcMapperSubtype.Unknown, null, null, null, null);
 
+        // 0. SuperChis（SuperFW 128 MiB NOR + 128 KiB 双 Bank FRAM）
+        if (scan.IsSuperChis)
+        {
+            return new(
+                CartridgeCategory.ProprietaryFlashCart,
+                CartridgePlatform.GBA,
+                CartridgeConfidence.Confirmed,
+                IsReadOnlyMaskRom: false,
+                LegacyMode: selectedLegacyMode ?? "SuperChis",
+                GameTitle: scan.SuperChisFirmware?.ShortSummary,
+                GameCode: scan.SuperChisFirmware?.HardwareVariant,
+                RomTypeLabel: string.IsNullOrWhiteSpace(scan.ChipName) ? "S29GL01GS" : scan.ChipName,
+                RomSizeBytes: scan.Geometry.DeviceSizeBytes > 0 ? scan.Geometry.DeviceSizeBytes : SuperChisLayout.TotalCapacityBytes,
+                GbcMapper: GbcMapperSubtype.Unknown,
+                RawGbcCartridgeType: null,
+                SaveMediumLabel: "FRAM (Dual Bank)",
+                SaveSizeBytes: SuperChisLayout.FramCapacityBytes,
+                PeripheralsLabel: "SDRAM 32M · TF");
+        }
+
         // 1. 正版 GB/GBC 卡带画像
         if (scan.IsBeggarMaxGbcMode && scan.IsOfficialMaskRomDetected && scan.OfficialGbcHeader is { Length: >= 0x150 } gbcHeader)
         {

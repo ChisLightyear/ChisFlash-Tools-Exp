@@ -37,6 +37,7 @@ public enum CartridgeWriteStrategy
     Chm1Fragment,
     WlmiV2,
     ChdrV2,
+    SuperChisNor,
     MixV2,
     CustomDevice,
 }
@@ -77,6 +78,7 @@ public enum CartridgeSaveIoStrategy
     BatterylessRomTail,
     WaterLinkLogicalSlot,
     ChdrFixedSramSlot,
+    SuperChisFramDualBank,
     BeggarMaxRamSlot,
     GbcPhysicalRam,
     GbcMbc2Ram,
@@ -334,7 +336,7 @@ internal static class CartridgeCatalog
             .OrderBy(name => name, StringComparer.Ordinal)
             .ToArray();
         if (resourceNames.Length == 0)
-            throw new InvalidOperationException($"缺少嵌入卡带目录资源：{CatalogResourcePrefix}*.json");
+            throw new InvalidOperationException($"Missing embedded cartridge catalog resources: {CatalogResourcePrefix}*.json");
 
         var ids = new HashSet<string>(StringComparer.Ordinal);
         var legacyModes = new HashSet<string>(StringComparer.Ordinal);
@@ -343,62 +345,62 @@ internal static class CartridgeCatalog
         foreach (string resourceName in resourceNames)
         {
             using var stream = assembly.GetManifestResourceStream(resourceName)
-                ?? throw new InvalidOperationException($"无法读取嵌入卡带目录资源：{resourceName}");
+                ?? throw new InvalidOperationException($"Failed to read embedded cartridge catalog resource: {resourceName}");
             var doc = JsonSerializer.Deserialize<CatalogDocument>(stream, JsonOptions)
-                ?? throw new InvalidOperationException($"卡带目录 JSON 反序列化结果为空：{resourceName}");
+                ?? throw new InvalidOperationException($"Cartridge catalog JSON deserialized to null: {resourceName}");
             if (doc.SchemaVersion != SupportedSchemaVersion)
-                throw new InvalidOperationException($"不支持的卡带目录 schemaVersion：{doc.SchemaVersion}（{resourceName}）");
+                throw new InvalidOperationException($"Unsupported cartridge catalog schemaVersion: {doc.SchemaVersion} ({resourceName})");
 
             for (int i = 0; i < doc.Entries.Count; i++)
             {
                 var dto = doc.Entries[i];
                 if (string.IsNullOrWhiteSpace(dto.Id) || !ids.Add(dto.Id))
-                    throw new InvalidOperationException($"卡带目录 id 为空或重复：{dto.Id}（{resourceName}）");
+                    throw new InvalidOperationException($"Cartridge catalog id is empty or duplicated: {dto.Id} ({resourceName})");
                 string? legacyMode = string.IsNullOrWhiteSpace(dto.LegacyMode) ? null : dto.LegacyMode.Trim();
                 if (legacyMode is not null && !legacyModes.Add(legacyMode))
-                    throw new InvalidOperationException($"卡带目录 legacyMode 重复：{legacyMode}（条目 {dto.Id}，{resourceName}）");
+                    throw new InvalidOperationException($"Cartridge catalog legacyMode is duplicated: {legacyMode} (entry {dto.Id}, {resourceName})");
                 if (string.IsNullOrWhiteSpace(dto.DisplayName))
-                    throw new InvalidOperationException($"卡带目录 displayName 为空：{dto.Id}（{resourceName}）");
+                    throw new InvalidOperationException($"Cartridge catalog displayName is empty: {dto.Id} ({resourceName})");
                 if (dto.NorCount < 1)
-                    throw new InvalidOperationException($"卡带目录 norCount 非法：{dto.Id} = {dto.NorCount}（{resourceName}）");
+                    throw new InvalidOperationException($"Invalid cartridge catalog norCount: {dto.Id} = {dto.NorCount} ({resourceName})");
                 if (dto.NominalCapacityMiB is <= 0)
-                    throw new InvalidOperationException($"卡带目录 nominalCapacityMiB 非法：{dto.Id} = {dto.NominalCapacityMiB}（{resourceName}）");
+                    throw new InvalidOperationException($"Invalid cartridge catalog nominalCapacityMiB: {dto.Id} = {dto.NominalCapacityMiB} ({resourceName})");
                 var powerDto = dto.Power ?? new PowerDto();
                 if (powerDto.VoltageVolts is <= 0 or > 12)
-                    throw new InvalidOperationException($"卡带目录 power.voltageVolts 非法：{dto.Id} = {powerDto.VoltageVolts}（{resourceName}）");
+                    throw new InvalidOperationException($"Invalid cartridge catalog power.voltageVolts: {dto.Id} = {powerDto.VoltageVolts} ({resourceName})");
                 if (powerDto.BootSettleMs is < 0)
-                    throw new InvalidOperationException($"卡带目录 power.bootSettleMs 非法：{dto.Id} = {powerDto.BootSettleMs}（{resourceName}）");
+                    throw new InvalidOperationException($"Invalid cartridge catalog power.bootSettleMs: {dto.Id} = {powerDto.BootSettleMs} ({resourceName})");
                 if (powerDto.SaveCommitHoldMs is < 0)
-                    throw new InvalidOperationException($"卡带目录 power.saveCommitHoldMs 非法：{dto.Id} = {powerDto.SaveCommitHoldMs}（{resourceName}）");
+                    throw new InvalidOperationException($"Invalid cartridge catalog power.saveCommitHoldMs: {dto.Id} = {powerDto.SaveCommitHoldMs} ({resourceName})");
                 var powerPolicy = new CartridgePowerPolicy(powerDto.VoltageVolts, powerDto.Mode, powerDto.BootSettleMs, powerDto.SaveCommitHoldMs);
                 if (dto.MaxGames is <= 0)
-                    throw new InvalidOperationException($"卡带目录 maxGames 非法：{dto.Id} = {dto.MaxGames}（{resourceName}）");
+                    throw new InvalidOperationException($"Invalid cartridge catalog maxGames: {dto.Id} = {dto.MaxGames} ({resourceName})");
                 if (dto.MaxSingleRomMiB is <= 0)
-                    throw new InvalidOperationException($"卡带目录 maxSingleRomMiB 非法：{dto.Id} = {dto.MaxSingleRomMiB}（{resourceName}）");
+                    throw new InvalidOperationException($"Invalid cartridge catalog maxSingleRomMiB: {dto.Id} = {dto.MaxSingleRomMiB} ({resourceName})");
 
                 var norIds = dto.AllowedNorIds ?? [];
                 foreach (string norId in norIds)
                 {
                     if (!NorChipCatalog.ContainsId(norId))
-                        throw new InvalidOperationException($"卡带目录 {dto.Id} 的 allowedNorIds 引用了不存在的 norId：{norId}（{resourceName}）");
+                        throw new InvalidOperationException($"Cartridge catalog entry {dto.Id} allowedNorIds references unknown norId: {norId} ({resourceName})");
                 }
 
                 var markers = dto.DetectionMarkers ?? [];
                 foreach (string marker in markers)
                 {
                     if (string.IsNullOrWhiteSpace(marker))
-                        throw new InvalidOperationException($"卡带目录 {dto.Id} 的 detectionMarkers 存在空标记（{resourceName}）。");
+                        throw new InvalidOperationException($"Cartridge catalog entry {dto.Id} has an empty detectionMarkers item ({resourceName}).");
                 }
 
                 CartridgeHapticBank? hapticBank = null;
                 if (dto.HapticBank is { } hb)
                 {
                     if (string.IsNullOrWhiteSpace(hb.Format))
-                        throw new InvalidOperationException($"卡带目录 {dto.Id} 的 hapticBank.format 不能为空（{resourceName}）。");
+                        throw new InvalidOperationException($"Cartridge catalog entry {dto.Id} hapticBank.format cannot be empty ({resourceName}).");
                     if (hb.SlotCount <= 0)
-                        throw new InvalidOperationException($"卡带目录 {dto.Id} 的 hapticBank.slotCount 非法：{hb.SlotCount}（{resourceName}）。");
+                        throw new InvalidOperationException($"Invalid cartridge catalog entry {dto.Id} hapticBank.slotCount: {hb.SlotCount} ({resourceName}).");
                     if (string.IsNullOrWhiteSpace(hb.Protocol))
-                        throw new InvalidOperationException($"卡带目录 {dto.Id} 的 hapticBank.protocol 不能为空（{resourceName}）。");
+                        throw new InvalidOperationException($"Cartridge catalog entry {dto.Id} hapticBank.protocol cannot be empty ({resourceName}).");
                     hapticBank = new CartridgeHapticBank(hb.Format, hb.SlotCount, hb.Protocol, hb.SupportsStandaloneWrite);
                 }
 
@@ -448,7 +450,7 @@ internal static class CartridgeCatalog
         }
 
         if (list.Count == 0)
-            throw new InvalidOperationException("卡带目录条目不能为空。");
+            throw new InvalidOperationException("Cartridge catalog entries cannot be empty.");
 
         var collectedWarnings = new List<string>();
         foreach (var entry in list)
@@ -463,44 +465,44 @@ internal static class CartridgeCatalog
         var warnings = new List<string>();
         string ctx = entry.Id;
         if (entry.WriteStrategy == CartridgeWriteStrategy.SingleAtZero && entry.MaxGames is not 1)
-            warnings.Add($"{ctx}: SingleAtZero 通常搭配 maxGames=1（当前 {entry.MaxGames}）。");
+            warnings.Add($"{ctx}: SingleAtZero is typically paired with maxGames=1 (got {entry.MaxGames}).");
         if (entry.WriteStrategy == CartridgeWriteStrategy.FixedSlots5 && entry.MaxGames is not 5)
-            warnings.Add($"{ctx}: FixedSlots5 通常搭配 maxGames=5（当前 {entry.MaxGames}）。");
+            warnings.Add($"{ctx}: FixedSlots5 is typically paired with maxGames=5 (got {entry.MaxGames}).");
         if (entry.WriteStrategy == CartridgeWriteStrategy.FixedSlots16 && entry.MaxGames is not 16)
-            warnings.Add($"{ctx}: FixedSlots16 通常搭配 maxGames=16（当前 {entry.MaxGames}）。");
+            warnings.Add($"{ctx}: FixedSlots16 is typically paired with maxGames=16 (got {entry.MaxGames}).");
 
         if (entry.WriteStrategy is CartridgeWriteStrategy.LegacyBucket4M or CartridgeWriteStrategy.Chm1Fragment &&
             (!entry.BankSwitchLockRisk || !entry.BackupSramBeforeScan))
-            warnings.Add($"{ctx}: 1.0G / CHM1 分桶卡带建议开启 bankSwitchLockRisk 与 backupSramBeforeScan。");
+            warnings.Add($"{ctx}: 1.0G / CHM1 bucketed cartridges should enable bankSwitchLockRisk and backupSramBeforeScan.");
 
         if (entry.SaveIoStrategy == CartridgeSaveIoStrategy.DirectChipFlash && entry.SaveInterface != CartridgeSaveInterface.Flash)
-            warnings.Add($"{ctx}: DirectChipFlash 通常搭配 saveInterface=Flash（当前 {entry.SaveInterface}）。");
+            warnings.Add($"{ctx}: DirectChipFlash is typically paired with saveInterface=Flash (got {entry.SaveInterface}).");
         if (entry.SaveIoStrategy == CartridgeSaveIoStrategy.DirectChipFram && entry.SaveInterface != CartridgeSaveInterface.Fram)
-            warnings.Add($"{ctx}: DirectChipFram 通常搭配 saveInterface=Fram（当前 {entry.SaveInterface}）。");
+            warnings.Add($"{ctx}: DirectChipFram is typically paired with saveInterface=Fram (got {entry.SaveInterface}).");
         if (entry.SaveIoStrategy == CartridgeSaveIoStrategy.DirectChipRam && entry.SaveInterface != CartridgeSaveInterface.Sram)
-            warnings.Add($"{ctx}: DirectChipRam 通常搭配 saveInterface=Sram（当前 {entry.SaveInterface}）。");
+            warnings.Add($"{ctx}: DirectChipRam is typically paired with saveInterface=Sram (got {entry.SaveInterface}).");
         if (entry.SaveIoStrategy is CartridgeSaveIoStrategy.GbaEeprom or CartridgeSaveIoStrategy.GbcMbc7Eeprom or CartridgeSaveIoStrategy.GbcTama5Eeprom &&
             entry.SaveInterface != CartridgeSaveInterface.Eeprom)
-            warnings.Add($"{ctx}: EEPROM 存档策略通常搭配 saveInterface=Eeprom（当前 {entry.SaveInterface}）。");
+            warnings.Add($"{ctx}: EEPROM save strategies are typically paired with saveInterface=Eeprom (got {entry.SaveInterface}).");
         if (entry.SaveIoStrategy is CartridgeSaveIoStrategy.DirectChipRam or CartridgeSaveIoStrategy.DirectChipFram or CartridgeSaveIoStrategy.DirectChipFlash &&
             entry.Platform != CartridgePlatform.GBA)
-            warnings.Add($"{ctx}: DirectChip* 存档策略通常用于 GBA 平台（当前 {entry.Platform}）。");
+            warnings.Add($"{ctx}: DirectChip* save strategies are typically used for GBA (got {entry.Platform}).");
         if (entry.SaveIoStrategy == CartridgeSaveIoStrategy.GbcPhysicalRam && entry.Platform != CartridgePlatform.GB_GBC)
-            warnings.Add($"{ctx}: GbcPhysicalRam 通常用于 GB_GBC 平台（当前 {entry.Platform}）。");
+            warnings.Add($"{ctx}: GbcPhysicalRam is typically used for GB_GBC (got {entry.Platform}).");
         if (entry.SaveIoStrategy == CartridgeSaveIoStrategy.BatterylessRomTail &&
             (entry.SaveBackend != CartridgeSaveBackend.NorTail || entry.Battery != CartridgeBattery.Absent || entry.SaveIsVirtual != false))
-            warnings.Add($"{ctx}: BatterylessRomTail 通常搭配 saveBackend=NorTail、battery=Absent、saveIsVirtual=false。");
+            warnings.Add($"{ctx}: BatterylessRomTail is typically paired with saveBackend=NorTail, battery=Absent, saveIsVirtual=false.");
         if (entry.SaveIoStrategy == CartridgeSaveIoStrategy.WaterLinkLogicalSlot && entry.WriteStrategy != CartridgeWriteStrategy.WlmiV2)
-            warnings.Add($"{ctx}: WaterLinkLogicalSlot 通常搭配 WlmiV2 写入策略。");
+            warnings.Add($"{ctx}: WaterLinkLogicalSlot is typically paired with the WlmiV2 write strategy.");
 
         if (entry.ConfigStrategy == CartridgeConfigStrategy.HapticBankV2 && entry.HapticBank is null)
-            warnings.Add($"{ctx}: HapticBankV2 需要 hapticBank 明细才能实例化配置策略。");
+            warnings.Add($"{ctx}: HapticBankV2 requires hapticBank details to instantiate its config strategy.");
         if (entry.ConfigStrategy != CartridgeConfigStrategy.HapticBankV2 && entry.HapticBank is not null)
-            warnings.Add($"{ctx}: 非 HapticBankV2 卡带附带了未使用的 hapticBank 明细。");
+            warnings.Add($"{ctx}: Non-HapticBankV2 cartridge carries unused hapticBank details.");
 
         if (entry.Power.Mode == CartridgePowerMode.DelayedPowerOff &&
             (entry.Power.BootSettleMs is null or < 0 || entry.Power.SaveCommitHoldMs is null or <= 0))
-            warnings.Add($"{ctx}: DelayedPowerOff 建议声明 bootSettleMs>=0 与 saveCommitHoldMs>0。");
+            warnings.Add($"{ctx}: DelayedPowerOff should specify bootSettleMs>=0 and saveCommitHoldMs>0.");
         return warnings;
     }
 

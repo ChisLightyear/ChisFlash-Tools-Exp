@@ -1,3 +1,5 @@
+using ChisFlashWaterClient.Services;
+
 namespace ChisFlashWaterClient.AndroidApp.Views;
 
 public sealed partial class MainView
@@ -5,6 +7,9 @@ public sealed partial class MainView
     private bool rtcHasRead;
     private bool gyroHasRead;
     private bool hapticsHasRead;
+    private int rtcEditModalGeneration;
+    private ushort androidOfficialGyroZero = OfficialGbaGyroSample.DefaultZeroCenter;
+    private bool androidOfficialGyroZeroCalibrated;
 
     private async Task ReadRtcAsync()
     {
@@ -80,11 +85,335 @@ public sealed partial class MainView
         AddLog(TMf("rtc_synced_log", "RTC synced to phone time: {0}", ts));
     }
 
+    private void OpenEditRtcModal()
+    {
+        bool isGb = session.IsGb;
+        if (!isGb)
+        {
+            int editGen = Interlocked.Increment(ref rtcEditModalGeneration);
+            bool userEdited = false;
+            bool modalClosed = false;
+            bool applyingBackfill = false;
+
+            var timeInput = new Avalonia.Controls.TextBox
+            {
+                Text = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"),
+                Watermark = "yyyy-MM-dd HH:mm:ss",
+            };
+            timeInput.TextChanged += (_, _) =>
+            {
+                if (!applyingBackfill) userEdited = true;
+            };
+            var statusNote = new Avalonia.Controls.TextBlock
+            {
+                FontSize = 11,
+                Opacity = 0.78,
+                TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+                Text = LocalizedText.T("client", "rtc_gba_manual_hint", "Format: yyyy-MM-dd HH:mm:ss (2000–2099, 24h mode)."),
+            };
+
+            void NudgeGba(TimeSpan delta)
+            {
+                userEdited = true;
+                if (DateTime.TryParseExact(timeInput.Text?.Trim(), "yyyy-MM-dd HH:mm:ss",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var cur))
+                {
+                    var next = cur + delta;
+                    if (next.Year is >= 2000 and <= 2099)
+                        timeInput.Text = next.ToString("yyyy-MM-dd HH:mm:ss");
+                }
+            }
+
+            void InvalidateGbaEdit()
+            {
+                modalClosed = true;
+                Interlocked.Increment(ref rtcEditModalGeneration);
+            }
+
+            ShowModalWithCleanup(
+                LocalizedText.T("client", "rtc_title_gba", "GBA S3511 RTC"),
+                body =>
+                {
+                    body.Spacing = 8;
+                    body.Children.Add(statusNote);
+                    body.Children.Add(timeInput);
+                    var nudgeRow = new Avalonia.Controls.WrapPanel { Orientation = Avalonia.Layout.Orientation.Horizontal };
+                    foreach (var (lbl, delta) in new (string, TimeSpan)[]
+                    {
+                        ("-1d", TimeSpan.FromDays(-1)),
+                        ("+1d", TimeSpan.FromDays(1)),
+                        ("-1h", TimeSpan.FromHours(-1)),
+                        ("+1h", TimeSpan.FromHours(1)),
+                        ("+12h", TimeSpan.FromHours(12)),
+                    })
+                    {
+                        var b = new Avalonia.Controls.Button { Content = lbl, Margin = new Avalonia.Thickness(0, 0, 6, 4), Padding = new Avalonia.Thickness(8, 4) };
+                        b.Click += (_, _) => NudgeGba(delta);
+                        nudgeRow.Children.Add(b);
+                    }
+                    body.Children.Add(nudgeRow);
+
+                    var resetBtn = new Avalonia.Controls.Button
+                    {
+                        Content = LocalizedText.T("client", "rtc_btn_reset_gba", "Reset RTC (2000-01-01 00:00:00)"),
+                        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+                        HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+                    };
+                    resetBtn.Click += (_, _) =>
+                    {
+                        InvalidateGbaEdit();
+                        CloseModal();
+                        _ = RunSafe(async () =>
+                        {
+                            bool ok = await ShowConfirmAsync(
+                                LocalizedText.T("client", "rtc_btn_reset_gba", "Reset RTC"),
+                                LocalizedText.T("client", "rtc_reset_confirm_gba", "Reset the GBA S3511 RTC to 2000-01-01 00:00:00 (24h mode)?"),
+                                destructive: true);
+                            if (!ok) return;
+                            await EnsureReadyForHardwareAsync();
+                            var footer = new GbaRtcFooter(0, 1, 1, 0, 0, 0, 0, GbaRtcFooter.DefaultControl24Hour,
+                                (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds(), IsReset: true);
+                            await Task.Run(() => session.WriteGbaRtcToCart(footer));
+                            rtcHasRead = true;
+                            RtcCartText.Text = LocalizedText.T("client", "rtc_reset_gba_ok", "✓ RTC reset to 24h mode.");
+                            AddLog(RtcCartText.Text);
+                        });
+                    };
+                    body.Children.Add(resetBtn);
+                },
+                onClosed: InvalidateGbaEdit,
+                (TM("btn_cancel", "Cancel"), "", () => { InvalidateGbaEdit(); CloseModal(); }),
+                (LocalizedText.T("client", "rtc_btn_write", "Write RTC"), "primary", () =>
+                {
+                    string rawText = timeInput.Text?.Trim() ?? "";
+                    InvalidateGbaEdit();
+                    CloseModal();
+                    _ = RunSafe(async () =>
+                    {
+                        if (!DateTime.TryParseExact(rawText, "yyyy-MM-dd HH:mm:ss",
+                            System.Globalization.CultureInfo.InvariantCulture,
+                            System.Globalization.DateTimeStyles.None, out var parsed) || parsed.Year is < 2000 or > 2099)
+                            throw new InvalidOperationException(LocalizedText.T("client", "rtc_bad_format", "✗ Invalid format. Use yyyy-MM-dd HH:mm:ss."));
+                        await EnsureReadyForHardwareAsync();
+                        var target = GbaRtcFooter.FromDateTime(parsed, GbaRtcFooter.DefaultControl24Hour, setPmBit: true);
+                        await Task.Run(() => session.WriteGbaRtcToCart(target));
+                        rtcHasRead = true;
+                        string ts = parsed.ToString("yyyy-MM-dd HH:mm:ss");
+                        RtcCartText.Text = LocalizedText.Tf("client", "rtc_wrote_gba_ok", "✓ Wrote: {0}", ts);
+                        AddLog(RtcCartText.Text);
+                    });
+                }));
+
+            // 异步尝试读取硬件当前时间回填（离线、失败或用户已开始编辑时保持原值）
+            if (session.PortName is not null && !busy)
+            {
+                _ = Task.Run(() =>
+                {
+                    try { return session.ReadGbaRtcFromCart(); }
+                    catch { return null; }
+                }).ContinueWith(t =>
+                {
+                    if (t.Status == TaskStatus.RanToCompletion && t.Result is { } f && f.TryGetDateTime(out var dt))
+                        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                        {
+                            if (modalClosed || userEdited || editGen != Volatile.Read(ref rtcEditModalGeneration)) return;
+                            applyingBackfill = true;
+                            try { timeInput.Text = dt.ToString("yyyy-MM-dd HH:mm:ss"); }
+                            finally { applyingBackfill = false; }
+                        });
+                });
+            }
+            return;
+        }
+
+        // GBC / MBC3 RTC 手动设置与归零复位
+        int mbcEditGen = Interlocked.Increment(ref rtcEditModalGeneration);
+        bool mbcUserEdited = false;
+        bool mbcModalClosed = false;
+        bool mbcApplyingBackfill = false;
+
+        var dayBox = new Avalonia.Controls.TextBox { Text = "0", Watermark = "0–511" };
+        var hourBox = new Avalonia.Controls.TextBox { Text = DateTime.Now.Hour.ToString(), Watermark = "0–23" };
+        var minBox = new Avalonia.Controls.TextBox { Text = DateTime.Now.Minute.ToString(), Watermark = "0–59" };
+        var secBox = new Avalonia.Controls.TextBox { Text = DateTime.Now.Second.ToString(), Watermark = "0–59" };
+        var haltChk = new Avalonia.Controls.CheckBox { Content = LocalizedText.T("client", "rtc_mbc3_halt", "Halt clock (bit6)"), IsChecked = false };
+
+        void MarkMbcEdited(object? _, object? __)
+        {
+            if (!mbcApplyingBackfill) mbcUserEdited = true;
+        }
+        dayBox.TextChanged += MarkMbcEdited;
+        hourBox.TextChanged += MarkMbcEdited;
+        minBox.TextChanged += MarkMbcEdited;
+        secBox.TextChanged += MarkMbcEdited;
+        haltChk.IsCheckedChanged += MarkMbcEdited;
+
+        void NudgeMbc3(int deltaSeconds)
+        {
+            mbcUserEdited = true;
+            int d = int.TryParse(dayBox.Text, out var dv) ? dv : 0;
+            int h = int.TryParse(hourBox.Text, out var hv) ? hv : 0;
+            int m = int.TryParse(minBox.Text, out var mv) ? mv : 0;
+            int s = int.TryParse(secBox.Text, out var sv) ? sv : 0;
+            long total = ((long)d * 86400) + (h * 3600) + (m * 60) + s + deltaSeconds;
+            total = ((total % (512L * 86400)) + (512L * 86400)) % (512L * 86400);
+            dayBox.Text = (total / 86400).ToString();
+            total %= 86400;
+            hourBox.Text = (total / 3600).ToString();
+            total %= 3600;
+            minBox.Text = (total / 60).ToString();
+            secBox.Text = (total % 60).ToString();
+        }
+
+        void InvalidateMbcEdit()
+        {
+            mbcModalClosed = true;
+            Interlocked.Increment(ref rtcEditModalGeneration);
+        }
+
+        ShowModalWithCleanup(
+            LocalizedText.T("client", "rtc_title_mbc3", "GBC MBC3 RTC"),
+            body =>
+            {
+                body.Spacing = 8;
+                var grid = new Avalonia.Controls.Grid
+                {
+                    ColumnDefinitions = Avalonia.Controls.ColumnDefinitions.Parse("*,*"),
+                    RowDefinitions = Avalonia.Controls.RowDefinitions.Parse("Auto,Auto,Auto,Auto"),
+                    ColumnSpacing = 8,
+                    RowSpacing = 4,
+                };
+                grid.Children.Add(new Avalonia.Controls.TextBlock { Text = LocalizedText.T("client", "rtc_day_label", "Day (0–511)"), FontSize = 11 });
+                var lblH = new Avalonia.Controls.TextBlock { Text = LocalizedText.T("client", "rtc_hour_label", "Hour (0–23)"), FontSize = 11 };
+                Avalonia.Controls.Grid.SetColumn(lblH, 1); grid.Children.Add(lblH);
+                Avalonia.Controls.Grid.SetRow(dayBox, 1); grid.Children.Add(dayBox);
+                Avalonia.Controls.Grid.SetRow(hourBox, 1); Avalonia.Controls.Grid.SetColumn(hourBox, 1); grid.Children.Add(hourBox);
+                var lblM = new Avalonia.Controls.TextBlock { Text = LocalizedText.T("client", "rtc_minute_label", "Minute (0–59)"), FontSize = 11 };
+                Avalonia.Controls.Grid.SetRow(lblM, 2); grid.Children.Add(lblM);
+                var lblS = new Avalonia.Controls.TextBlock { Text = LocalizedText.T("client", "rtc_second_label", "Second (0–59)"), FontSize = 11 };
+                Avalonia.Controls.Grid.SetRow(lblS, 2); Avalonia.Controls.Grid.SetColumn(lblS, 1); grid.Children.Add(lblS);
+                Avalonia.Controls.Grid.SetRow(minBox, 3); grid.Children.Add(minBox);
+                Avalonia.Controls.Grid.SetRow(secBox, 3); Avalonia.Controls.Grid.SetColumn(secBox, 1); grid.Children.Add(secBox);
+                body.Children.Add(grid);
+                body.Children.Add(haltChk);
+
+                var nudgeRow = new Avalonia.Controls.WrapPanel { Orientation = Avalonia.Layout.Orientation.Horizontal };
+                foreach (var (lbl, deltaSec) in new (string, int)[]
+                {
+                    ("-1d", -86400),
+                    ("+1d", 86400),
+                    ("-1h", -3600),
+                    ("+1h", 3600),
+                    ("+12h", 43200),
+                })
+                {
+                    var b = new Avalonia.Controls.Button { Content = lbl, Margin = new Avalonia.Thickness(0, 0, 6, 4), Padding = new Avalonia.Thickness(8, 4) };
+                    b.Click += (_, _) => NudgeMbc3(deltaSec);
+                    nudgeRow.Children.Add(b);
+                }
+                body.Children.Add(nudgeRow);
+
+                var resetZeroBtn = new Avalonia.Controls.Button
+                {
+                    Content = LocalizedText.T("client", "rtc_btn_reset_zero", "Reset to 0"),
+                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+                };
+                resetZeroBtn.Click += (_, _) =>
+                {
+                    mbcUserEdited = true;
+                    dayBox.Text = "0";
+                    hourBox.Text = "0";
+                    minBox.Text = "0";
+                    secBox.Text = "0";
+                    haltChk.IsChecked = false;
+                };
+                body.Children.Add(resetZeroBtn);
+            },
+            onClosed: InvalidateMbcEdit,
+            (TM("btn_cancel", "Cancel"), "", () => { InvalidateMbcEdit(); CloseModal(); }),
+            (LocalizedText.T("client", "rtc_btn_write", "Write RTC"), "primary", () =>
+            {
+                string ds = dayBox.Text?.Trim() ?? "0";
+                string hs = hourBox.Text?.Trim() ?? "0";
+                string ms = minBox.Text?.Trim() ?? "0";
+                string ss = secBox.Text?.Trim() ?? "0";
+                bool halt = haltChk.IsChecked == true;
+                InvalidateMbcEdit();
+                CloseModal();
+                _ = RunSafe(async () =>
+                {
+                    if (!int.TryParse(ds, out int d) || d is < 0 or > 511 ||
+                        !int.TryParse(hs, out int h) || h is < 0 or > 23 ||
+                        !int.TryParse(ms, out int m) || m is < 0 or > 59 ||
+                        !int.TryParse(ss, out int s) || s is < 0 or > 59)
+                        throw new InvalidOperationException(LocalizedText.T("client", "rtc_mbc3_range_err", "Day 0–511, Hour 0–23, Min/Sec 0–59."));
+                    byte flags = (byte)(((d >> 8) & 1) | (halt ? Mbc3RtcFooter.HaltFlag : 0));
+                    ulong unix = (ulong)DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                    var target = new Mbc3RtcFooter(
+                        (byte)s, (byte)m, (byte)h, (ushort)d, flags,
+                        (byte)s, (byte)m, (byte)h, (ushort)d, flags, unix);
+                    await EnsureReadyForHardwareAsync();
+                    await Task.Run(() => session.WriteMbc3RtcToCart(target));
+                    rtcHasRead = true;
+                    string summary = $"MBC3 RTC: Day {d} {h:00}:{m:00}:{s:00}" + (halt ? " (HALT)" : "");
+                    RtcCartText.Text = summary;
+                    AddLog(summary);
+                });
+            }));
+
+        if (session.PortName is not null && !busy)
+        {
+            _ = Task.Run(() =>
+            {
+                try { return (Mbc3RtcFooter?)session.ReadMbc3RtcFromCart(); }
+                catch { return null; }
+            }).ContinueWith(t =>
+            {
+                if (t.Status == TaskStatus.RanToCompletion && t.Result is { } mbc)
+                {
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        if (mbcModalClosed || mbcUserEdited || mbcEditGen != Volatile.Read(ref rtcEditModalGeneration)) return;
+                        mbcApplyingBackfill = true;
+                        try
+                        {
+                            dayBox.Text = mbc.Days.ToString();
+                            hourBox.Text = mbc.Hours.ToString();
+                            minBox.Text = mbc.Minutes.ToString();
+                            secBox.Text = mbc.Seconds.ToString();
+                            haltChk.IsChecked = (mbc.DaysHighFlags & Mbc3RtcFooter.HaltFlag) != 0;
+                        }
+                        finally { mbcApplyingBackfill = false; }
+                    });
+                }
+            });
+        }
+    }
+
     private async Task ReadGyroAsync()
     {
         await EnsureReadyForHardwareAsync();
         string text = await Task.Run(() =>
         {
+            if (session.UsesOfficialGbaGpioGyro)
+            {
+                var og = session.ReadOfficialGbaGyroFromCart(
+                    androidOfficialGyroZeroCalibrated ? androidOfficialGyroZero : OfficialGbaGyroSample.DefaultZeroCenter);
+                if (og.IsDetected && !androidOfficialGyroZeroCalibrated)
+                {
+                    androidOfficialGyroZero = og.Adc12;
+                    androidOfficialGyroZeroCalibrated = true;
+                    og = og with { ZeroCenter = og.Adc12 };
+                }
+                return LocalizedText.Tf("client", "imu_gyro_read_official_fmt",
+                    "GPIO Gyro: {0} °/s · ADC=0x{1:X3} ({1}) · Δ={2} · detected={3}",
+                    og.EstimatedDegreesPerSecond.ToString("+0.0;-0.0;0.0"),
+                    og.Adc12,
+                    og.SignedDelta.ToString("+0;-0;0"),
+                    og.IsDetected);
+            }
             var g = session.ReadGyroSampleFromCart();
             return TMf("gyro_read_fmt", "Gyro: detected={0} · valid={1} · rawZ={2} · sig=0x{3:X2}",
                 g.IsDetected, g.Valid, g.RawZ, g.Signature);
@@ -137,21 +466,58 @@ public sealed partial class MainView
             await Task.Run(async () =>
             {
                 using var proto = session.OpenSensorSession();
+                int consecutiveMisses = 0;
+                const int LossThreshold = 3;
                 while (!cts.Token.IsCancellationRequested)
                 {
-                    var g = CartridgeGyroProtocol.ReadGyro(proto);
+                    var reading = session.ReadActiveCartSensor(
+                        proto,
+                        androidOfficialGyroZeroCalibrated ? androidOfficialGyroZero : null);
                     string line;
-                    if (g.IsDetected)
+                    if (reading.IsDetected)
                     {
-                        line = TMf("imu_live_gyro", "● Live Gyro: {0} · valid={1} · rawZ={2}",
-                            g.DegreesPerSecond.ToString("+0.0;-0.0;0.0") + " °/s", g.Valid, g.RawZ);
+                        consecutiveMisses = 0;
+                        if (reading.Kind == CartridgeSensorKind.OfficialGbaGpioGyro && reading.OfficialGyro is { } og)
+                        {
+                            if (!androidOfficialGyroZeroCalibrated)
+                            {
+                                androidOfficialGyroZero = og.Adc12;
+                                androidOfficialGyroZeroCalibrated = true;
+                                og = og with { ZeroCenter = og.Adc12 };
+                            }
+                            line = LocalizedText.Tf("client", "imu_live_official_gyro_fmt",
+                                "● Live GPIO Gyro: {0} °/s · ADC=0x{1:X3} ({1}) · Δ={2}",
+                                og.EstimatedDegreesPerSecond.ToString("+0.0;-0.0;0.0"),
+                                og.Adc12,
+                                og.SignedDelta.ToString("+0;-0;0"));
+                        }
+                        else if (reading.Kind == CartridgeSensorKind.ChisSramGyro && reading.ChisGyro is { } g)
+                        {
+                            line = TMf("imu_live_gyro", "● Live Gyro: {0} · valid={1} · rawZ={2}",
+                                g.DegreesPerSecond.ToString("+0.0;-0.0;0.0") + " °/s", g.Valid, g.RawZ);
+                        }
+                        else if (reading.Kind == CartridgeSensorKind.ChisSramTilt && reading.ChisTilt is { } t)
+                        {
+                            line = TMf("imu_live_tilt", "● Live Tilt: X={0} ({1:0.00}g) · Y={2} ({3:0.00}g)", t.X, t.Xg, t.Y, t.Yg);
+                        }
+                        else
+                        {
+                            line = TM("imu_no_response", "⚠ No sensor response");
+                        }
                     }
                     else
                     {
-                        var t = CartridgeGyroProtocol.ReadTilt(proto);
-                        line = t.Ready
-                            ? TMf("imu_live_tilt", "● Live Tilt: X={0} ({1:0.00}g) · Y={2} ({3:0.00}g)", t.X, t.Xg, t.Y, t.Yg)
-                            : TM("imu_no_response", "⚠ No sensor response (confirm gyro or tilt mode is enabled)");
+                        consecutiveMisses++;
+                        if (consecutiveMisses >= LossThreshold)
+                        {
+                            androidOfficialGyroZeroCalibrated = false;
+                            line = LocalizedText.T("client", "imu_cart_removed", "⚠ Cartridge removed or sensor unresponsive (will resume on reinsert).");
+                        }
+                        else
+                        {
+                            await Task.Delay(120, cts.Token);
+                            continue;
+                        }
                     }
                     Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                     {
@@ -240,6 +606,34 @@ public sealed partial class MainView
 
         ShowNoticeModal(TM("rtc_offset_title", "RTC Save Offset"),
             TM("rtc_offset_not_found", "No Pokémon Gen 2 / Gen 3 RTC offset found in this save."));
+    }
+
+    private async Task ZeroOfficialGyroAsync()
+    {
+        await EnsureReadyForHardwareAsync();
+        string text = await Task.Run(() =>
+        {
+            var og = session.ReadOfficialGbaGyroFromCart(OfficialGbaGyroSample.DefaultZeroCenter);
+            if (!og.IsDetected)
+                return LocalizedText.T("client", "imu_cart_removed", "⚠ Cartridge removed or sensor unresponsive (will resume on reinsert).");
+            androidOfficialGyroZero = og.Adc12;
+            androidOfficialGyroZeroCalibrated = true;
+            return LocalizedText.Tf("client", "imu_zero_calibrated",
+                "✓ Calibrated zero center to 0x{0:X3} ({1}).", og.Adc12, og.Adc12);
+        });
+        gyroHasRead = true;
+        GyroText.Text = text;
+        AddLog(text);
+    }
+
+    private async Task PulseOfficialRumbleAsync()
+    {
+        await EnsureReadyForHardwareAsync();
+        await Task.Run(() => session.PulseOfficialGbaRumbleOnCart(120));
+        string text = LocalizedText.T("client", "imu_rumble_pulsed", "✓ Pulsed rumble motor (120 ms).");
+        gyroHasRead = true;
+        GyroText.Text = text;
+        AddLog(text);
     }
 
     private async Task QueryHapticsAsync()

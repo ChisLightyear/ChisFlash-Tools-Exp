@@ -9,7 +9,7 @@ public sealed partial class MainView
 
     private void LocalizeUi()
     {
-        TopSubtitle.Text = TM("subtitle", "2.046 r51 · Android ARM64");
+        TopSubtitle.Text = TM("subtitle", "2.046 r52 · Android ARM64");
         NavCart.Content = TM("nav_cart", "Cart");
         NavSaves.Content = TM("nav_saves", "Saves");
         NavPeripherals.Content = TM("nav_peripherals", "Tools");
@@ -35,7 +35,9 @@ public sealed partial class MainView
         QueueEmptyText.Text = TM("queue_empty", "Workspace is empty. Tap + Scan Dir to pick from a ROM folder, or + File for a single ROM/ZIP.");
         BtnScanRomDir.Content = TM("btn_scan_rom", "+ Scan Dir");
         BtnPickSingleRom.Content = TM("btn_pick_rom", "+ File");
-        BtnChooseMenu.Content = TM("btn_choose_menu", "Menu");
+        BtnChooseMenu.Content = session.IsSuperChisSession
+            ? LocalizedText.T("client", "superchis_btn_update_fw", "Update FW…")
+            : TM("btn_choose_menu", "Menu");
         BtnQueueMore.Content = TM("btn_queue_more", "More…");
         BtnExportImage.Content = TM("btn_export_image", "Export Image");
         BtnStartBurn.Content = TM("btn_start_burn", "Start Burn");
@@ -51,6 +53,10 @@ public sealed partial class MainView
         BtnExportSave.Content = TM("btn_export_save", "Export Save");
         BtnImportSave.Content = TM("btn_import_save", "Import File");
         BtnClearSave.Content = TM("btn_clear_save_short", "Clear");
+        LblChipSaveTitle.Text = TM("chip_save_title", "Current SRAM/FRAM Chip Save");
+        BtnExportChipSave.Content = TM("chip_save_export", "Export Chip");
+        BtnImportChipSave.Content = TM("chip_save_import", "Import Chip");
+        BtnClearChipSave.Content = TM("chip_save_clear", "Clear");
         SaveStatusText.Text = TM("save_hint", "Official GBA/GBC, CHDR, MBC5 fixed-slot and MIX carts all use the shared desktop save pipeline.");
         LblSaveFilesTitle.Text = TM("save_files_title", "Files in Granted Folder (.sav / .json)");
         SaveFilesEmptyText.Text = TM("save_files_empty", "Save files appear here after granting a folder. Tap Write to restore to the selected game.");
@@ -91,10 +97,13 @@ public sealed partial class MainView
         BtnMeasureRtc.Content = TM("rtc_btn_measure", "Measure");
         BtnSyncRtc.Content = TM("rtc_btn_sync_short", "Sync Time");
         BtnRtcOffset.Content = TM("rtc_btn_offset", "Offset from .sav");
+        BtnEditRtc.Content = TM("rtc_btn_edit", "Manual Edit / Reset…");
         LblGyroTitle.Text = TM("gyro_title", "1.2L Gyro / Tilt & Haptic Bank");
         if (!gyroHasRead) GyroText.Text = TM("gyro_empty", "Waiting (requires a 1.2L / 1.2V cartridge)");
         BtnReadGyro.Content = TM("gyro_btn_read", "Read Gyro");
         BtnReadTilt.Content = TM("tilt_btn_read", "Read Tilt");
+        BtnZeroGyro.Content = LocalizedText.T("client", "imu_btn_zero", "Zero");
+        BtnPulseRumble.Content = LocalizedText.T("client", "imu_btn_rumble", "Pulse Rumble (120ms)");
         BtnMonitorGyro.Content = sensorMonitorCts is not null ? TM("btn_stop_monitor", "Stop Monitor") : TM("btn_auto_monitor", "Live Monitor");
         if (!hapticsHasRead) HapticsText.Text = TM("haptics_empty", "Haptic bank: Not queried");
         BtnQueryHaptics.Content = TM("haptics_btn_query", "Query Bank");
@@ -112,12 +121,13 @@ public sealed partial class MainView
         BtnPickFont.Content = TM("settings_pick_font", "Import Font");
         LblAutoUpdate.Text = TM("settings_auto_update", "Check for updates on startup");
         BtnCheckUpdate.Content = TM("settings_check_update", "Check for Updates");
-        VersionInfoText.Text = TMf("settings_version_fmt", "Current version: {0}", App.Activity?.GetDisplayVersion() ?? "2.046 r51");
+        VersionInfoText.Text = TMf("settings_version_fmt", "Current version: {0}", App.Activity?.GetDisplayVersion() ?? "2.046 r52");
         LblAutoSyncMenu.Text = TM("settings_auto_sync_menu", "Automatically sync GBA menus on startup");
         BtnSyncMenus.Content = TM("settings_sync_menu_now", "Sync Menus");
         UpdateMenuVersionLabel();
         BtnUpdateBadge.Content = TM("upd_badge_new", "Update");
         BtnClearCache.Content = TM("settings_clear_cache", "Clear SAF Cache");
+        BtnAbout.Content = TM("settings_about", "About & Acknowledgements");
         LblLogTitle.Text = TM("log_title", "Activity Log");
         BtnClearLog.Content = TM("btn_clear", "Clear");
 

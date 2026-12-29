@@ -111,6 +111,53 @@ internal sealed class SerialProgrammerDiscoveryProvider : IProgrammerDiscoveryPr
     }
 }
 
+internal sealed class Ch347ProgrammerDiscoveryProvider(
+    Func<Action<string>?, IReadOnlyList<Ch347DeviceInfo>>? enumerate = null,
+    Func<string, Action<string>?, ProgrammerModule?>? probe = null)
+    : IProgrammerDiscoveryProvider
+{
+    public IEnumerable<DiscoveredProgrammer> Discover(bool activeProbe, Action<string>? log)
+    {
+        foreach (var device in (enumerate ?? Ch347DeviceDiscovery.EnumerateDevices)(log))
+        {
+            string portName = Ch347DeviceDiscovery.FormatPortName(device.Locator);
+            ProgrammerModule? module = null;
+            if (activeProbe)
+            {
+                if (!OperatingSystem.IsWindows() && device.IsHid)
+                {
+                    log?.Invoke(LocalizedText.T("mobile", "ch347_hid_unsupported",
+                        "CH347 HID mode (Mode 2) is not yet supported on Android. Switch the CH347 to Vendor SPI mode (Mode 1)."));
+                }
+                else
+                {
+                    try
+                    {
+                        if (probe is not null)
+                        {
+                            module = probe(device.Locator, log);
+                        }
+                        else
+                        {
+                            using var spi = Ch347DeviceDiscovery.Open(device.Locator);
+                            module = BaconFirmwareProbe.Identify(spi, log);
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        log?.Invoke(LocalizedText.Tf("client", "serial_probe_failed", "", portName, ex.Message));
+                    }
+                }
+            }
+
+            string display = module is not null
+                ? LocalizedText.Tf("value", "ch347_device_identified", "USB SPI · {0} ({1})", module.DisplayName(device.DeviceId), device.Locator)
+                : LocalizedText.Tf("value", "ch347_device", "USB SPI · CH347 ({0})", device.Locator);
+            yield return new(portName, device.DeviceId, module, display);
+        }
+    }
+}
+
 internal sealed class MtpProgrammerDiscoveryProvider(Func<IEnumerable<MtpDeviceInfo>>? enumerate = null)
     : IProgrammerDiscoveryProvider
 {
@@ -127,7 +174,7 @@ internal sealed class ProgrammerDiscoveryPipeline
     private readonly IReadOnlyList<IProgrammerDiscoveryProvider> providers;
 
     internal ProgrammerDiscoveryPipeline(IReadOnlyList<IProgrammerDiscoveryProvider>? providers = null) =>
-        this.providers = providers ?? [new SerialProgrammerDiscoveryProvider(), new MtpProgrammerDiscoveryProvider()];
+        this.providers = providers ?? [new SerialProgrammerDiscoveryProvider(), new Ch347ProgrammerDiscoveryProvider(), new MtpProgrammerDiscoveryProvider()];
 
     internal IReadOnlyList<DiscoveredProgrammer> Discover(bool activeProbe, string? lastPort, Action<string>? log = null)
     {

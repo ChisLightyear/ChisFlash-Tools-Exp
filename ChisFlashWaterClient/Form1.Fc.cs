@@ -12,7 +12,7 @@ public partial class Form1
         // commands must be restored on every refresh, including menu opening.
         foreach(ToolStripItem item in menuCartridge.DropDownItems)
             item.Enabled=!busy && item==menuFcTools;
-        menuUpdateMenu.Text=T("ui","force_rebuild_menu","重建菜单");
+        menuUpdateMenu.Text=T("ui","force_rebuild_menu","Rebuild Menu");
         menuUpdateMenu.Enabled=!busy;
         menuEraseEntireNor.Enabled=!busy&&CanEraseEntireNorCurrentScan(out _);
         if(standalone){menuRom.Enabled=false;menuSave.Enabled=false;menuScan.Enabled=false;}

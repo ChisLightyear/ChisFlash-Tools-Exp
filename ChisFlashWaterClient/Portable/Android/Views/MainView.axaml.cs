@@ -22,29 +22,32 @@ public sealed partial class MainView : UserControl
         string? TempFilePath,
         string Label,
         bool DeleteTempOnFinish = false,
-        Action? OnSaved = null);
+        Action? OnSaved = null,
+        Action<bool>? OnCompleted = null);
 
     private sealed record ModalDescriptor(
         string Title,
         Action<StackPanel> BuildBody,
         (string Label, string Style, Action OnClick)[] Buttons,
-        Action? OnCancel);
+        Action? OnCancel,
+        Action? OnClosed = null);
 
     private readonly Form1 session;
-    private readonly List<string> logs = [];
+    private readonly RollingLogBuffer logs = new(maxLines: 400, newestFirst: true);
     private readonly DispatcherTimer clockTimer;
     private readonly Queue<ModalDescriptor> modalQueue = new();
     private readonly HashSet<string> activeWorkspacePaths = new(StringComparer.OrdinalIgnoreCase);
 
     private IReadOnlyList<DeviceChoice> discoveredDevices = [];
     private IReadOnlyList<AndroidUsbPortEntry> usbEntries = [];
-    private List<Form1.BurnProfileMode> visibleProfiles = [];
     private AndroidUsbPortEntry? activeUsb;
     private Android.Net.Uri? romTreeUri;
     private Android.Net.Uri? saveTreeUri;
 
     private bool busy;
+    private bool switchingSelection;
     private bool savingFile;
+    private bool systemEventsHooked;
     private bool updatingUi;
     private bool isBurningForeground;
     private bool logDirty;
@@ -78,6 +81,7 @@ public sealed partial class MainView : UserControl
             Confirm = ConfirmFromWorker,
             ConfirmRtcSync = ConfirmRtcSyncFromWorker,
             Log = msg => Dispatcher.UIThread.Post(() => AddLog(msg)),
+            ProgressLog = (key, msg) => Dispatcher.UIThread.Post(() => AddProgressLog(key, msg)),
             Progress = p => Dispatcher.UIThread.Post(() => OnSessionProgress(p)),
         };
 
@@ -94,6 +98,7 @@ public sealed partial class MainView : UserControl
             _ = CheckForUpdatesAsync(showUpToDate: false);
         if (AppConfigService.LoadGbaMenuAutoSync())
             _ = AutoSyncGbaMenuAsync();
+        _ = ShowReleaseNotesOnFirstLaunchAsync();
 
         clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         clockTimer.Tick += (_, _) => RtcPhoneText.Text = TMf("rtc_phone_fmt", "Phone time: {0}", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
@@ -116,11 +121,11 @@ public sealed partial class MainView : UserControl
             UpdatePortPanelVisibility();
         };
         BtnRefreshUsb.Click += async (_, _) => await RunSafe(RefreshAndAuthorizeUsbAsync);
-        DevicePicker.SelectionChanged += (_, _) => OnDeviceSelectionChanged();
-        ProgrammerPicker.SelectionChanged += (_, _) => OnProgrammerSelectionChanged();
+        DevicePicker.SelectionChanged += async (_, _) => await OnDeviceSelectionChangedAsync();
+        ProgrammerPicker.SelectionChanged += async (_, _) => await OnProgrammerSelectionChangedAsync();
         BtnBootGbLink.Click += async (_, _) => await RunSafe(BootGbLinkAsync);
-        ModePicker.SelectionChanged += (_, _) => OnModeChanged();
-        ProfilePicker.SelectionChanged += (_, _) => OnProfileChanged();
+        ModePicker.SelectionChanged += async (_, _) => await OnModeChangedAsync();
+        ProfilePicker.SelectionChanged += async (_, _) => await OnProfileChangedAsync();
         CapacityPicker.SelectionChanged += (_, _) => OnCapacityChanged();
         BtnAnalyzeCart.Click += async (_, _) => await RunSafe(AnalyzeCartAsync);
         BtnMaintain.Click += (_, _) => OpenMaintenanceModal();
@@ -149,6 +154,7 @@ public sealed partial class MainView : UserControl
         BtnQueueMore.Click += (_, _) => OpenQueueMoreModal();
         BtnExportImage.Click += async (_, _) => await RunSafe(ExportImageAsync);
         BtnStartBurn.Click += async (_, _) => await RunSafe(BurnAsync);
+        PreviewCard.PointerPressed += (_, _) => OpenEmulatorPreviewModal(false);
 
         // Tab 1: Saves
         BtnPickSaveDir.Click += (_, _) => App.Activity?.OpenFolderPicker(MainActivity.RequestSaveTreeCode);
@@ -156,6 +162,10 @@ public sealed partial class MainView : UserControl
         BtnExportSave.Click += async (_, _) => await RunSafe(ExportSelectedSaveAsync);
         BtnImportSave.Click += (_, _) => App.Activity?.OpenDocumentPicker(MainActivity.RequestSaveFileCode, "*/*");
         BtnClearSave.Click += async (_, _) => await RunSafe(ClearSelectedSaveAsync);
+        SaveGamePicker.SelectionChanged += (_, _) => UpdateSaveActionButtons();
+        BtnExportChipSave.Click += async (_, _) => await RunSafe(ExportChipSaveAsync);
+        BtnImportChipSave.Click += (_, _) => App.Activity?.OpenDocumentPicker(MainActivity.RequestChipSaveFileCode, "*/*");
+        BtnClearChipSave.Click += async (_, _) => await RunSafe(ClearChipSaveAsync);
 
         // Tab 2: Tools
         WireCameraEvents();
@@ -163,9 +173,12 @@ public sealed partial class MainView : UserControl
         BtnMeasureRtc.Click += async (_, _) => await RunSafe(MeasureGbaRtcAsync);
         BtnSyncRtc.Click += async (_, _) => await RunSafe(SyncRtcAsync);
         BtnRtcOffset.Click += (_, _) => App.Activity?.OpenDocumentPicker(MainActivity.RequestRtcOffsetSaveCode, "*/*");
+        BtnEditRtc.Click += (_, _) => OpenEditRtcModal();
         BtnReadGyro.Click += async (_, _) => await RunSafe(ReadGyroAsync);
         BtnReadTilt.Click += async (_, _) => await RunSafe(ReadTiltAsync);
         BtnMonitorGyro.Click += (_, _) => ToggleSensorMonitor();
+        BtnZeroGyro.Click += async (_, _) => await RunSafe(ZeroOfficialGyroAsync);
+        BtnPulseRumble.Click += async (_, _) => await RunSafe(PulseOfficialRumbleAsync);
         BtnQueryHaptics.Click += async (_, _) => await RunSafe(QueryHapticsAsync);
         BtnWriteHaptics.Click += (_, _) =>
         {
@@ -177,7 +190,11 @@ public sealed partial class MainView : UserControl
         LangPicker.SelectionChanged += (_, _) => OnLanguageChanged();
         ThemePicker.SelectionChanged += (_, _) => OnThemeChanged();
         BtnCoverSource.Click += (_, _) => CycleCoverSource();
-        ChkWaitcnt.IsCheckedChanged += (_, _) => AppConfigService.SaveWaitcntPatchEnabled(ChkWaitcnt.IsChecked == true);
+        ChkWaitcnt.IsCheckedChanged += (_, _) =>
+        {
+            if (updatingUi) return;
+            session.SetDefaultWaitcntPatch(ChkWaitcnt.IsChecked == true, applyToPendingRows: false);
+        };
         ChkAutoUpdate.IsCheckedChanged += (_, _) => AppConfigService.SaveClientAutoUpdate(ChkAutoUpdate.IsChecked == true);
         ChkAutoSyncMenu.IsCheckedChanged += (_, _) =>
         {
@@ -194,7 +211,8 @@ public sealed partial class MainView : UserControl
             if (availableUpdate is { } pending) await PromptInstallAndroidUpdateAsync(pending);
             else await CheckForUpdatesAsync(showUpToDate: true);
         };
-        BtnPickFont.Click += (_, _) => App.Activity?.OpenDocumentPicker(MainActivity.RequestFontFileCode, "*/*");
+        BtnPickFont.Click += (_, _) => App.Activity?.OpenDocumentPicker(MainActivity.RequestFontFileCode, "*/*", allowMultiple: true);
+        BtnAbout.Click += (_, _) => OpenAboutModal();
         BtnClearCache.Click += (_, _) =>
         {
             if (App.Activity is not { } act) return;
@@ -225,23 +243,76 @@ public sealed partial class MainView : UserControl
         NavGrid.SizeChanged += (_, _) => UpdateNavIndicator(currentTabIndex);
         AttachedToVisualTree += (_, _) =>
         {
+            HookSystemEvents();
             UpdateNavIndicator(currentTabIndex);
             HookBackButton();
         };
         DetachedFromVisualTree += (_, _) =>
         {
+            previewModalOpen = false;
+            _ = StopActivePreviewAsync();
             CancelAutoGbaMenuSync();
+            DisposePendingSave();
+            UnhookSystemEvents();
             UnhookBackButton();
+            var detachedModal = activeModal;
+            activeModal = null;
+            if (detachedModal?.OnClosed is { } cleanup)
+            {
+                try { cleanup(); } catch { }
+            }
+            while (modalQueue.Count > 0)
+            {
+                var queued = modalQueue.Dequeue();
+                if (queued.OnClosed is { } qCleanup)
+                {
+                    try { qCleanup(); } catch { }
+                }
+            }
             ClearCoverThumbCache();
         };
 
-        // System events
-        AndroidUsbSerialManager.DevicesChanged += () => Dispatcher.UIThread.Post(() => RefreshDevices(false));
-        MainActivity.FolderPicked += (uri, code) => Dispatcher.UIThread.Post(() => OnFolderPicked(uri, code));
-        MainActivity.FilePicked += (uri, code) => Dispatcher.UIThread.Post(() => OnFilePicked(uri, code));
-        MainActivity.FileSavePicked += uri => Dispatcher.UIThread.Post(() => OnFileSavePicked(uri));
-        MainActivity.PickerCanceled += code => Dispatcher.UIThread.Post(() => OnPickerCanceled(code));
-        BurnForegroundService.CancelRequested += () => activeCts?.Cancel();
+        HookSystemEvents();
+    }
+
+    private void OnDevicesChangedEvent() => Dispatcher.UIThread.Post(() => RefreshDevices(false));
+    private void OnFolderPickedEvent(Android.Net.Uri uri, int code) => Dispatcher.UIThread.Post(() => OnFolderPicked(uri, code));
+    private void OnFilePickedEvent(Android.Net.Uri uri, int code) => Dispatcher.UIThread.Post(() => OnFilePicked(uri, code));
+    private void OnFilesPickedEvent(IReadOnlyList<Android.Net.Uri> uris, int code) => Dispatcher.UIThread.Post(() => OnFilesPicked(uris, code));
+    private void OnFileSavePickedEvent(Android.Net.Uri uri) => Dispatcher.UIThread.Post(() => OnFileSavePicked(uri));
+    private void OnPickerCanceledEvent(int code) => Dispatcher.UIThread.Post(() => OnPickerCanceled(code));
+    private void OnForegroundCancelEvent() => activeCts?.Cancel();
+    private void OnActivityPausedEvent() => Dispatcher.UIThread.Post(() => activePreviewSession?.SetPaused(true));
+    private void OnActivityStoppedEvent() => Dispatcher.UIThread.Post(() => { _ = StopActivePreviewAsync(); });
+
+    private void HookSystemEvents()
+    {
+        if (systemEventsHooked) return;
+        systemEventsHooked = true;
+        AndroidUsbSerialManager.DevicesChanged += OnDevicesChangedEvent;
+        MainActivity.FolderPicked += OnFolderPickedEvent;
+        MainActivity.FilePicked += OnFilePickedEvent;
+        MainActivity.FilesPicked += OnFilesPickedEvent;
+        MainActivity.FileSavePicked += OnFileSavePickedEvent;
+        MainActivity.PickerCanceled += OnPickerCanceledEvent;
+        MainActivity.ActivityPaused += OnActivityPausedEvent;
+        MainActivity.ActivityStopped += OnActivityStoppedEvent;
+        BurnForegroundService.CancelRequested += OnForegroundCancelEvent;
+    }
+
+    private void UnhookSystemEvents()
+    {
+        if (!systemEventsHooked) return;
+        systemEventsHooked = false;
+        AndroidUsbSerialManager.DevicesChanged -= OnDevicesChangedEvent;
+        MainActivity.FolderPicked -= OnFolderPickedEvent;
+        MainActivity.FilePicked -= OnFilePickedEvent;
+        MainActivity.FilesPicked -= OnFilesPickedEvent;
+        MainActivity.FileSavePicked -= OnFileSavePickedEvent;
+        MainActivity.PickerCanceled -= OnPickerCanceledEvent;
+        MainActivity.ActivityPaused -= OnActivityPausedEvent;
+        MainActivity.ActivityStopped -= OnActivityStoppedEvent;
+        BurnForegroundService.CancelRequested -= OnForegroundCancelEvent;
     }
 
     private void HookBackButton()
@@ -335,7 +406,7 @@ public sealed partial class MainView : UserControl
         if (index == 3 && logDirty)
         {
             logDirty = false;
-            LogBox.Text = string.Join("\n", logs);
+            LogBox.Text = logs.BuildText();
         }
 
         MainScroll.Offset = Vector.Zero;
@@ -383,6 +454,14 @@ public sealed partial class MainView : UserControl
         BtnExportSave.IsEnabled = !isBusy;
         BtnImportSave.IsEnabled = !isBusy;
         BtnClearSave.IsEnabled = !isBusy;
+        BtnExportChipSave.IsEnabled = !isBusy;
+        BtnImportChipSave.IsEnabled = !isBusy;
+        BtnClearChipSave.IsEnabled = !isBusy;
+        if (!isBusy)
+        {
+            UpdateSaveActionButtons();
+            RefreshChipSaveCard();
+        }
         BtnCamRead.IsEnabled = !isBusy;
         BtnCamOpenSav.IsEnabled = !isBusy;
         BtnCamWrite.IsEnabled = !isBusy;
@@ -396,6 +475,8 @@ public sealed partial class MainView : UserControl
         BtnRtcOffset.IsEnabled = !isBusy;
         BtnReadGyro.IsEnabled = !isBusy;
         BtnReadTilt.IsEnabled = !isBusy;
+        BtnZeroGyro.IsEnabled = !isBusy;
+        BtnPulseRumble.IsEnabled = !isBusy;
         BtnQueryHaptics.IsEnabled = !isBusy;
         BtnWriteHaptics.IsEnabled = !isBusy;
         BtnMonitorGyro.IsEnabled = !isBusy || allowMonitorStop;
@@ -613,6 +694,9 @@ public sealed partial class MainView : UserControl
             case MainActivity.RequestSaveFileCode:
                 _ = RunSafe(() => ImportSaveUriAsync(uri));
                 break;
+            case MainActivity.RequestChipSaveFileCode:
+                _ = RunSafe(() => ImportChipSaveUriAsync(uri));
+                break;
             case MainActivity.RequestHapticBankCode:
                 if (pickingHapticForConfig)
                     _ = RunSafe(() => HandleHapticBankPickedInConfigAsync(uri));
@@ -620,7 +704,7 @@ public sealed partial class MainView : UserControl
                     _ = RunSafe(() => WriteHapticsFromUriAsync(uri));
                 break;
             case MainActivity.RequestFontFileCode:
-                _ = RunSafe(() => ImportFontUriAsync(uri));
+                _ = RunSafe(() => ImportFontUrisAsync([uri]));
                 break;
             case MainActivity.RequestMenuRomCode:
                 _ = RunSafe(() => ImportCustomMenuUriAsync(uri));
@@ -637,20 +721,46 @@ public sealed partial class MainView : UserControl
             case MainActivity.RequestRtcOffsetSaveCode:
                 _ = RunSafe(() => ComputeAndApplyRtcOffsetFromUriAsync(uri));
                 break;
+            case MainActivity.RequestPreviewCoreCode:
+                _ = HandlePreviewCorePickedAsync(uri);
+                break;
+            case MainActivity.RequestPreviewCustomMenuCode:
+                _ = HandlePreviewCustomMenuPickedAsync(uri);
+                break;
         }
     }
 
-    private void RequestFileSave(string suggestedName, string mimeType, byte[] data, string? label = null, Action? onSaved = null)
+    private void RequestFileSave(string suggestedName, string mimeType, byte[] data, string? label = null, Action? onSaved = null, Action<bool>? onCompleted = null)
+    {
+        if (savingFile)
+        {
+            onCompleted?.Invoke(false);
+            ShowNoticeModal(TM("op_busy", "Another operation is already in progress. Please wait."),
+                TM("save_in_progress", "Another file save is already in progress. Please wait."));
+            return;
+        }
+        var act = App.Activity;
+        if (act is null)
+        {
+            onCompleted?.Invoke(false);
+            return;
+        }
+        DisposePendingSave();
+        pendingSave = new PendingFileSave(data, null, label ?? suggestedName, false, onSaved, onCompleted);
+        act.OpenCreateFilePicker(suggestedName, mimeType, label ?? suggestedName);
+    }
+
+    private Task<bool> RequestFileSaveAndWaitAsync(string suggestedName, string mimeType, byte[] data, string? label = null)
     {
         if (savingFile)
         {
             ShowNoticeModal(TM("op_busy", "Another operation is already in progress. Please wait."),
                 TM("save_in_progress", "Another file save is already in progress. Please wait."));
-            return;
+            return Task.FromResult(false);
         }
-        DisposePendingSave();
-        pendingSave = new PendingFileSave(data, null, label ?? suggestedName, false, onSaved);
-        App.Activity?.OpenCreateFilePicker(suggestedName, mimeType, label ?? suggestedName);
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        RequestFileSave(suggestedName, mimeType, data, label, onCompleted: ok => tcs.TrySetResult(ok));
+        return tcs.Task;
     }
 
     private void RequestTempFileSave(string suggestedName, string mimeType, string tempFilePath, string? label = null, Action? onSaved = null)
@@ -675,6 +785,7 @@ public sealed partial class MainView : UserControl
         {
             try { if (File.Exists(old.TempFilePath)) File.Delete(old.TempFilePath); } catch { }
         }
+        old?.OnCompleted?.Invoke(false);
     }
 
     private void OnPickerCanceled(int requestCode)
@@ -690,9 +801,14 @@ public sealed partial class MainView : UserControl
                 break;
             case MainActivity.RequestCoverImageCode:
                 pendingCoverEditIndex = -1;
+                if (coverMgrReturnCallback is { } ret)
+                    OpenCoverManagerModal(ret);
                 break;
             case MainActivity.RequestHapticBankCode:
                 pickingHapticForConfig = false;
+                break;
+            case MainActivity.RequestPreviewCustomMenuCode:
+                OnPreviewCustomMenuCanceled();
                 break;
         }
     }
@@ -729,6 +845,7 @@ public sealed partial class MainView : UserControl
                 Dispatcher.UIThread.Post(() =>
                 {
                     save.OnSaved?.Invoke();
+                    save.OnCompleted?.Invoke(true);
                     AddLog(TMf("file_saved", "Saved file: {0} ({1:N0} bytes)", label, writtenBytes));
                 });
             }
@@ -736,6 +853,7 @@ public sealed partial class MainView : UserControl
             {
                 Dispatcher.UIThread.Post(() =>
                 {
+                    save.OnCompleted?.Invoke(false);
                     AddLog(TMf("err_prefix", "Error: {0}", ex.Message));
                     ShowNoticeModal(TM("op_failed_title", "Operation Failed"), ex.Message);
                 });
@@ -751,28 +869,59 @@ public sealed partial class MainView : UserControl
         });
     }
 
-    private async Task ImportFontUriAsync(Android.Net.Uri uri)
+    private void OnFilesPicked(IReadOnlyList<Android.Net.Uri> uris, int requestCode)
     {
-        if (App.Activity is not { } act) return;
-        string rawName = act.GetDisplayName(uri, "custom.bdf");
-        string name = Path.GetFileName(rawName);
-        foreach (char bad in Path.GetInvalidFileNameChars())
-            name = name.Replace(bad, '_');
-        if (string.IsNullOrWhiteSpace(name) || name is "." or "..")
-            name = "custom.bdf";
+        if (requestCode == MainActivity.RequestFontFileCode)
+            _ = RunSafe(() => ImportFontUrisAsync(uris));
+    }
 
+    private async Task ImportFontUrisAsync(IReadOnlyList<Android.Net.Uri> uris)
+    {
+        if (App.Activity is not { } act || uris.Count == 0) return;
         string fontsDir = Path.GetFullPath(act.GetWritableDirectory(Path.Combine("Assets", "Fonts")));
-        string dest = Path.GetFullPath(Path.Combine(fontsDir, name));
-        if (!dest.StartsWith(fontsDir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            throw new IOException(TM("saf_write_failed", "Could not open destination file for writing."));
-
-        byte[] bytes = await act.ReadBytesFromUriAsync(uri);
-        await File.WriteAllBytesAsync(dest, bytes);
-        session.FontPath = dest;
-        AppConfigService.SaveGbcFontName(name);
-        FontPathText.Text = TMf("font_label", "GB/MIX Font: {0}", name);
-        RenderPreview();
-        AddLog(TMf("font_imported", "Imported font: {0}", name));
+        Directory.CreateDirectory(fontsDir);
+        string stagingDir = Path.Combine(act.CacheDir?.AbsolutePath ?? Path.GetTempPath(), "font_stage_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stagingDir);
+        var stagedPaths = new List<string>(uris.Count);
+        try
+        {
+            foreach (var uri in uris)
+            {
+                string rawName = act.GetDisplayName(uri, "custom.ttf");
+                string name = Path.GetFileName(rawName);
+                foreach (char bad in Path.GetInvalidFileNameChars())
+                    name = name.Replace(bad, '_');
+                if (string.IsNullOrWhiteSpace(name) || name is "." or "..")
+                    name = "custom.ttf";
+                string staged = Path.Combine(stagingDir, name);
+                byte[] bytes = await act.ReadBytesFromUriAsync(uri);
+                await File.WriteAllBytesAsync(staged, bytes);
+                stagedPaths.Add(staged);
+            }
+            var report = await session.ImportGbcFontsAsync(
+                stagedPaths,
+                name => ShowConfirmAsync(
+                    TM("settings_pick_font", "Import Font"),
+                    LocalizedText.Tf("resources", "replace_font", "Replace the existing font {0}?", name),
+                    destructive: true),
+                fontsDir);
+            if (report.ImportedNames.Count == 1)
+            {
+                string single = report.ImportedNames[0];
+                string full = Path.Combine(fontsDir, single);
+                session.SetGbcPreviewFont(full, single);
+                FontPathText.Text = TMf("font_label", "GB/MIX Font: {0}", single);
+                RenderQueue();
+            }
+            else if (report.ImportedNames.Count > 1)
+            {
+                RenderPreview();
+            }
+        }
+        finally
+        {
+            try { if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, true); } catch { }
+        }
     }
 
     private void CycleCoverSource()
@@ -801,13 +950,22 @@ public sealed partial class MainView : UserControl
 
     private void AddLog(string msg)
     {
-        string line = $"[{DateTime.Now:HH:mm:ss}] {msg}";
-        logs.Insert(0, line);
-        if (logs.Count > 120) logs.RemoveAt(logs.Count - 1);
+        logs.Append($"[{DateTime.Now:HH:mm:ss}] {msg}");
+        FlushAndroidLog();
+    }
+
+    private void AddProgressLog(string key, string msg)
+    {
+        logs.AppendOrReplace(key, $"[{DateTime.Now:HH:mm:ss}] {msg}");
+        FlushAndroidLog();
+    }
+
+    private void FlushAndroidLog()
+    {
         if (currentTabIndex == 3)
         {
             logDirty = false;
-            LogBox.Text = string.Join("\n", logs);
+            LogBox.Text = logs.BuildText();
         }
         else
         {
@@ -820,6 +978,114 @@ public sealed partial class MainView : UserControl
 
     private void ShowModalWithCancel(string title, Action<StackPanel> buildBody, Action onCancel, params (string Label, string Style, Action OnClick)[] buttons) =>
         ShowModalCore(new ModalDescriptor(title, buildBody, buttons, onCancel));
+
+    private void ShowModalWithCleanup(string title, Action<StackPanel> buildBody, Action onClosed, params (string Label, string Style, Action OnClick)[] buttons) =>
+        ShowModalCore(new ModalDescriptor(title, buildBody, buttons, OnCancel: null, OnClosed: onClosed));
+
+    private void OpenAboutModal()
+    {
+        var data = Form1.BuildAboutDialogData(App.Activity?.GetDisplayVersion() ?? "");
+        bool isDark = ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark;
+        var accentBrush = new SolidColorBrush(isDark
+            ? Avalonia.Media.Color.FromRgb(45, 212, 191)
+            : Avalonia.Media.Color.FromRgb(0, 105, 81));
+        var mutedBrush = new SolidColorBrush(Avalonia.Media.Color.FromArgb(180, 128, 128, 128));
+
+        void OpenSafeUrl(string? url)
+        {
+            if (!Form1.IsSafeExternalUrl(url)) return;
+            try { App.Activity?.OpenUrl(url!); }
+            catch (Exception ex) { AddLog(ex.Message); }
+        }
+
+        Control MakeLinkOrText(AboutLinkEntry entry, double fontSize = 12)
+        {
+            if (Form1.IsSafeExternalUrl(entry.Url))
+            {
+                string url = entry.Url!;
+                var btn = new AvButton
+                {
+                    Content = new TextBlock
+                    {
+                        Text = entry.Label,
+                        FontSize = fontSize,
+                        Foreground = accentBrush,
+                        TextDecorations = TextDecorations.Underline,
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Padding = new Thickness(0, 2),
+                    MinHeight = 0,
+                    HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+                };
+                btn.Click += (_, _) => OpenSafeUrl(url);
+                return btn;
+            }
+            return new TextBlock
+            {
+                Text = entry.Label,
+                FontSize = fontSize,
+                Opacity = 0.88,
+                TextWrapping = TextWrapping.Wrap,
+            };
+        }
+
+        ShowModal(
+            TM("settings_about", "About & Acknowledgements"),
+            body =>
+            {
+                body.Spacing = 8;
+                body.Children.Add(new TextBlock { Text = data.AppTitle, FontSize = 15, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap });
+                body.Children.Add(MakeLinkOrText(new AboutLinkEntry(data.ProjectLabel, data.ProjectUrl), 12));
+                body.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Avalonia.Media.Color.FromArgb(70, 128, 128, 128)) });
+
+                var list = new StackPanel { Spacing = 8 };
+                foreach (var section in data.Sections)
+                {
+                    var group = new StackPanel { Spacing = 2 };
+                    group.Children.Add(new TextBlock { Text = section.Title, FontSize = 12, FontWeight = FontWeight.SemiBold });
+                    foreach (var item in section.Items)
+                        group.Children.Add(MakeLinkOrText(item, 12));
+                    list.Children.Add(group);
+                }
+
+                body.Children.Add(new ScrollViewer { MaxHeight = 360, Content = list });
+                body.Children.Add(new TextBlock { Text = data.FooterNote, FontSize = 11, Foreground = mutedBrush, TextWrapping = TextWrapping.Wrap });
+            },
+            (TM("about_view_licenses", "View Licenses"), "", () =>
+            {
+                string noticeText;
+                try
+                {
+                    using var stream = App.Activity?.Assets?.Open("LICENSES/NOTICE.txt");
+                    if (stream is null) throw new FileNotFoundException("LICENSES/NOTICE.txt");
+                    using var reader = new StreamReader(stream);
+                    noticeText = reader.ReadToEnd();
+                }
+                catch (Exception ex)
+                {
+                    noticeText = ex.Message;
+                }
+                CloseModal();
+                ShowModal(
+                    TM("about_view_licenses", "View Licenses"),
+                    b => b.Children.Add(new ScrollViewer
+                    {
+                        MaxHeight = 420,
+                        Content = new TextBlock
+                        {
+                            Text = noticeText,
+                            FontSize = 11,
+                            FontFamily = FontFamily.Parse("monospace"),
+                            TextWrapping = TextWrapping.Wrap,
+                        },
+                    }),
+                    (TM("btn_close", "Close"), "primary", CloseModal));
+            }),
+            (TM("about_open_github", "Open GitHub"), "", () => OpenSafeUrl(data.ProjectUrl)),
+            (TM("btn_close", "Close"), "primary", CloseModal));
+    }
 
     private void ShowModalCore(ModalDescriptor descriptor)
     {
@@ -876,7 +1142,12 @@ public sealed partial class MainView : UserControl
 
     private void CloseModal()
     {
+        var closing = activeModal;
         activeModal = null;
+        if (closing?.OnClosed is { } cleanup)
+        {
+            try { cleanup(); } catch { }
+        }
         if (modalQueue.Count > 0)
         {
             var next = modalQueue.Dequeue();

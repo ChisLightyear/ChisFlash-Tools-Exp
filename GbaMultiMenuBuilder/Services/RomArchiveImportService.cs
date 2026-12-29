@@ -12,11 +12,84 @@ public sealed record ArchiveRomSource(string SourcePath, int? EntryIndex, string
 
 public static class RomArchiveImportService
 {
+    public static IComparer<string> NaturalPathComparer { get; } = Comparer<string>.Create(CompareNaturalPath);
+
+    public static string[] SortPathsNaturally(IEnumerable<string> paths) =>
+        paths.Where(p => !string.IsNullOrWhiteSpace(p))
+            .OrderBy(p => p, NaturalPathComparer)
+            .ToArray();
+
+    public static int CompareNatural(string? x, string? y)
+    {
+        if (ReferenceEquals(x, y)) return 0;
+        if (x is null) return -1;
+        if (y is null) return 1;
+
+        int ix = 0, iy = 0;
+        while (ix < x.Length && iy < y.Length)
+        {
+            bool dx = IsAsciiDigit(x[ix]);
+            bool dy = IsAsciiDigit(y[iy]);
+            if (dx && dy)
+            {
+                int sx = ix, sy = iy;
+                while (ix < x.Length && IsAsciiDigit(x[ix])) ix++;
+                while (iy < y.Length && IsAsciiDigit(y[iy])) iy++;
+
+                int zx = sx, zy = sy;
+                while (zx < ix && x[zx] == '0') zx++;
+                while (zy < iy && y[zy] == '0') zy++;
+
+                int sigLenX = ix - zx;
+                int sigLenY = iy - zy;
+                if (sigLenX != sigLenY) return sigLenX.CompareTo(sigLenY);
+
+                for (int k = 0; k < sigLenX; k++)
+                {
+                    int cmp = x[zx + k].CompareTo(y[zy + k]);
+                    if (cmp != 0) return cmp;
+                }
+
+                // 数值相同（如 "01" vs "1"）时按原始数字段长度稳定排序
+                int rawLenCmp = (ix - sx).CompareTo(iy - sy);
+                if (rawLenCmp != 0) return rawLenCmp;
+            }
+            else if (dx != dy)
+            {
+                return dx ? -1 : 1;
+            }
+            else
+            {
+                int sx = ix, sy = iy;
+                while (ix < x.Length && !IsAsciiDigit(x[ix])) ix++;
+                while (iy < y.Length && !IsAsciiDigit(y[iy])) iy++;
+                int cmp = string.Compare(x, sx, y, sy, Math.Min(ix - sx, iy - sy), StringComparison.OrdinalIgnoreCase);
+                if (cmp != 0) return cmp;
+                if ((ix - sx) != (iy - sy)) return (ix - sx).CompareTo(iy - sy);
+            }
+        }
+        return (x.Length - ix).CompareTo(y.Length - iy);
+    }
+
+    private static bool IsAsciiDigit(char c) => c is >= '0' and <= '9';
+
+    private static int CompareNaturalPath(string? x, string? y)
+    {
+        if (ReferenceEquals(x, y)) return 0;
+        if (x is null) return -1;
+        if (y is null) return 1;
+        string nx = x.Replace('\\', '/');
+        string ny = y.Replace('\\', '/');
+        int cmp = CompareNatural(nx, ny);
+        return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(nx, ny);
+    }
+
     public static bool IsGameFile(string path) => Path.GetExtension(path).ToLowerInvariant() is
         ".gba" or ".agb" or ".gb" or ".gbc" or ".nes" or ".md" or ".gen" or ".smd" or ".bin" or ".32x" or ".sfc" or ".smc";
     public static IEnumerable<string> ExpandPaths(IEnumerable<string> paths) => paths.SelectMany(path => Directory.Exists(path)
-        ? Directory.EnumerateFiles(path,"*",new EnumerationOptions{RecurseSubdirectories=true,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint})
+        ? (IEnumerable<string>)Directory.EnumerateFiles(path,"*",new EnumerationOptions{RecurseSubdirectories=true,IgnoreInaccessible=true,AttributesToSkip=FileAttributes.ReparsePoint})
             .Where(p=>IsGameFile(p)||Path.GetExtension(p).Equals(".zip",StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p => p, NaturalPathComparer)
         : new[]{path}).Distinct(StringComparer.OrdinalIgnoreCase);
 
     public static IReadOnlyList<ArchiveRomSource> Preview(string path)
@@ -46,6 +119,11 @@ public static class RomArchiveImportService
             result.Add(new(path,i,entry.FullName,title,entry.Length,platform,md));
         }
         if(result.Count==1)result[0]=result[0] with{Title=Path.GetFileNameWithoutExtension(path)};
+        else if(result.Count>1)result.Sort((a,b)=>
+        {
+            int cmp=CompareNaturalPath(a.EntryName,b.EntryName);
+            return cmp!=0?cmp:(a.EntryIndex??0).CompareTo(b.EntryIndex??0);
+        });
         return result;
     }
 

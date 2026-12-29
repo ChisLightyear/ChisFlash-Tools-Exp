@@ -11,9 +11,18 @@ public partial class Form1
         if (protocol.GbLinkGbc is { } link)
             return GbcCfiSectorMap.ReadBurnGeometry(link.ReadCfi(), measured, imageLength);
         byte[] cfi = new byte[GbcCfiSectorMap.CfiWindowBytes];
-        protocol.TryWriteGbc(0x00AA, [0x98], BeggarMaxWriteTimeoutMs);
-        protocol.TryReadGbc(0x0000, cfi, BeggarMaxWriteTimeoutMs);
-        protocol.TryWriteGbc(0x0000, [0xF0], BeggarMaxWriteTimeoutMs);
-        return GbcCfiSectorMap.ReadBurnGeometry(cfi, measured, imageLength);
+        bool cfiOk;
+        try
+        {
+            cfiOk = protocol.TryWriteGbc(0x00AA, [0x98], BeggarMaxWriteTimeoutMs) &&
+                    protocol.TryReadGbc(0x0000, cfi, BeggarMaxWriteTimeoutMs);
+        }
+        finally
+        {
+            protocol.TryWriteGbc(0x0000, [0xF0], BeggarMaxWriteTimeoutMs);
+        }
+        return cfiOk
+            ? GbcCfiSectorMap.ReadBurnGeometry(cfi, measured, imageLength)
+            : GbcCfiSectorMap.UseMeasuredGeometry(measured, imageLength);
     }
 }

@@ -129,6 +129,11 @@
                   <ProgressBar x:Name="QueueCapBar" Classes="cap-bar" Minimum="0" Maximum="100" Value="0" IsVisible="False" />
                 </StackPanel>
 
+                <Border x:Name="WorkspaceBannerCard" IsVisible="False" CornerRadius="8" Padding="9,6"
+                        Background="{DynamicResource SystemControlBackgroundBaseLowBrush}" BorderThickness="1" BorderBrush="#26006951">
+                  <TextBlock x:Name="WorkspaceBannerText" FontSize="11" TextWrapping="Wrap" />
+                </Border>
+
                 <StackPanel x:Name="QueueHost" Spacing="7" />
 
                 <TextBlock x:Name="QueueEmptyText" Text="Workspace is empty. Tap + Scan Dir to pick from a ROM folder, or + File for a single ROM/ZIP." FontSize="12" Opacity="0.65" TextWrapping="Wrap" />
@@ -172,6 +177,18 @@
                   <Button Grid.Column="2" x:Name="BtnClearSave" Content="Clear" Classes="danger" />
                 </Grid>
                 <TextBlock x:Name="SaveStatusText" Text="Official GBA/GBC, CHDR, MBC5 fixed-slot and MIX carts all use the shared desktop save pipeline." FontSize="11" Opacity="0.72" TextWrapping="Wrap" />
+              </StackPanel>
+            </Border>
+
+            <Border x:Name="ChipSaveCard" Classes="card" IsVisible="False">
+              <StackPanel Spacing="9">
+                <TextBlock x:Name="LblChipSaveTitle" Text="Current SRAM/FRAM Chip Save" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" />
+                <TextBlock x:Name="ChipSaveDescText" Text="" FontSize="12" Opacity="0.75" TextWrapping="Wrap" />
+                <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="8">
+                  <Button x:Name="BtnExportChipSave" Content="Export Chip" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="1" x:Name="BtnImportChipSave" Content="Import Chip" Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="2" x:Name="BtnClearChipSave" Content="Clear" Classes="danger" />
+                </Grid>
               </StackPanel>
             </Border>
 
@@ -265,7 +282,10 @@
                   <Button Grid.Column="1" x:Name="BtnMeasureRtc" Content="Measure" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                   <Button Grid.Column="2" x:Name="BtnSyncRtc" Content="Sync Time" Classes="primary" FontSize="12" Padding="4,5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                 </Grid>
-                <Button x:Name="BtnRtcOffset" Content="Offset from .sav" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                  <Button x:Name="BtnRtcOffset" Content="Offset from .sav" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="1" x:Name="BtnEditRtc" Content="Manual Edit / Reset…" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                </Grid>
               </StackPanel>
             </Border>
 
@@ -278,6 +298,10 @@
                   <Button x:Name="BtnReadGyro" Content="Read Gyro" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                   <Button Grid.Column="1" x:Name="BtnReadTilt" Content="Read Tilt" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                   <Button Grid.Column="2" x:Name="BtnMonitorGyro" Content="Live Monitor" Classes="primary" FontSize="12" Padding="4,5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                </Grid>
+                <Grid x:Name="OfficialGyroActionRow" IsVisible="False" ColumnDefinitions="*,*" ColumnSpacing="8">
+                  <Button x:Name="BtnZeroGyro" Content="Zero" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <Button Grid.Column="1" x:Name="BtnPulseRumble" Content="Pulse Rumble (120ms)" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                 </Grid>
                 <TextBlock x:Name="HapticsText" Text="Haptic bank: Not queried" FontSize="12" TextWrapping="Wrap" />
                 <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
@@ -334,7 +358,10 @@
                   <Button Grid.Column="1" x:Name="BtnSyncMenus" Content="Sync Menus" Classes="subtle" />
                 </Grid>
                 <TextBlock x:Name="RomDirText" Text="ROM scan folder: Not granted" FontSize="12" TextWrapping="Wrap" Opacity="0.78" />
-                <Button x:Name="BtnClearCache" Content="Clear SAF Cache" Classes="subtle" HorizontalAlignment="Left" />
+                <WrapPanel Orientation="Horizontal">
+                  <Button x:Name="BtnClearCache" Content="Clear SAF Cache" Classes="subtle" Margin="0,0,8,0" />
+                  <Button x:Name="BtnAbout" Content="About &amp; Acknowledgements" Classes="subtle" />
+                </WrapPanel>
               </StackPanel>
             </Border>
 

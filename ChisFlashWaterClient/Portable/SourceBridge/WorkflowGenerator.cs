@@ -64,8 +64,8 @@ public sealed class WorkflowGenerator : IIncrementalGenerator
         });
     }
 
-    private static readonly DiagnosticDescriptor Missing = new("CHIS001", "共享成员缺失",
-        "桌面事务清单中的成员已更名或移除：{0}", "ChisFlash", DiagnosticSeverity.Error, true);
+    private static readonly DiagnosticDescriptor Missing = new("CHIS001", "Missing shared member",
+        "Shared workflow member was renamed or removed: {0}", "ChisFlash", DiagnosticSeverity.Error, true);
 
     private static bool PortableUsing(UsingDirectiveSyntax directive)
     {

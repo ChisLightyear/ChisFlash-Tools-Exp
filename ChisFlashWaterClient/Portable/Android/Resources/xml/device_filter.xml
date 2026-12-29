@@ -19,4 +19,9 @@
   <usb-device vendor-id="4617" product-id="45073" />
   <!-- 2FE3:000A  GB-Link legacy Zephyr -->
   <usb-device vendor-id="12259" product-id="10" />
+  <!-- 1A86:55DB/55DC/55DD/55DE  WCH CH347 USB-SPI (Bacon / Beggar Bacon) -->
+  <usb-device vendor-id="6790" product-id="21979" />
+  <usb-device vendor-id="6790" product-id="21980" />
+  <usb-device vendor-id="6790" product-id="21981" />
+  <usb-device vendor-id="6790" product-id="21982" />
 </resources>

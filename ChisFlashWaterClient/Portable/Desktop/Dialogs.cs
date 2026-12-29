@@ -111,12 +111,31 @@ public sealed partial class MainWindow
             return control;
         }
         var wait = Option(TClient("desk_opt_waitcnt", "Apply WAITCNT patch"), options is not null && !session.IsGb && !row.Installed, options?.Waitcnt == true);
-        var sram = Option(TClient("desk_opt_sram", "Convert to SRAM"), options?.CanSram == true, options?.Sram == true);
+        var sram = Option(options?.IsFlash1MSram == true
+                ? TClient("desk_opt_sram_1m", "1 Mbit SRAM patch")
+                : TClient("desk_opt_sram_normal", "Standard SRAM patch"),
+            options?.CanSram == true, options?.Sram == true);
         var flash = Option(TClient("desk_opt_flash", "Convert to FLASH"), options?.CanFlash == true, options?.Flash == true);
-        var battery = Option(TClient("desk_opt_batteryless", "Batteryless patch"), options?.CanBatteryless == true, options?.Batteryless == true);
+        var battery = Option(TClient("desk_opt_batteryless", "Batteryless patch"), options?.BatterylessSupported == true, options?.Batteryless == true);
         var dedicated = Option(TClient("desk_opt_dedicated", "Dedicated save banks"), options?.CanEditSave == true, options?.Dedicated == true);
-        sram.IsCheckedChanged += (_, _) => { if (sram.IsChecked == true) flash.IsChecked = false; };
-        flash.IsCheckedChanged += (_, _) => { if (flash.IsChecked == true) sram.IsChecked = false; };
+        void SyncBatterylessUi()
+        {
+            if (options is null || !options.BatterylessSupported) return;
+            bool allow = flash.IsChecked != true && (!options.BatterylessRequiresSram || sram.IsChecked == true);
+            battery.IsEnabled = allow;
+            if (!allow) battery.IsChecked = false;
+        }
+        SyncBatterylessUi();
+        sram.IsCheckedChanged += (_, _) =>
+        {
+            if (sram.IsChecked == true) flash.IsChecked = false;
+            SyncBatterylessUi();
+        };
+        flash.IsCheckedChanged += (_, _) =>
+        {
+            if (flash.IsChecked == true) sram.IsChecked = false;
+            SyncBatterylessUi();
+        };
         bool coverChanged = false;
         string? pendingCoverPath = null;
         if (session.CanEditCover(row.Index))
@@ -202,31 +221,43 @@ public sealed partial class MainWindow
     {
         public required int RowIndex { get; init; }
         public required string Title { get; init; }
+        public required string CartTitle { get; init; }
         public required string GameCode { get; init; }
         public required string SizeText { get; init; }
         public required bool Installed { get; init; }
-        public required bool HadInstalledCover { get; init; }
-        public required string? OriginalPath { get; init; }
-        public required bool OriginalCleared { get; init; }
+        public required bool HadOriginalCartCover { get; init; }
+        public required string? InitialWorkspacePath { get; init; }
+        public required bool InitialWorkspaceCleared { get; init; }
+        public required string InitialWorkspaceTitle { get; init; }
 
         public string? DraftPath { get; set; }
         public bool DraftCleared { get; set; }
+        public string DraftTitle { get; set; } = "";
         public bool IsManual { get; set; }
         public bool IsMatched { get; set; }
-        public bool Changed { get; set; }
         public string? TransientNote { get; set; }
 
-        public bool HasCover => !DraftCleared && (!string.IsNullOrWhiteSpace(DraftPath) || HadInstalledCover);
+        public bool HasCover => !DraftCleared && (!string.IsNullOrWhiteSpace(DraftPath) || HadOriginalCartCover);
+        public bool DraftCoverDirtyForCart => DraftCleared || !string.IsNullOrWhiteSpace(DraftPath);
+        public bool DraftTitleDirtyForCart => !string.Equals(DraftTitle.Trim(), CartTitle, StringComparison.Ordinal);
+        public bool HasPendingCartCommit => DraftCoverDirtyForCart || DraftTitleDirtyForCart;
+        public bool DialogCoverModified =>
+            DraftCleared != InitialWorkspaceCleared ||
+            !string.Equals(DraftPath ?? "", InitialWorkspacePath ?? "", StringComparison.OrdinalIgnoreCase);
+        public bool DialogTitleModified =>
+            !string.Equals(DraftTitle.Trim(), InitialWorkspaceTitle, StringComparison.Ordinal);
+        public bool HasAnyChange => HasPendingCartCommit || DialogCoverModified || DialogTitleModified;
         public bool IsMatchable =>
             GameCode.Length == 4 &&
             !(!DraftCleared && !string.IsNullOrWhiteSpace(DraftPath)) &&
-            (DraftCleared || !HadInstalledCover);
+            (DraftCleared || !HadOriginalCartCover);
     }
 
     private async Task OpenCoverManagerDialog()
     {
         if (!session.CanBatchMatchCovers)
             throw new InvalidOperationException(TClient("desk_cover_gba_multicart_only", "Covers are available for GBA multicart games."));
+        await PromptCoverCsvNormalizationIfNeededAsync();
         var dialog = BuildCoverManagerDialog(Selected?.Index);
         await dialog.ShowDialog<bool>(this);
     }
@@ -238,19 +269,23 @@ public sealed partial class MainWindow
         {
             string? curPath = session.GetCurrentCoverFilePath(r.Index);
             bool cleared = session.IsCoverCleared(r.Index);
-            bool hadInstalled = session.HasInstalledCartCover(r.Index);
+            bool hadOriginalCart = session.HasOriginalInstalledCartCover(r.Index);
+            string cartTitle = session.GetInstalledMenuTitle(r.Index) ?? r.Title;
             return new CoverDraftItem
             {
                 RowIndex = r.Index,
                 Title = r.Title,
+                CartTitle = cartTitle,
                 GameCode = session.GetGbaGameCode(r.Index),
                 SizeText = r.SizeText,
                 Installed = r.Installed,
-                HadInstalledCover = hadInstalled,
-                OriginalPath = curPath,
-                OriginalCleared = cleared,
+                HadOriginalCartCover = hadOriginalCart,
+                InitialWorkspacePath = curPath,
+                InitialWorkspaceCleared = cleared,
+                InitialWorkspaceTitle = r.Title,
                 DraftPath = curPath,
                 DraftCleared = cleared,
+                DraftTitle = r.Title,
                 IsManual = !cleared && !string.IsNullOrWhiteSpace(curPath),
             };
         }).ToList();
@@ -394,6 +429,12 @@ public sealed partial class MainWindow
         var summaryText = new TextBlock { VerticalAlignment = VerticalAlignment.Center, FontSize = 12 };
         summaryText.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("Muted"));
         var cancelBtn = new Button { Content = TClient("desk_cancel", "Cancel"), IsCancel = true };
+        var writeCartBtn = new Button
+        {
+            Content = TClient("desk_cover_mgr_write_cart", "Write to Cart…"),
+            IsVisible = session.CanCommitCoversInPlace(out _),
+            IsEnabled = false,
+        };
         var applyBtn = new Button { Content = TClient("desk_save_changes", "Apply"), Classes = { "primary" }, IsDefault = true };
 
         var bottomBar = new Border
@@ -402,7 +443,7 @@ public sealed partial class MainWindow
             BorderThickness = new Thickness(0, 1, 0, 0),
             Child = new Grid
             {
-                ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
+                ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto,Auto"),
                 ColumnSpacing = 8,
             },
         };
@@ -410,18 +451,64 @@ public sealed partial class MainWindow
         var bottomGrid = (Grid)bottomBar.Child!;
         bottomGrid.Children.Add(summaryText);
         Grid.SetColumn(cancelBtn, 1); bottomGrid.Children.Add(cancelBtn);
-        Grid.SetColumn(applyBtn, 2); bottomGrid.Children.Add(applyBtn);
+        Grid.SetColumn(writeCartBtn, 2); bottomGrid.Children.Add(writeCartBtn);
+        Grid.SetColumn(applyBtn, 3); bottomGrid.Children.Add(applyBtn);
 
         void RenderSummary()
         {
             int total = drafts.Count;
             int covered = drafts.Count(d => d.HasCover);
             int matchable = drafts.Count(d => d.IsMatchable);
-            int dirty = drafts.Count(d => d.Changed);
+            int dirty = drafts.Count(d => d.HasPendingCartCommit);
             summaryText.Text = TfClient("desk_cover_mgr_summary",
                 "{0} games · {1} covered · {2} matchable · {3} pending",
                 total, covered, matchable, dirty);
+            writeCartBtn.IsEnabled = dirty > 0 && session.CanCommitCoversInPlace(out _);
         }
+
+        // M17/M18: 选中项快速预览、标题编辑、左右切项、导出 PNG、单项撤销
+        int selectedDraftIdx = Math.Max(0, drafts.FindIndex(d => d.RowIndex == focusIndex));
+        if (selectedDraftIdx >= drafts.Count) selectedDraftIdx = 0;
+        var selTitleBox = new TextBox { Width = 220, VerticalContentAlignment = VerticalAlignment.Center };
+        var selPrevBtn = new Button { Content = "‹", Width = 30 };
+        var selNextBtn = new Button { Content = "›", Width = 30 };
+        var selExportBtn = new Button { Content = TClient("desk_cover_mgr_btn_export", "Export PNG…") };
+        var selUndoBtn = new Button { Content = TClient("desk_cover_mgr_btn_undo", "Undo") };
+        var selPosText = new TextBlock { FontSize = 12, VerticalAlignment = VerticalAlignment.Center, FontFamily = new FontFamily("Consolas, Cascadia Mono, monospace") };
+        bool syncingSel = false;
+        void RefreshSelBar()
+        {
+            syncingSel = true;
+            try
+            {
+                bool hasAny = drafts.Count > 0;
+                selPrevBtn.IsEnabled = hasAny && selectedDraftIdx > 0;
+                selNextBtn.IsEnabled = hasAny && selectedDraftIdx < drafts.Count - 1;
+                if (!hasAny) { selTitleBox.IsEnabled = selExportBtn.IsEnabled = selUndoBtn.IsEnabled = false; selPosText.Text = "00/00"; return; }
+                var cur = drafts[selectedDraftIdx];
+                selPosText.Text = $"{selectedDraftIdx + 1:00}/{drafts.Count:00}";
+                selTitleBox.IsEnabled = true;
+                selTitleBox.Text = cur.DraftTitle;
+                selExportBtn.IsEnabled = cur.HasCover;
+                selUndoBtn.IsEnabled = cur.HasAnyChange;
+            }
+            finally { syncingSel = false; }
+        }
+        selTitleBox.TextChanged += (_, _) =>
+        {
+            if (syncingSel || drafts.Count == 0) return;
+            var cur = drafts[selectedDraftIdx];
+            cur.DraftTitle = selTitleBox.Text ?? "";
+            selUndoBtn.IsEnabled = cur.HasAnyChange;
+            RenderSummary();
+        };
+        var selBar = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            Margin = new Thickness(16, 0, 16, 8),
+            Children = { selPrevBtn, selPosText, selNextBtn, selTitleBox, selExportBtn, selUndoBtn },
+        };
 
         string DescribeStatus(CoverDraftItem d)
         {
@@ -434,7 +521,7 @@ public sealed partial class MainWindow
                     ? TfClient("desk_cover_mgr_status_matched", "Matched · {0}", fn)
                     : TfClient("desk_cover_mgr_status_manual", "Manual · {0}", fn);
             }
-            if (d.HadInstalledCover) return TClient("desk_cover_installed", "Installed cover on cart");
+            if (d.HadOriginalCartCover) return TClient("desk_cover_installed", "Installed cover on cart");
             return TClient("desk_cover_none", "No cover");
         }
 
@@ -479,11 +566,25 @@ public sealed partial class MainWindow
                 thumbBorder.Bind(Border.BackgroundProperty, this.GetResourceObservable("PreviewPanel"));
                 thumbBorder.Bind(Border.BorderBrushProperty, this.GetResourceObservable("Rule"));
                 var bmp = d.DraftCleared ? null : LoadThumb(d.DraftPath);
+                if (bmp is null && !d.DraftCleared && d.HadOriginalCartCover)
+                {
+                    try
+                    {
+                        string cacheKey = $"__cart__{d.RowIndex}";
+                        if (!thumbCache.TryGetValue(cacheKey, out bmp) && session.ExportInstalledCoverPng(d.RowIndex) is { } pngBytes)
+                        {
+                            using var ms = new MemoryStream(pngBytes);
+                            bmp = new Avalonia.Media.Imaging.Bitmap(ms);
+                            thumbCache[cacheKey] = bmp;
+                        }
+                    }
+                    catch { bmp = null; }
+                }
                 if (bmp is not null)
                 {
                     thumbBorder.Child = new Avalonia.Controls.Image { Source = bmp, Stretch = Stretch.UniformToFill };
                 }
-                else if (!d.DraftCleared && d.HadInstalledCover)
+                else if (!d.DraftCleared && d.HadOriginalCartCover)
                 {
                     var badge = new TextBlock
                     {
@@ -550,7 +651,7 @@ public sealed partial class MainWindow
                 ToolTip.SetTip(statusTb, statusTb.Text);
                 if (d.DraftCleared)
                     statusTb.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("WarnPillFill"));
-                else if (d.IsMatched || d.IsManual || d.HadInstalledCover)
+                else if (d.IsMatched || d.IsManual || d.HadOriginalCartCover)
                     statusTb.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("AccentInk"));
                 else
                     statusTb.Bind(TextBlock.ForegroundProperty, this.GetResourceObservable("Muted"));
@@ -599,7 +700,6 @@ public sealed partial class MainWindow
                             d.DraftCleared = false;
                             d.IsManual = false;
                             d.IsMatched = true;
-                            d.Changed = true;
                             d.TransientNote = null;
                         }
                         else
@@ -608,6 +708,7 @@ public sealed partial class MainWindow
                         }
                     }
                     catch (OperationCanceledException) { return; }
+                    RefreshSelBar();
                     RenderList();
                     RenderSummary();
                 };
@@ -621,8 +722,8 @@ public sealed partial class MainWindow
                         d.DraftCleared = false;
                         d.IsManual = true;
                         d.IsMatched = false;
-                        d.Changed = true;
                         d.TransientNote = null;
+                        RefreshSelBar();
                         RenderList();
                         RenderSummary();
                     }
@@ -634,8 +735,8 @@ public sealed partial class MainWindow
                     d.DraftCleared = true;
                     d.IsManual = false;
                     d.IsMatched = false;
-                    d.Changed = true;
                     d.TransientNote = null;
+                    RefreshSelBar();
                     RenderList();
                     RenderSummary();
                 };
@@ -658,8 +759,16 @@ public sealed partial class MainWindow
                     Child = rowGrid,
                 };
                 rowBorder.Bind(Border.BorderBrushProperty, this.GetResourceObservable("RowLine"));
-                if (focusIndex == d.RowIndex)
+                int rowDraftIndex = drafts.IndexOf(d);
+                if (selectedDraftIdx == rowDraftIndex)
                     rowBorder.Bind(Border.BackgroundProperty, this.GetResourceObservable("TableHeader"));
+                rowBorder.PointerPressed += (_, _) =>
+                {
+                    if (selectedDraftIdx == rowDraftIndex) return;
+                    selectedDraftIdx = rowDraftIndex;
+                    RefreshSelBar();
+                    RenderList();
+                };
                 listHost.Children.Add(rowBorder);
             }
         }
@@ -701,7 +810,6 @@ public sealed partial class MainWindow
                         d.DraftCleared = false;
                         d.IsManual = false;
                         d.IsMatched = true;
-                        d.Changed = true;
                         d.TransientNote = null;
                         hit++;
                     }
@@ -709,6 +817,7 @@ public sealed partial class MainWindow
                     {
                         d.TransientNote = TfClient("desk_online_cover_not_found", "No cover found ({0})", d.GameCode);
                     }
+                    RefreshSelBar();
                     RenderList();
                     RenderSummary();
                 }
@@ -720,15 +829,119 @@ public sealed partial class MainWindow
             finally { matchAllBtn.IsEnabled = true; }
         };
 
-        searchBox.TextChanged += (_, _) => RenderList();
-        cancelBtn.Click += (_, _) => dialog.Close(false);
-        applyBtn.Click += (_, _) =>
+        selPrevBtn.Click += (_, _) => { if (selectedDraftIdx > 0) { selectedDraftIdx--; RefreshSelBar(); RenderList(); } };
+        selNextBtn.Click += (_, _) => { if (selectedDraftIdx < drafts.Count - 1) { selectedDraftIdx++; RefreshSelBar(); RenderList(); } };
+        selExportBtn.Click += async (_, _) =>
         {
+            if (drafts.Count == 0) return;
+            var cur = drafts[selectedDraftIdx];
             try
             {
-                foreach (var d in drafts.Where(x => x.Changed))
+                byte[]? png = null;
+                if (!cur.DraftCleared && !string.IsNullOrWhiteSpace(cur.DraftPath) && File.Exists(cur.DraftPath))
                 {
-                    session.SetCover(d.RowIndex, d.DraftCleared ? null : d.DraftPath);
+                    png = Form1.EncodeCoverPngFromFile(cur.DraftPath);
+                }
+                else if (!cur.DraftCleared && cur.HadOriginalCartCover)
+                {
+                    png = session.ExportInstalledCoverPng(cur.RowIndex);
+                }
+                if (png is null) return;
+                string savePath = await Destination(TClient("desk_cover_mgr_btn_export", "Export PNG…"), cur.Title, "png");
+                await Task.Run(() => Form1.SaveFile(savePath, png));
+                AddLog(savePath);
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { ShowError(ex); }
+        };
+        selUndoBtn.Click += (_, _) =>
+        {
+            if (drafts.Count == 0) return;
+            var cur = drafts[selectedDraftIdx];
+            // 仅重置对话框内草稿，取消时不破坏外部工作区状态
+            cur.DraftPath = null;
+            cur.DraftCleared = false;
+            cur.DraftTitle = cur.CartTitle;
+            cur.IsManual = false;
+            cur.IsMatched = false;
+            cur.TransientNote = null;
+            RefreshSelBar();
+            RenderList();
+            RenderSummary();
+        };
+        bool isWritingToCart = false;
+        dialog.Closing += (_, e) =>
+        {
+            if (isWritingToCart) e.Cancel = true;
+        };
+        dialog.KeyDown += (_, e) =>
+        {
+            if (isWritingToCart || dialog.FocusManager?.GetFocusedElement() is TextBox) return;
+            if (e.Key == Avalonia.Input.Key.Left && selectedDraftIdx > 0)
+            { selectedDraftIdx--; RefreshSelBar(); RenderList(); e.Handled = true; }
+            else if (e.Key == Avalonia.Input.Key.Right && selectedDraftIdx < drafts.Count - 1)
+            { selectedDraftIdx++; RefreshSelBar(); RenderList(); e.Handled = true; }
+        };
+
+        searchBox.TextChanged += (_, _) => RenderList();
+        cancelBtn.Click += (_, _) => { if (!isWritingToCart) dialog.Close(false); };
+        writeCartBtn.Click += async (_, _) =>
+        {
+            if (isWritingToCart) return;
+            try
+            {
+                if (!session.CanCommitCoversInPlace(out string blocked))
+                { ShowError(new InvalidOperationException(blocked)); return; }
+                var edits = drafts.Select(d => new CoverCommitEntry(
+                    d.RowIndex, d.DraftTitle, d.DraftPath, d.DraftCleared,
+                    d.DraftCoverDirtyForCart, d.DraftTitleDirtyForCart)).ToArray();
+                if (!edits.Any(e => e.CoverChanged || e.TitleChanged)) return;
+                if (!await Confirm(TClient("desk_cover_inplace_confirm",
+                        "Write these cover/title changes directly to the cartridge menu area? ROM data and saves will not be erased."), true))
+                    return;
+                isWritingToCart = true;
+                topBar.IsEnabled = selBar.IsEnabled = scroller.IsEnabled = false;
+                cancelBtn.IsEnabled = writeCartBtn.IsEnabled = applyBtn.IsEnabled = false;
+                var ct = operation?.Token ?? CancellationToken.None;
+                bool closeAfterWrite = false;
+                try
+                {
+                    await Task.Run(() => session.CommitCoversAndTitlesInPlace(edits, ct), ct);
+                    closeAfterWrite = true;
+                }
+                catch
+                {
+                    if (session.Scan is null) closeAfterWrite = true;
+                    throw;
+                }
+                finally
+                {
+                    isWritingToCart = false;
+                    topBar.IsEnabled = selBar.IsEnabled = scroller.IsEnabled = true;
+                    cancelBtn.IsEnabled = applyBtn.IsEnabled = true;
+                    RenderSummary();
+                    Render();
+                    if (closeAfterWrite) dialog.Close(session.Scan is not null);
+                }
+            }
+            catch (Exception ex) { ShowError(ex); }
+        };
+        applyBtn.Click += (_, _) =>
+        {
+            if (isWritingToCart) return;
+            try
+            {
+                foreach (var d in drafts)
+                {
+                    if (d.DialogCoverModified)
+                    {
+                        if (!d.DraftCleared && string.IsNullOrWhiteSpace(d.DraftPath))
+                            session.RevertCover(d.RowIndex);
+                        else
+                            session.SetCover(d.RowIndex, d.DraftCleared ? null : d.DraftPath);
+                    }
+                    if (d.DialogTitleModified)
+                        session.Edit(d.RowIndex, d.DraftTitle, null);
                 }
                 Render();
                 dialog.Close(true);
@@ -743,16 +956,137 @@ public sealed partial class MainWindow
             thumbCache.Clear();
         };
 
-        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,*,Auto") };
+        var root = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*,Auto") };
         root.Children.Add(topBar);
-        Grid.SetRow(headerBar, 1); root.Children.Add(headerBar);
-        Grid.SetRow(scroller, 2); root.Children.Add(scroller);
-        Grid.SetRow(bottomBar, 3); root.Children.Add(bottomBar);
+        Grid.SetRow(selBar, 1); root.Children.Add(selBar);
+        Grid.SetRow(headerBar, 2); root.Children.Add(headerBar);
+        Grid.SetRow(scroller, 3); root.Children.Add(scroller);
+        Grid.SetRow(bottomBar, 4); root.Children.Add(bottomBar);
         dialog.Content = root;
 
+        RefreshSelBar();
         RenderList();
         RenderSummary();
         return dialog;
+    }
+
+    private async Task EditMenuHeaderTitleDialog()
+    {
+        if (!session.CanEditMenuHeaderTitle(out int maxLen, out string curTitle, out string reason))
+            throw new InvalidOperationException(reason);
+        var panel = new StackPanel { Spacing = 12 };
+        var dialog = Dialog(TClient("desk_menu_edit_menu_title", "Edit menu header title…"), panel, 420);
+        panel.Children.Add(Paragraph(TfClient("desk_menu_title_hint",
+            "Menu ROM header title (up to {0} printable ASCII characters):", maxLen)));
+        var input = new TextBox { Text = curTitle, MaxLength = maxLen };
+        panel.Children.Add(input);
+        var ok = new Button { Content = TClient("desk_save_changes", "Apply"), Classes = { "primary" }, IsDefault = true };
+        var cancel = new Button { Content = TClient("desk_cancel", "Cancel"), IsCancel = true };
+        ok.Click += (_, _) => dialog.Close(true);
+        cancel.Click += (_, _) => dialog.Close(false);
+        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { cancel, ok } });
+        if (!await dialog.ShowDialog<bool>(this)) return;
+        session.EditMenuHeaderTitle(input.Text ?? "");
+    }
+
+    private async Task OpenGbcMenuPreviewDialog()
+    {
+        var panel = new StackPanel { Spacing = 12 };
+        var dlg = Dialog(TClient("desk_menu_gbc_preview", "GBC preview & font…"), panel, 520);
+        var langCombo = new ComboBox
+        {
+            ItemsSource = new[] { "English", "中文" },
+            SelectedIndex = session.PreferredGbcMenuChoiceIndex,
+            MinWidth = 130,
+        };
+        var fontCombo = new ComboBox { MinWidth = 220 };
+        var img = new Avalonia.Controls.Image { Width = 320, Height = 288, Stretch = Stretch.Uniform };
+        Avalonia.Media.RenderOptions.SetBitmapInterpolationMode(img, Avalonia.Media.Imaging.BitmapInterpolationMode.None);
+        var hint = Paragraph("");
+        bool syncing = false;
+        IReadOnlyList<(string FileName, string DisplayName, string FullPath)> fonts = [];
+
+        void ReloadFonts()
+        {
+            syncing = true;
+            try
+            {
+                fonts = session.ListAvailableGbcFonts();
+                fontCombo.ItemsSource = fonts.Select(f => f.DisplayName).ToArray();
+                string cur = session.FontPath ?? "";
+                int idx = -1;
+                for (int i = 0; i < fonts.Count; i++)
+                {
+                    if (string.Equals(fonts[i].FileName, cur, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(fonts[i].FullPath, cur, StringComparison.OrdinalIgnoreCase))
+                    { idx = i; break; }
+                }
+                fontCombo.SelectedIndex = idx >= 0 ? idx : fonts.Count > 0 ? 0 : -1;
+            }
+            finally { syncing = false; }
+        }
+
+        void RefreshGbcImg()
+        {
+            fontCombo.IsEnabled = langCombo.SelectedIndex == 1 && fonts.Count > 0;
+            var old = img.Source;
+            img.Source = null;
+            (old as IDisposable)?.Dispose();
+            try
+            {
+                if (session.PreviewPng(0) is { } png)
+                {
+                    using var ms = new MemoryStream(png);
+                    img.Source = new Avalonia.Media.Imaging.Bitmap(ms);
+                    hint.Text = langCombo.SelectedIndex == 1
+                        ? T("ui", "gbc_preview_settings_hint", "Changes are previewed immediately and will be used the next time you burn or update the menu.")
+                        : T("ui", "gbc_preview_english_hint", "The English menu uses its built-in font. The selected language will be used the next time you burn or update the menu.");
+                }
+                else hint.Text = TClient("desk_font_12px", "Select a 12 px menu font.");
+            }
+            catch (Exception ex) { hint.Text = ex.Message; }
+        }
+
+        langCombo.SelectionChanged += (_, _) =>
+        {
+            if (syncing || langCombo.SelectedIndex < 0) return;
+            session.SetGbcPreviewLanguage(langCombo.SelectedIndex);
+            RefreshGbcImg();
+            Render();
+        };
+        fontCombo.SelectionChanged += (_, _) =>
+        {
+            if (syncing || fontCombo.SelectedIndex < 0 || fontCombo.SelectedIndex >= fonts.Count) return;
+            var picked = fonts[fontCombo.SelectedIndex];
+            session.SetGbcPreviewFont(picked.FullPath, picked.FileName);
+            RefreshGbcImg();
+            Render();
+        };
+
+        var importBtn = new Button { Content = TClient("desk_menu_choose_font", "Import…") };
+        importBtn.Click += async (_, _) =>
+        {
+            try
+            {
+                await ChooseFont();
+                ReloadFonts();
+                RefreshGbcImg();
+                Render();
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception ex) { ShowError(ex); }
+        };
+
+        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { langCombo, fontCombo, importBtn } });
+        panel.Children.Add(new Border { Child = img, HorizontalAlignment = HorizontalAlignment.Center, Padding = new Thickness(8) });
+        panel.Children.Add(hint);
+        var closeBtn = new Button { Content = TClient("cfg_close", "Close"), Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Right };
+        closeBtn.Click += (_, _) => dlg.Close();
+        panel.Children.Add(closeBtn);
+        dlg.Closed += (_, _) => { (img.Source as IDisposable)?.Dispose(); };
+        ReloadFonts();
+        RefreshGbcImg();
+        await dlg.ShowDialog(this);
     }
 
     private async Task ConfigureNes()
@@ -761,7 +1095,9 @@ public sealed partial class MainWindow
         var game = await Task.Run(() => session.ReadNesConfiguration(index));
         var info = game.Info;
         var panel = new StackPanel { Spacing = 10 };
-        var dialog = Dialog("NES · " + game.Name, panel);
+        var dialog = Dialog("NES · " + game.Name, panel, 540);
+        panel.Children.Add(Paragraph(
+            $"{T("fc", "header_mapper", "Original Mapper")}: {game.HeaderMapperDisplay} · PRG {info.PrgBytes / 1024} KiB · CHR-ROM {info.ChrBytes / 1024} KiB"));
         NumericUpDown Field(string label, int value, int maximum)
         {
             var field = new NumericUpDown { Minimum = 0, Maximum = maximum, Value = value, FormatString = "0", Width = 180 };
@@ -780,20 +1116,155 @@ public sealed partial class MainWindow
         var chrSave = Field("CHR NVRAM (B)", info.SaveChrRamBytes, 60 * 8192);
         var battery = new CheckBox { Content = TClient("desk_nes_battery", "Battery-backed save"), IsChecked = info.Battery };
         panel.Children.Add(battery);
-        var apply = new Button { Content = TClient("desk_apply", "Apply"), Classes = { "primary" } };
-        var detect = new Button { Content = TClient("desk_reidentify", "Reidentify") };
-        var cancel = new Button { Content = TClient("desk_cancel", "Cancel"), IsCancel = true };
-        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { cancel, detect, apply } });
-        apply.Click += (_, _) => dialog.Close(1);
-        detect.Click += (_, _) => dialog.Close(2);
-        cancel.Click += (_, _) => dialog.Close();
-        int choice = await dialog.ShowDialog<int>(this);
-        if (choice == 0) return;
+        var desc = Paragraph("");
+        desc.FontSize = 12;
+        panel.Children.Add(desc);
+        NesRomInfo? automatic = info;
+        bool syncingFields = false;
+        void LoadFields(NesRomInfo target, NesRomInfo? keepAuto = null)
+        {
+            syncingFields = true;
+            try
+            {
+                mapper.Value = Math.Clamp(target.Mapper, 0, 4095);
+                sub.Value = Math.Clamp(target.Submapper, 0, 15);
+                work.Value = Math.Clamp(target.WorkRamBytes, 0, 60 * 8192);
+                save.Value = Math.Clamp(target.SaveRamBytes, 0, 60 * 8192);
+                chr.Value = Math.Clamp(target.ChrRamBytes, 0, int.MaxValue);
+                chrSave.Value = Math.Clamp(target.SaveChrRamBytes, 0, 60 * 8192);
+                battery.IsChecked = target.Battery;
+                desc.Text = session.LocalizeMixMetadata(target.MetadataSource) +
+                            (target.Error is not null ? "\n" + target.Error :
+                             string.IsNullOrWhiteSpace(target.Warning) ? "" : "\n" + session.LocalizeMixMetadata(target.Warning));
+                automatic = keepAuto;
+            }
+            finally { syncingFields = false; }
+        }
+        void MarkDirty() { if (!syncingFields) automatic = null; }
+        foreach (var n in new[] { mapper, sub, work, save, chr, chrSave }) n.ValueChanged += (_, _) => MarkDirty();
+        battery.IsCheckedChanged += (_, _) => MarkDirty();
+        LoadFields(info, info);
+
         static int Number(NumericUpDown field) => field.Value is decimal n && decimal.Truncate(n) == n
             ? (int)n : throw new InvalidDataException(TClient("desk_enter_int", "Enter an integer."));
-        var selected = choice == 2 ? NesConfiguration.Reidentify(game) : NesConfiguration.Manual(game,
-            Number(mapper), Number(sub), Number(work), Number(save), Number(chr), Number(chrSave), battery.IsChecked == true);
+
+        var detect = new Button { Content = T("fc", "auto_identify", "Auto-identify") };
+        detect.Click += (_, _) =>
+        {
+            try
+            {
+                var auto = Form1.ComputeNesAutoIdentify(game);
+                LoadFields(auto, auto);
+            }
+            catch (Exception ex) { ShowError(ex); }
+        };
+        var defaults = new Button { Content = T("fc", "mapper_defaults", "Mapper RAM defaults") };
+        defaults.Click += (_, _) =>
+        {
+            try { LoadFields(Form1.ComputeNesMapperDefaults(game, Number(mapper), Number(sub))); }
+            catch (Exception ex) { ShowError(ex); }
+        };
+        int? suggestedMapper = Form1.DetectNesSuggestedMapper(game);
+        var candidate = new Button
+        {
+            Content = T("fc", "use_candidate", "Use candidate board"),
+            IsVisible = suggestedMapper.HasValue,
+        };
+        candidate.Click += (_, _) =>
+        {
+            try
+            {
+                if (suggestedMapper is int id) LoadFields(Form1.ComputeNesMapperDefaults(game, id, 0));
+            }
+            catch (Exception ex) { ShowError(ex); }
+        };
+        var apply = new Button { Content = TClient("desk_apply", "Apply"), Classes = { "primary" }, IsDefault = true };
+        var cancel = new Button { Content = TClient("desk_cancel", "Cancel"), IsCancel = true };
+        var btnWrap = new WrapPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        btnWrap.Children.Add(detect);
+        btnWrap.Children.Add(defaults);
+        btnWrap.Children.Add(candidate);
+        btnWrap.Children.Add(cancel);
+        btnWrap.Children.Add(apply);
+        foreach (Control c in btnWrap.Children) c.Margin = new Thickness(6, 4, 0, 0);
+        panel.Children.Add(btnWrap);
+        apply.Click += (_, _) => dialog.Close(1);
+        cancel.Click += (_, _) => dialog.Close(0);
+        int choice = await dialog.ShowDialog<int>(this);
+        if (choice != 1) return;
+        var selected = Form1.BuildManualNesConfiguration(
+            game, Number(mapper), Number(sub), Number(work), Number(save), Number(chr), Number(chrSave),
+            battery.IsChecked == true, automatic);
         session.SetNesConfiguration(index, game, selected);
+    }
+
+    private async Task PreviewMixTitleDialog()
+    {
+        int index = SelectedGame().Index;
+        var preview = await Task.Run(() => session.BuildMixTitlePreview(index));
+        using var listMs = new MemoryStream(preview.ListPng);
+        using var detailMs = new MemoryStream(preview.DetailPng);
+        using var scrollMs = new MemoryStream(preview.ScrollPng);
+        using var listBmp = new Avalonia.Media.Imaging.Bitmap(listMs);
+        using var detailBmp = new Avalonia.Media.Imaging.Bitmap(detailMs);
+        using var scrollBmp = new Avalonia.Media.Imaging.Bitmap(scrollMs);
+
+        var panel = new StackPanel { Spacing = 10 };
+        var dlg = Dialog(T("fc", "title_preview", "12px title preview"), panel, 680);
+        panel.Children.Add(Paragraph(preview.Name));
+        Avalonia.Controls.Image MakeImg(Avalonia.Media.Imaging.Bitmap bmp)
+        {
+            var im = new Avalonia.Controls.Image { Source = bmp, Stretch = Stretch.None, HorizontalAlignment = HorizontalAlignment.Left };
+            Avalonia.Media.RenderOptions.SetBitmapInterpolationMode(im, Avalonia.Media.Imaging.BitmapInterpolationMode.None);
+            return im;
+        }
+        panel.Children.Add(new TextBlock { Text = T("fc", "title_list_preview", "List (208 x 12 px, 4x)"), FontSize = 12 });
+        panel.Children.Add(new Border { Padding = new Thickness(6), Background = Brushes.White, Child = MakeImg(listBmp) });
+        panel.Children.Add(new TextBlock { Text = T("fc", "title_detail_preview", "Details (two 12px lines, 4x)"), FontSize = 12 });
+        panel.Children.Add(new Border { Padding = new Thickness(6), Background = Brushes.White, Child = MakeImg(detailBmp) });
+        panel.Children.Add(new TextBlock { Text = T("fc", "title_scroll_preview", "Full title (scroll horizontally)"), FontSize = 12 });
+        panel.Children.Add(new ScrollViewer
+        {
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            Content = new Border { Padding = new Thickness(6), Background = Brushes.White, Child = MakeImg(scrollBmp) },
+        });
+        panel.Children.Add(Paragraph(string.IsNullOrEmpty(preview.MissingCharacters)
+            ? T("fc", "title_exact_preview", "These exact 12px bitmaps are written to the card.")
+            : T("fc", "title_missing", "Missing glyphs:") + " " + preview.MissingCharacters));
+        var close = new Button { Content = TClient("cfg_close", "Close"), Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Right };
+        close.Click += (_, _) => dlg.Close();
+        panel.Children.Add(close);
+        await dlg.ShowDialog(this);
+    }
+
+    private async Task BatchCheckNesConfigurationsDialog()
+    {
+        var token = operation?.Token ?? CancellationToken.None;
+        var report = await Task.Run(() => session.PreviewBatchRebuildNesConfigurations(token), token);
+        if (report.Items.Count == 0)
+        {
+            await Ask(T("fc", "rebuild_config", "Check / rebuild NES configuration"), report.FullText, false, TClient("cfg_close", "Close"));
+            return;
+        }
+        var panel = new StackPanel { Spacing = 12 };
+        var dlg = Dialog(T("fc", "rebuild_config", "Check / rebuild NES configuration"), panel, 720);
+        panel.Children.Add(new TextBox
+        {
+            Text = report.FullText,
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            Height = 320,
+            FontFamily = new FontFamily("Consolas, Cascadia Mono, monospace"),
+            FontSize = 12,
+        });
+        var apply = new Button { Content = T("fc", "apply_config", "Apply to list"), Classes = { "primary" }, IsDefault = true };
+        var cancel = new Button { Content = TClient("desk_cancel", "Cancel"), IsCancel = true };
+        apply.Click += (_, _) => dlg.Close(true);
+        cancel.Click += (_, _) => dlg.Close(false);
+        panel.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { cancel, apply } });
+        if (!await dlg.ShowDialog<bool>(this)) return;
+        session.ApplyBatchRebuildNesConfigurations(report);
     }
 
     private string FormatConfigSummary(CartridgeModuleBundle? bundle) =>
@@ -1261,7 +1732,7 @@ public sealed partial class MainWindow
             return;
         }
         if (bundle.Gpio.Gyro == CartridgeGyroKind.Present &&
-            bundle.Entry.Id is "chisflash.1.2v" or "chisflash.1.2l" or "gba.official.tilt")
+            bundle.Entry.Id is "gba.official.gyro-rumble" or "chisflash.1.2v" or "chisflash.1.2l" or "gba.official.tilt")
         {
             await BuildGyroMonitorDialog(bundle).ShowDialog(this);
             Render();
@@ -1278,6 +1749,9 @@ public sealed partial class MainWindow
 
     internal Window BuildGyroMonitorDialog(CartridgeModuleBundle bundle)
     {
+        if (bundle.Entry.Id == "gba.official.gyro-rumble")
+            return BuildOfficialGbaGyroMonitorDialog(bundle);
+
         var panel = new StackPanel { Spacing = 12 };
         var dialog = Dialog(TClient("imu_title", "IMU Monitor") + " · " + bundle.Entry.Revision, panel, 520);
 
@@ -1558,6 +2032,7 @@ public sealed partial class MainWindow
                     RenderGyro(g);
                     if (g.IsDetected)
                     {
+                        previewGyroSensorLost = false;
                         statusText.Text = keepSession && !stopRequested
                             ? TClient("imu_live_gyro", "● Live (120 ms · Gyro mode 3)")
                             : TClient("imu_read_gyro_ok", "✓ Read gyro Z sample (mode 3).");
@@ -1571,6 +2046,7 @@ public sealed partial class MainWindow
                         RenderTilt(t);
                         if (t.Ready)
                         {
+                            previewGyroSensorLost = false;
                             statusText.Text = keepSession && !stopRequested
                                 ? TClient("imu_live_tilt", "● Live (120 ms · Tilt mode 1/2)")
                                 : TClient("imu_read_tilt_ok", "✓ Read tilt X/Y sample (mode 1/2).");
@@ -1578,7 +2054,10 @@ public sealed partial class MainWindow
                         }
                         else
                         {
-                            statusText.Text = TClient("imu_no_response", "⚠ No sensor response (confirm gyro or tilt mode is enabled on cart).");
+                            previewGyroSensorLost = true;
+                            lastGyroSample = null;
+                            lastTiltSample = null;
+                            statusText.Text = TClient("imu_cart_removed", "⚠ Cartridge removed or sensor unresponsive (will resume on reinsert).");
                             statusText.Foreground = Brushes.IndianRed;
                         }
                     }
@@ -1640,6 +2119,344 @@ public sealed partial class MainWindow
             {
                 leftActions,
                 new StackPanel { [Grid.ColumnProperty] = 2, Children = { closeBtn } },
+            },
+        });
+
+        return dialog;
+    }
+
+    private Window BuildOfficialGbaGyroMonitorDialog(CartridgeModuleBundle bundle)
+    {
+        var panel = new StackPanel { Spacing = 12 };
+        var dialog = Dialog(TClient("imu_title", "IMU Monitor") + " · " + bundle.Entry.Revision, panel, 520);
+
+        IBrush? ThemeBrush(string key, IBrush fallback) =>
+            this.TryFindResource(key, ActualThemeVariant, out var value) && value is IBrush brush ? brush : fallback;
+        var mutedBrush = ThemeBrush("Muted", Brushes.SlateGray);
+        var accentBrush = ThemeBrush("AccentInk", Brushes.Teal);
+        var inkBrush = ThemeBrush("Ink", Brushes.Black);
+        var panelBrush = ThemeBrush("PreviewPanel", new SolidColorBrush(Avalonia.Media.Color.FromArgb(24, 128, 128, 128)));
+        var ruleBrush = ThemeBrush("Rule", new SolidColorBrush(Avalonia.Media.Color.FromArgb(70, 128, 128, 128)));
+
+        panel.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 9),
+            Background = panelBrush,
+            Child = new StackPanel
+            {
+                Spacing = 3,
+                Children =
+                {
+                    new TextBlock { Text = DefaultNorStrategy.LocalizedDisplayName(bundle.Entry), FontWeight = FontWeight.SemiBold, FontSize = 14 },
+                    new TextBlock
+                    {
+                        Text = TClient("imu_header_official_gyro", "Official GBA Piezo Gyro + Rumble · GPIO 0x080000C4 (12-bit serial ADC)"),
+                        FontSize = 11,
+                        Foreground = accentBrush,
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                },
+            },
+        });
+
+        TextBlock MakeCell(Grid grid, int row, int col, string label, string initialValue, string note, out TextBlock valueText)
+        {
+            valueText = new TextBlock
+            {
+                Text = initialValue,
+                FontSize = 15,
+                FontWeight = FontWeight.SemiBold,
+                FontFamily = new FontFamily("Consolas, Cascadia Mono, monospace"),
+                Foreground = inkBrush,
+            };
+            var noteText = new TextBlock { Text = note, FontSize = 10, Foreground = mutedBrush, TextTrimming = TextTrimming.CharacterEllipsis };
+            var cell = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 7),
+                Background = panelBrush,
+                Child = new StackPanel
+                {
+                    Spacing = 2,
+                    Children =
+                    {
+                        new TextBlock { Text = label, FontSize = 11, Foreground = mutedBrush },
+                        valueText,
+                        noteText,
+                    },
+                },
+            };
+            Grid.SetRow(cell, row);
+            Grid.SetColumn(cell, col);
+            grid.Children.Add(cell);
+            return noteText;
+        }
+
+        var metricsGrid = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,Auto"),
+            ColumnDefinitions = new ColumnDefinitions("*,*"),
+            RowSpacing = 8,
+            ColumnSpacing = 8,
+        };
+        MakeCell(metricsGrid, 0, 0, "Gyro Z (est.)", "— dps", "0.4 dps/LSB", out var dpsVal);
+        MakeCell(metricsGrid, 0, 1, "12-bit ADC", "—", "0x001..0xFFE", out var adcVal);
+        var zeroNote = MakeCell(metricsGrid, 1, 0, "Zero / Δ", $"0x{officialGyroZeroCenter:X3}", officialGyroZeroCalibrated ? "calibrated" : "default", out var deltaVal);
+        MakeCell(metricsGrid, 1, 1, "GPIO Frame", "—", "bit2 DOUT · bit3 rumble=0", out var frameVal);
+        panel.Children.Add(metricsGrid);
+
+        const double barWidth = 420;
+        var gyroThumb = new Border
+        {
+            Width = 10,
+            Height = 20,
+            CornerRadius = new CornerRadius(3),
+            Background = accentBrush,
+            [Canvas.LeftProperty] = (barWidth - 10) / 2,
+            [Canvas.TopProperty] = 0d,
+        };
+        var gyroCanvas = new Canvas { Width = barWidth, Height = 20, HorizontalAlignment = HorizontalAlignment.Center };
+        gyroCanvas.Children.Add(new Border
+        {
+            Width = barWidth,
+            Height = 6,
+            CornerRadius = new CornerRadius(3),
+            Background = ruleBrush,
+            [Canvas.LeftProperty] = 0d,
+            [Canvas.TopProperty] = 7d,
+        });
+        gyroCanvas.Children.Add(new Border
+        {
+            Width = 2,
+            Height = 20,
+            Background = mutedBrush,
+            [Canvas.LeftProperty] = (barWidth - 2) / 2,
+            [Canvas.TopProperty] = 0d,
+        });
+        gyroCanvas.Children.Add(gyroThumb);
+        var gyroBig = new TextBlock
+        {
+            Text = "— dps",
+            FontSize = 24,
+            FontWeight = FontWeight.SemiBold,
+            FontFamily = new FontFamily("Consolas, Cascadia Mono, monospace"),
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        var barScale = new Grid
+        {
+            Width = barWidth,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            ColumnDefinitions = new ColumnDefinitions("*,*,*"),
+            Children =
+            {
+                new TextBlock { Text = "-300 dps", FontSize = 10, Foreground = mutedBrush },
+                new TextBlock { Text = "0", FontSize = 10, Foreground = mutedBrush, HorizontalAlignment = HorizontalAlignment.Center, [Grid.ColumnProperty] = 1 },
+                new TextBlock { Text = "+300 dps", FontSize = 10, Foreground = mutedBrush, HorizontalAlignment = HorizontalAlignment.Right, [Grid.ColumnProperty] = 2 },
+            },
+        };
+        panel.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(14, 12),
+            Background = panelBrush,
+            Child = new StackPanel { Spacing = 8, Children = { gyroBig, gyroCanvas, barScale } },
+        });
+
+        var statusText = new TextBlock
+        {
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = mutedBrush,
+            Text = TClient("imu_official_hint", "Live 12-bit piezo gyro ADC (click Zero while still to calibrate; rumble stays off unless tested)."),
+        };
+        panel.Children.Add(statusText);
+
+        void RenderSample(OfficialGbaGyroSample s)
+        {
+            double dps = s.EstimatedDegreesPerSecond;
+            double ratio = Math.Clamp(dps / 300.0, -1.0, 1.0);
+            Canvas.SetLeft(gyroThumb, (barWidth - 10) / 2 + ratio * ((barWidth - 10) / 2));
+            string dpsText = $"{dps:+0.0;-0.0;0.0} dps";
+            dpsVal.Text = s.IsDetected ? dpsText : "— dps";
+            gyroBig.Text = s.IsDetected ? dpsText : TClient("imu_no_response", "⚠ No sensor response");
+            dpsVal.Foreground = s.IsDetected ? inkBrush : mutedBrush;
+            gyroBig.Foreground = s.IsDetected ? inkBrush : mutedBrush;
+            adcVal.Text = s.IsDetected ? $"0x{s.Adc12:X3} ({s.Adc12})" : "—";
+            deltaVal.Text = s.IsDetected ? $"{s.SignedDelta:+0;-0;0}" : "—";
+            zeroNote.Text = $"Zero 0x{s.ZeroCenter:X3} ({s.ZeroCenter})";
+            frameVal.Text = $"0x{s.Raw16:X4}";
+        }
+
+        if (lastOfficialGyroSample is { } cached) RenderSample(cached);
+
+        var readOnceBtn = new Button { Content = TClient("imu_btn_read", "Read once") };
+        var liveBtn = new Button { Content = TClient("imu_btn_start", "Start live"), Classes = { "primary" } };
+        var zeroBtn = new Button { Content = TClient("imu_btn_zero", "Zero") };
+        var rumbleBtn = new Button { Content = TClient("imu_btn_rumble", "Pulse Rumble (120ms)") };
+        var closeBtn = new Button { Content = TClient("cfg_close", "Close"), IsCancel = true };
+        closeBtn.Click += (_, _) => dialog.Close();
+
+        WaterDeviceProtocol? liveProtocol = null;
+        bool sampling = false;
+        bool stopRequested = false;
+        bool dialogClosed = false;
+        var pollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+
+        void DisposeLiveProtocol()
+        {
+            var toClose = liveProtocol;
+            liveProtocol = null;
+            toClose?.Dispose();
+        }
+
+        void StopLive()
+        {
+            stopRequested = true;
+            pollTimer.Stop();
+            if (!sampling) DisposeLiveProtocol();
+            if (!dialogClosed) liveBtn.Content = TClient("imu_btn_start", "Start live");
+        }
+
+        async Task SampleOnce(bool keepSession)
+        {
+            if (sampling || dialogClosed) return;
+            sampling = true;
+            if (keepSession) stopRequested = false;
+            try
+            {
+                WaterDeviceProtocol? tempProto = null;
+                try
+                {
+                    var proto = keepSession ? (liveProtocol ??= await Task.Run(session.OpenSensorSession)) : (tempProto = await Task.Run(session.OpenSensorSession));
+                    if (dialogClosed || (keepSession && stopRequested)) return;
+                    ushort? zero = officialGyroZeroCalibrated ? officialGyroZeroCenter : null;
+                    var s = await Task.Run(() => CartridgeGyroProtocol.ReadOfficialGbaGyro(
+                        proto,
+                        zero ?? OfficialGbaGyroSample.DefaultZeroCenter));
+                    if (dialogClosed) return;
+                    if (s.IsDetected && !officialGyroZeroCalibrated)
+                    {
+                        officialGyroZeroCenter = s.Adc12;
+                        officialGyroZeroCalibrated = true;
+                        s = s with { ZeroCenter = s.Adc12 };
+                    }
+                    lastOfficialGyroSample = s;
+                    RenderSample(s);
+                    if (s.IsDetected)
+                    {
+                        previewGyroSensorLost = false;
+                        statusText.Text = keepSession && !stopRequested
+                            ? TClient("imu_live_official_gyro", "● Live (100 ms · GPIO 12-bit ADC)")
+                            : TClient("imu_read_official_gyro_ok", "✓ Read official GPIO gyro sample.");
+                        statusText.Foreground = accentBrush;
+                    }
+                    else
+                    {
+                        previewGyroSensorLost = true;
+                        lastOfficialGyroSample = null;
+                        officialGyroZeroCalibrated = false;
+                        statusText.Text = TClient("imu_cart_removed", "⚠ Cartridge removed or sensor unresponsive (will resume on reinsert).");
+                        statusText.Foreground = Brushes.IndianRed;
+                    }
+                }
+                finally { tempProto?.Dispose(); }
+                if (!dialogClosed) UpdateGpioCard(bundle);
+            }
+            catch (Exception ex)
+            {
+                if (keepSession) StopLive();
+                if (!dialogClosed)
+                {
+                    statusText.Text = "✗ " + ex.Message;
+                    statusText.Foreground = Brushes.IndianRed;
+                }
+            }
+            finally
+            {
+                sampling = false;
+                if (dialogClosed || stopRequested) DisposeLiveProtocol();
+            }
+        }
+
+        async Task StartLiveAsync()
+        {
+            liveBtn.Content = TClient("imu_btn_stop", "Stop");
+            await SampleOnce(keepSession: true);
+            if (!dialogClosed && !stopRequested && liveProtocol is not null) pollTimer.Start();
+            else if (!dialogClosed) liveBtn.Content = TClient("imu_btn_start", "Start live");
+        }
+
+        pollTimer.Tick += async (_, _) => await SampleOnce(keepSession: true);
+        readOnceBtn.Click += async (_, _) => await SampleOnce(keepSession: liveProtocol is not null && !stopRequested);
+        liveBtn.Click += async (_, _) =>
+        {
+            if (pollTimer.IsEnabled || (liveProtocol is not null && !stopRequested))
+            {
+                StopLive();
+                statusText.Text = TClient("imu_stopped", "Live monitoring stopped.");
+                statusText.Foreground = mutedBrush;
+                return;
+            }
+            await StartLiveAsync();
+        };
+        zeroBtn.Click += (_, _) =>
+        {
+            if (lastOfficialGyroSample is not { IsDetected: true } cur) return;
+            officialGyroZeroCenter = cur.Adc12;
+            officialGyroZeroCalibrated = true;
+            var updated = cur with { ZeroCenter = cur.Adc12 };
+            lastOfficialGyroSample = updated;
+            RenderSample(updated);
+            UpdateGpioCard(bundle);
+            statusText.Text = TfClient("imu_zero_calibrated", "✓ Calibrated zero center to 0x{0:X3} ({1}).", cur.Adc12, cur.Adc12);
+            statusText.Foreground = accentBrush;
+        };
+        rumbleBtn.Click += async (_, _) =>
+        {
+            bool wasLive = pollTimer.IsEnabled || (liveProtocol is not null && !stopRequested);
+            if (wasLive) StopLive();
+            while (sampling) await Task.Delay(20);
+            try
+            {
+                await Task.Run(() => session.PulseOfficialGbaRumbleOnCart(120));
+                if (!dialogClosed)
+                {
+                    statusText.Text = TClient("imu_rumble_pulsed", "✓ Pulsed rumble motor (120 ms).");
+                    statusText.Foreground = accentBrush;
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!dialogClosed)
+                {
+                    statusText.Text = "✗ " + ex.Message;
+                    statusText.Foreground = Brushes.IndianRed;
+                }
+            }
+            if (wasLive && !dialogClosed) await StartLiveAsync();
+        };
+        dialog.Opened += async (_, _) =>
+        {
+            if (session.PortName is not null && session.HasCartResponse && !SuppressSystemNotifications)
+                await StartLiveAsync();
+        };
+        dialog.Closed += (_, _) => { dialogClosed = true; StopLive(); };
+
+        var leftActions = new WrapPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Children = { readOnceBtn, liveBtn, zeroBtn, rumbleBtn },
+        };
+        foreach (Control c in leftActions.Children) c.Margin = new Thickness(0, 0, 8, 4);
+
+        panel.Children.Add(new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            Children =
+            {
+                leftActions,
+                new StackPanel { [Grid.ColumnProperty] = 1, VerticalAlignment = VerticalAlignment.Top, Children = { closeBtn } },
             },
         });
 
@@ -2304,5 +3121,136 @@ public sealed partial class MainWindow
             ShowOverwritePrompt = true,
         });
         return file?.TryGetLocalPath() ?? throw new OperationCanceledException();
+    }
+
+    private void OpenAboutDialog()
+    {
+        var data = Form1.BuildAboutDialogData(DesktopApp.DisplayVersion);
+        IBrush ThemeBrush(string key, IBrush fallback) =>
+            this.TryFindResource(key, ActualThemeVariant, out var value) && value is IBrush brush ? brush : fallback;
+        var accentBrush = ThemeBrush("AccentInk", Brushes.Teal);
+        var mutedBrush = ThemeBrush("Muted", Brushes.SlateGray);
+
+        Control MakeLinkOrText(AboutLinkEntry entry, double fontSize = 12.5)
+        {
+            if (Form1.IsSafeExternalUrl(entry.Url))
+            {
+                var url = entry.Url!;
+                var btn = new Button
+                {
+                    Content = new TextBlock
+                    {
+                        Text = entry.Label,
+                        FontSize = fontSize,
+                        Foreground = accentBrush,
+                        TextDecorations = TextDecorations.Underline,
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Padding = new Thickness(0, 1),
+                    MinHeight = 0,
+                    Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
+                };
+                ToolTip.SetTip(btn, url);
+                btn.Click += (_, _) =>
+                {
+                    if (!Form1.IsSafeExternalUrl(url)) return;
+                    try { DesktopUpdateInstaller.OpenUrl(url); }
+                    catch (Exception ex) { ShowError(ex); }
+                };
+                return btn;
+            }
+            return new TextBlock
+            {
+                Text = entry.Label,
+                FontSize = fontSize,
+                Opacity = 0.88,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+        }
+
+        var root = new StackPanel { Spacing = 12 };
+        var dialog = Dialog(TClient("desk_about_title", "About & Acknowledgements"), root, 620);
+
+        var header = new StackPanel { Spacing = 4 };
+        header.Children.Add(new TextBlock { Text = data.AppTitle, FontSize = 16, FontWeight = FontWeight.SemiBold });
+        header.Children.Add(MakeLinkOrText(new AboutLinkEntry(data.ProjectLabel, data.ProjectUrl), 12.5));
+        root.Children.Add(header);
+        root.Children.Add(new Border { Height = 1, Background = ThemeBrush("Rule", Brushes.LightGray), Opacity = 0.6 });
+
+        var sectionsPanel = new StackPanel { Spacing = 10 };
+        foreach (var section in data.Sections)
+        {
+            var group = new StackPanel { Spacing = 4 };
+            group.Children.Add(new TextBlock { Text = section.Title, FontSize = 12.5, FontWeight = FontWeight.SemiBold });
+            var wrap = new WrapPanel { Orientation = Orientation.Horizontal };
+            for (int i = 0; i < section.Items.Count; i++)
+            {
+                if (i > 0)
+                {
+                    wrap.Children.Add(new TextBlock
+                    {
+                        Text = "  ·  ",
+                        FontSize = 12,
+                        Foreground = mutedBrush,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    });
+                }
+                wrap.Children.Add(MakeLinkOrText(section.Items[i], 12));
+            }
+            group.Children.Add(wrap);
+            sectionsPanel.Children.Add(group);
+        }
+
+        root.Children.Add(new ScrollViewer { MaxHeight = 440, Content = sectionsPanel });
+        root.Children.Add(new TextBlock { Text = data.FooterNote, FontSize = 11.5, Foreground = mutedBrush, TextWrapping = TextWrapping.Wrap });
+
+        var openLicensesBtn = new Button { Content = TClient("desk_about_open_licenses", "Open Licenses Folder") };
+        openLicensesBtn.Click += (_, _) => OpenLicensesDirectory();
+        var closeBtn = new Button { Content = TClient("cfg_close", "Close"), Classes = { "primary" }, IsCancel = true, IsDefault = true };
+        closeBtn.Click += (_, _) => dialog.Close();
+
+        var footerBar = new Grid { ColumnDefinitions = ColumnDefinitions.Parse("Auto,*,Auto") };
+        Grid.SetColumn(openLicensesBtn, 0);
+        Grid.SetColumn(closeBtn, 2);
+        footerBar.Children.Add(openLicensesBtn);
+        footerBar.Children.Add(closeBtn);
+        root.Children.Add(footerBar);
+
+        _ = dialog.ShowDialog(this);
+    }
+
+    private void OpenLicensesDirectory()
+    {
+        string dir = Path.Combine(AppContext.BaseDirectory, "LICENSES");
+        if (!Directory.Exists(dir))
+        {
+            ShowError(new DirectoryNotFoundException(
+                TClient("desk_about_licenses_missing", "The LICENSES/ folder was not found.")));
+            return;
+        }
+        try
+        {
+            DesktopUpdateInstaller.OpenUrl(dir);
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex);
+        }
+    }
+
+    private void OpenDirectoryEnsured(string dir)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            DesktopUpdateInstaller.OpenUrl(dir);
+        }
+        catch (Exception ex)
+        {
+            ShowError(ex);
+        }
     }
 }

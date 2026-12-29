@@ -14,7 +14,7 @@ namespace ChisFlash.Rendering
         public int Height => Pixels.Height;
 
         public MenuBitmap(string path) => Pixels = SKBitmap.Decode(path)
-            ?? throw new InvalidDataException($"图片解码失败，文件为 {Path.GetFileName(path)}");
+            ?? throw new InvalidDataException(ChisFlashWaterClient.Services.LocalizedText.Tf("error", "image_decode_failed", "Failed to decode image file: {0}", Path.GetFileName(path)));
         public MenuBitmap(MenuBitmap source) => Pixels = source.Pixels.Copy();
         public MenuBitmap(int width, int height) => Pixels = new SKBitmap(width, height);
         public static MenuBitmap FromFile(string path) => new(path);

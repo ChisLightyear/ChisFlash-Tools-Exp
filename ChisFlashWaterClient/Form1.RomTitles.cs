@@ -174,23 +174,36 @@ public partial class Form1
                     RewriteBeggarMaxSector(protocol, 0, rom[..sectorSize], geometry, label, cancellation.Token);
                     CompleteMeasuredProgress(label);
                 }
-                else if (kind == ProgrammerKind.BeggarLegacy && game is { StartAddress: 0 })
-                {
-                    byte[] sector = new byte[sectorSize];
-                    if (!protocol.TryReadRomRange(0, sector))
-                        throw new IOException(ShellText("无法读取 ROM 头所在扇区。", "Failed to read the ROM header sector."));
-                    UpdateGbaRomTitleSector(sector, title);
-                    writeStarted = true;
-                    ProgramLegacyGbaTitleSector(protocol, scan.Geometry, sector, label, cancellation.Token);
-                }
                 else
                 {
                     uint address = game?.StartAddress ?? 0;
-                    byte[] sector = ReadGbaRomTitleSector(protocol, kind, address, sectorSize, title);
-                    BeginMeasuredProgress(label, sectorSize * 2L, 2);
-                    writeStarted = true;
-                    RewriteNorSectorBatch(protocol, [(address, sector, label)], scan.Geometry, kind, cancellationToken: cancellation.Token);
-                    CompleteGbaRomProgress(protocol);
+                    var gbaSectorMap = NorSectorMap.FromGeometry(scan.Geometry, sectorSize);
+                    if (!gbaSectorMap.TryGetSectorAt(address, out var targetSector))
+                        throw new InvalidOperationException(Services.LocalizedText.T("client", "nor_geometry_invalid",
+                            "The NOR capacity or sector size is invalid. Analyze the cartridge again."));
+                    int targetSectorSize = targetSector.Size;
+                    bool useLegacyTitleWriter = kind == ProgrammerKind.BeggarLegacy && game is { StartAddress: 0 } &&
+                        (GetSelectedBurnProfileMode() == BurnProfileMode.ChisFlash10 ||
+                         scan.Geometry.IsCfiWindowBlank ||
+                         scan.Geometry.BufferWriteBytes == 0 ||
+                         !RomRangeReader.UsesDirectLinearGbaAddressing(scan, true));
+                    if (useLegacyTitleWriter)
+                    {
+                        byte[] sector = new byte[targetSectorSize];
+                        if (!protocol.TryReadRomRange(0, sector))
+                            throw new IOException(ShellText("无法读取 ROM 头所在扇区。", "Failed to read the ROM header sector."));
+                        UpdateGbaRomTitleSector(sector, title);
+                        writeStarted = true;
+                        ProgramLegacyGbaTitleSector(protocol, scan.Geometry, sector, label, cancellation.Token);
+                    }
+                    else
+                    {
+                        byte[] sector = ReadGbaRomTitleSector(protocol, kind, address, targetSectorSize, title);
+                        BeginMeasuredProgress(label, targetSectorSize * 2L, 2);
+                        writeStarted = true;
+                        RewriteNorSectorBatch(protocol, [(address, sector, label)], scan.Geometry, kind, cancellationToken: cancellation.Token);
+                        CompleteGbaRomProgress(protocol);
+                    }
                 }
             });
             succeeded = true;

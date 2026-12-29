@@ -12,6 +12,7 @@ internal sealed partial class Form1
 
     internal string DescribeWrite()
     {
+        if (IsSuperChisSession) return DescribeSuperChisWrite();
         if (IsMtpSession)
         {
             var mtp = RequireMtpScan();
@@ -19,57 +20,27 @@ internal sealed partial class Form1
             int remove = mtp.Entries.Count - workspaceRows.Count(r => !r.IsPending);
             return MtpCartridgeSession.Text("mtp_confirm", GameCount, remove, workspaceRows.Count(r => r.IsPending && Sidecar(r.PendingItem!) != null));
         }
-        var scan = WritableScan();
-        string detail = $"{PortName} · {ProfileName(Profile)}\n{scan.ChipName}  {scan.RawNorIdHex}\n";
-        if (Profile == BurnProfileMode.GbcUnselected) throw new InvalidOperationException(ProfileName(Profile));
-        if (!changed) throw new InvalidOperationException(T("log", "workspace_no_changes", "No pending changes."));
-        if (Profile == BurnProfileMode.WaterLinkChdr)
-        {
-            BuildChdrDirectoryDraft(scan);
-            detail += LocalizedText.T("client", "chdr_confirm",
-                "Commit the CHDR directory changes. Removed entries will disappear from the menu. ROM data and save slots are retained.");
-        }
-        else if (HasTitleOnlyChange())
-            detail += ShellText("将仅擦写标题所在扇区。", "Rewrite only the sectors containing edited ROM titles.");
-        else if (IsMix)
-        {
-            var snapshot = RequireMix();
-            if (!snapshot.IsFc) detail += (snapshot.Warning ?? "") + ShellText("\n将重建 MIX v2 目录并覆盖原卡内容。", "\nConvert to MIX v2 and replace the current contents.");
-        }
-        else if (IsFixed || IsRtc)
-        {
-            detail += ShellText("将完整擦写 NOR，覆盖卡内所有游戏。独立 SRAM 保留。", "Erase the entire NOR and replace all games. Separate SRAM is preserved.");
-            if (IsRtc) detail += "\n" + RtcHeaderNotice(InspectRtcGame(gbcImageData));
-        }
-        else if (ShouldEraseGbcFreeMenu(workspaceRows))
-            detail += ShellText("将擦除 GB 菜单和目录区的前 1 MiB。", "Erase the first 1 MiB containing the GB menu and directory.");
-        else if (IsGbcFreeWorkspace() && HasMenu)
-            detail += ShellText($"将更新 {MenuName} 菜单和目录。", $"Update the {MenuName} menu and directory.") + MaxSaveMigrationNotice(workspaceRows);
-        else if (!IsGb)
-        {
-            if (HasPendingGbaWorkspaceClear()) detail += GbaWorkspaceClearConfirmation();
-            else if (GameCount == 0 && !HasMenu && HasPendingGbaHeadRemoval())
-                detail += ShellText("将擦除首扇区并填入 CHIS，原游戏将无法启动。", "Erase the boot sector and fill it with CHIS. The game will no longer boot.");
-            else if (NeedsFullLayout())
-                detail += ShellText("将按工作区顺序重新分配游戏区，最后覆盖前 4 MiB 菜单和目录。", "Repack games and replace the first 4 MiB containing the menu and directory.");
-            else if (!HasMenu)
-                detail += ShellText("将从地址 0 开始覆盖游戏 ROM。", "Overwrite the game ROM starting at address 0.");
-            detail += GbaMappedHeadEraseNotice(scan);
-        }
-        return detail + ShellText($"\n工作区共 {GameCount} 个游戏。继续将把变更写入卡带。", $"\n{GameCount} games in the workspace. Apply changes to this cartridge?");
+        return BuildBurnConfirmationMessage(WritableScan());
     }
 
     private bool NeedsFullLayout() => HasMenu && GameCount > 0 && (IsGbaConversionDraft() ||
         !UsesWlTargetPlanningMode(Profile) && workspaceRows.Any(row => row.CartEntry?.WlRecord is { } record &&
             !record.PhysicalBuckets.SequenceEqual(Enumerable.Range(row.CartEntry.StartBucket, record.LogicalBucketCount))));
 
-    internal void Burn(CancellationToken token)
+    internal void Burn(CancellationToken token, bool? keepCurrentGbaGame = null)
     {
+        if (IsSuperChisSession) { BurnSuperChis(token); return; }
         if (IsMtpSession) { BurnMtp(token); return; }
         var scan = WritableScan();
         var kind = GetRequiredSelectedProgrammerKind();
         string name = RequirePort();
         token.ThrowIfCancellationRequested();
+        if (!IsGb && IsGbaConversionDraft() && keepCurrentGbaGame == false)
+        {
+            // P0-01: 放弃保留旧游戏仅排除对应转换行，不加入 removedGbaGames，避免额外擦除旧启动扇区填 CHIS。
+            workspaceRows.RemoveAll(r => r.PendingItem is null && r.CartEntry is not null);
+            gbaIncludeCartGameInDraft = false;
+        }
         if (Profile == BurnProfileMode.WaterLinkChdr)
         {
             var draft = BuildChdrDirectoryDraft(scan);
@@ -90,6 +61,9 @@ internal sealed partial class Form1
         }
         if (IsMix)
         {
+            if (currentScanResult?.IsVfhram == true)
+                throw new InvalidOperationException(ShellText("VFHRAM 保留系统区，不允许使用 MIX 模式写入。",
+                    "VFHRAM reserves a system area and cannot be written using MIX mode."));
             var expected = RequireMix();
             using var io = new FcIo(this, name, token);
             io.EnsureNorPresent();
@@ -107,8 +81,11 @@ internal sealed partial class Form1
         }
         if (IsFixed || IsRtc)
         {
+            if (currentScanResult?.IsVfhram == true)
+                throw new InvalidOperationException(ShellText("VFHRAM 保留系统区，不允许使用固定槽或完整镜像模式写入。",
+                    "VFHRAM reserves a system area and cannot be written using fixed-slot or full-image modes."));
             byte[] image = IsFixed ? ActiveMbc5Layout.BuildImage() : BuildGbcImage();
-            WriteGbcImageOnDevice(name, scan, image, token);
+            WriteGbcImageOnDevice(name, scan, image, token, isRtcSingleGame: IsRtc, sourceRomBytes: IsRtc ? gbcImageData?.Length : null);
             if (IsFixed)
             {
                 scan.Mbc5FixedSlotRomImage = image;
@@ -116,7 +93,7 @@ internal sealed partial class Form1
                 if (ActiveMbc5Layout.GetContent(0) is { Data.Length: >= 0x4020 } menu && !Mbc5MaxMenuIdentity.IsKnownExtendedMenu(menu.Data.Span))
                     Services.AppConfigService.RememberFixedSlotMenu(Mbc5MaxMenuIdentity.GetStandardMenuIdentity(menu.Data.Span));
             }
-            else ForgetHardware();
+            else CompleteRtcBurnPostState();
             changed = false;
             return;
         }
@@ -128,7 +105,7 @@ internal sealed partial class Form1
         {
             if (!IsGb && !HasMenu && GameCount == 0)
                 after = ClearOnDevice(scan, kind, token);
-            else if (!IsGb && (!HasMenu || NeedsFullLayout()))
+            else if (!IsGb && (!HasMenu || NeedsFullLayout() || (HasMenu && GameCount == 0 && IsGbaConversionDraft())))
                 after = ProgramImage(scan, kind, token);
             else
             {
@@ -145,7 +122,7 @@ internal sealed partial class Form1
         finally { scan.Geometry = measured; }
         if (!IsGb) after.Geometry = measured;
         currentScanResult = after;
-        ResetWorkspace();
+        ResetWorkspace(clearFixedSlots: false);
         LoadInstalled(after);
     }
 
@@ -181,6 +158,12 @@ internal sealed partial class Form1
         ForgetHardware();
     }
 
+    internal void CompleteRtcBurnPostState()
+    {
+        ForgetHardware(resetProgrammer: false);
+        ResetWorkspace(clearFixedSlots: false);
+    }
+
     private WaterCartScanResult ClearOnDevice(WaterCartScanResult scan, ProgrammerKind kind, CancellationToken token)
     {
         bool clear = HasPendingGbaWorkspaceClear();
@@ -208,7 +191,12 @@ internal sealed partial class Form1
             throw new InvalidOperationException("ChisFlash 1.0V · Beggar");
         using var protocol = new WaterDeviceProtocol(RequirePort(), ReportTransferredBytes) { TransferCancellation = token };
         OpenProgrammerProtocol(protocol, kind);
-        if (!HasMenu && kind == ProgrammerKind.BeggarLegacy)
+        bool canUseEngineForLegacySingle =
+            Profile != BurnProfileMode.ChisFlash10 &&
+            !scan.Geometry.IsCfiWindowBlank &&
+            scan.Geometry.BufferWriteBytes > 0 &&
+            RomRangeReader.UsesDirectLinearGbaAddressing(scan, true);
+        if (!HasMenu && kind == ProgrammerKind.BeggarLegacy && !canUseEngineForLegacySingle)
         {
             WriteLegacyImage(protocol, image, scan, token);
             return after;
@@ -219,15 +207,23 @@ internal sealed partial class Form1
             segments = GbaCardWritePlan.Multicart(image, scan.Geometry.DeviceSizeBytes, sector);
         else
         {
-            int length = checked((image.Length + sector - 1) / sector * sector);
+            var sectorMap = NorSectorMap.FromGeometry(scan.Geometry, sector);
+            int length = checked((int)sectorMap.AlignEndExclusive(0, image.Length));
             var aligned = new byte[length];
             image.CopyTo(aligned, 0);
             aligned.AsSpan(image.Length).Fill(0xff);
             segments = [new() { StartAddress = 0, Data = aligned, Label = "GBA ROM" }];
         }
+        bool directLinearSingle = !HasMenu && RomRangeReader.UsesDirectLinearGbaAddressing(scan, true);
         var clear = PendingGbaWorkspaceEraseSectors(scan, segments);
+        if (!HasMenu && kind == ProgrammerKind.BeggarLegacy)
+        {
+            BeginMeasuredProgress(segments[0].Label,
+                CountSegmentProgressWorkBytes(segments[0], scan.Geometry) + (long)clear.Length * sector,
+                CountSegmentProgressUnits(segments[0], scan.Geometry) + clear.Length);
+        }
         EraseGbaWorkspaceSectors(protocol, kind, scan, clear, UseDirectGbaWorkspaceErase(scan, Profile), token);
-        ProgramNorSegments(protocol, kind, scan.Geometry, segments, token, HasMenu ? Profile : null);
+        ProgramNorSegments(protocol, kind, scan.Geometry, segments, token, HasMenu ? Profile : null, directLinearSingle);
         CompleteGbaRomProgress(protocol);
         return after;
     }
@@ -270,6 +266,8 @@ internal sealed partial class Form1
     internal void Maintain(Maintenance task, CancellationToken token)
     {
         if (IsMtpSession) throw new NotSupportedException(MtpCartridgeSession.Text("mtp_maintenance"));
+        if (!CanMaintain(task, out string blocked))
+            throw new InvalidOperationException(blocked);
         var scan = WritableScan();
         string name = RequirePort();
         var kind = GetRequiredSelectedProgrammerKind();
@@ -283,23 +281,68 @@ internal sealed partial class Form1
         }
         if (task == Maintenance.UnlockPpb)
         {
-            if (!CanUnlockPpbCurrentScan(out var reason)) throw new InvalidOperationException(reason);
-            if (IsGb) UnlockGbcPpbOnDevice(name, kind);
-            else UnlockGba(scan, kind, ResolveGbaPpbChipMask(scan, kind));
-            scan.IsWriteProtected = false;
-            scan.WriteProtectionReason = "";
+            if (IsGb)
+            {
+                AppendLog(T("value", "unlock_ppb_start_gbc", "Start unlocking GBC PPB."));
+            }
+            else
+            {
+                int mask = ResolveGbaPpbChipMask(scan, kind);
+                AppendLog(Tf("value", "unlock_ppb_start",
+                    "Start unlocking PPB. Targets={0}, mask=0x{1:X}.",
+                    CountPpbTargets(mask), mask));
+            }
+            try
+            {
+                if (IsGb) UnlockGbcPpbOnDevice(name, kind);
+                else UnlockGba(scan, kind, ResolveGbaPpbChipMask(scan, kind));
+                scan.IsWriteProtected = false;
+                scan.WriteProtectionReason = "";
+                AppendLog(T("value", "unlock_ppb_done", "PPB unlock completed."));
+            }
+            catch (Exception ex)
+            {
+                AppendLog(Tf("value", "unlock_ppb_failed", "PPB unlock failed: {0}", ex.Message));
+                throw;
+            }
             return;
         }
-        if (!CanEraseEntireNorCurrentScan(out string error)) throw new InvalidOperationException(error);
-        if (task == Maintenance.EraseConfiguration) EraseHeadAreaOnDevice(name, kind, scan);
-        else if (IsGb) EraseEntireGbcNorOnDevice(name, kind, scan);
-        else if (kind == ProgrammerKind.BeggarLegacy)
-            EraseEntireLegacyNorOnDevice(name, scan, scan.Geometry.IsS70Gl02GsDualDie ? 2 : 1);
+        if (task == Maintenance.EraseConfiguration)
+        {
+            if (IsSuperChisSession) { EraseSuperChisDirectoryOnDevice(token); return; }
+            EraseHeadAreaOnDevice(name, kind, scan);
+        }
         else
         {
-            int mask = ResolveGbaPpbChipMask(scan, kind);
-            if (!SkipPpbUnlockForPowerMeasurement) UnlockGba(scan, kind, mask);
-            EraseEntireNorOnDevice(name, kind, scan, mask);
+            if (IsSuperChisSession) { EraseSuperChisEntireNorOnDevice(token); return; }
+            var (_, targetMask, targetCount, capacityMiB) = ResolveEntireNorEraseTargets(scan);
+            lastScannedPortName = string.Empty;
+            AppendLog(Tf("log", "erase_entire_nor_start",
+                "Start full NOR erase. Capacity={0} MiB, targets={1}, mask=0x{2:X}.",
+                capacityMiB, targetCount, targetMask));
+            try
+            {
+                if (IsGb) EraseEntireGbcNorOnDevice(name, kind, scan);
+                else if (kind == ProgrammerKind.BeggarLegacy)
+                    EraseEntireLegacyNorOnDevice(name, scan, targetCount);
+                else
+                {
+                    if (!SkipPpbUnlockForPowerMeasurement) UnlockGba(scan, kind, targetMask);
+#pragma warning disable CS0162
+                    else AppendLog(T("log", "skip_ppb_unlock_power_test", "Skipping PPB unlock (power measurement mode)."));
+#pragma warning restore CS0162
+                    EraseEntireNorOnDevice(name, kind, scan, targetMask);
+                }
+                AppendLog(T("log", "erase_entire_nor_done", "Full NOR erase completed."));
+                if (IsMix)
+                    AppendLog(T("status", "erase_entire_nor_rescan_required", "Full NOR erase finished. Please re-analyze the cartridge."));
+            }
+            catch (Exception ex)
+            {
+                AbortMeasuredProgress();
+                AppendLog(Tf("log", "erase_entire_nor_failed", "Full NOR erase failed: {0}", ex.Message));
+                throw;
+            }
         }
         ForgetHardware();
     }

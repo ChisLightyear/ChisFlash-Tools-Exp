@@ -7,6 +7,8 @@ internal static class ProgrammerModules
     internal static readonly GbXCartV13Programmer GbXCartV13 = new();
     internal static readonly GbXCartV14Programmer GbXCartV14 = new();
     internal static readonly BeggarProgrammer Beggar = new();
+    internal static readonly BeggarBaconProgrammer BeggarBacon = new();
+    internal static readonly ChisBreadBaconProgrammer ChisBreadBacon = new();
     internal static readonly CarbonateProgrammer Carbonate = new(flashGbxCompatibility: false);
     internal static readonly CarbonateProgrammer CarbonateFlashGbx = new(flashGbxCompatibility: true);
     internal static readonly GameBubProgrammer GameBub = new();
@@ -17,7 +19,7 @@ internal static class ProgrammerModules
     internal static readonly Dmg02Programmer Dmg02 = new();
 
     internal static IReadOnlyList<ProgrammerModule> Choices { get; } =
-        [Beggar, Carbonate, CarbonateFlashGbx, JoeyJr, GameBub, GbLink, WaterLink, GbFlash, GbXCartV13, GbXCartV14, Dmg02];
+        [Beggar, BeggarBacon, ChisBreadBacon, Carbonate, CarbonateFlashGbx, JoeyJr, GameBub, GbLink, WaterLink, GbFlash, GbXCartV13, GbXCartV14, Dmg02];
 
     internal static IReadOnlyList<ProgrammerModule> All { get; } = [.. Choices, WaterLinkMtp];
 

@@ -727,6 +727,8 @@ public partial class Form1
     private IEnumerable<WaterCartEntry> GetWorkspaceBaseEntries(WaterCartScanResult scanResult)
     {
         if (HasPendingGbaWorkspaceClear() && ReferenceEquals(gbaWorkspaceClearSource, scanResult)) return [];
+        if (scanResult.IsSuperChis || GetSelectedBurnProfileMode() == BurnProfileMode.SuperChis)
+            return scanResult.Entries.Where(entry => !entry.IsMenu);
         if (SupportsGbaCardMode() && !IsGbaMulticartUnavailable() && !HasGbaListMenu())
             return GetGbaSingleGame() is { } head ? [head] : [];
         if (IsGbaConversionDraft()) return gbaIncludeCartGameInDraft && GetGbaSingleGame() is { } single ? [single] : [];
@@ -1776,7 +1778,7 @@ public partial class Form1
         WorkspaceHeadAreaRewritePlan? headAreaRewritePlan = HasPendingGbaWorkspaceClear() && gbaDraftMenu is null ? null :
             BuildWorkspaceHeadAreaRewritePlan(initialScan, plannedImports, metadataPlan, burnProfileMode, gbaMenuSelection);
         if (!HasPendingGbaWorkspaceClear())
-            SyncRetainedGbaLaunchMapping(initialScan.WlMapping, metadataPlan, headAreaRewritePlan);
+            SyncRetainedGbaLaunchMapping(initialScan.WlMapping, metadataPlan, headAreaRewritePlan, AppendLog);
         if (menuEdit && initialScan.MenuConfig.IsDetected && headAreaRewritePlan is null)
             PrepareRetainedMenuDirectory(protocol, programmerKind, initialScan, workspaceSnapshot, metadataPlan,
                 ref selectedBucket, cancellationToken);
@@ -2024,7 +2026,7 @@ public partial class Form1
     }
 
     private static void SyncRetainedGbaLaunchMapping(WaterWlMappingInfo existing, WorkspaceMetadataPlan metadata,
-        WorkspaceHeadAreaRewritePlan? head)
+        WorkspaceHeadAreaRewritePlan? head, Action<string>? log = null)
     {
         // 普通卡按连续地址分配 ROM。增量写入或有电池的头部更新会保留卡上的 WLMI，菜单仍按槽号使用它。
         if (!existing.IsDetected || metadata.WlMapping is not null || head is not null && !metadata.MenuConfig.Status.BatteryPresent)
@@ -2038,6 +2040,8 @@ public partial class Form1
         metadata.MappingSector = mapping.RawSector;
         if (head is not null)
             mapping.RawSector.CopyTo(head.HeadAreaImage, WaterWlMappingCodec.Offset);
+        log?.Invoke(LocalizedText.T("log", "retained_wl_mapping_synced",
+            "Detected a retained WL mapping sector on the cartridge; synchronized the launch mapping with the updated menu."));
     }
 
     private static string ResolveMenuHeaderTitle(byte[] menuRomBytes, string fallbackTitle)
@@ -2876,210 +2880,59 @@ public partial class Form1
         BurnProfileMode? burnProfileMode = null,
         bool directLegacyAddress = false)
     {
-        bool originalBeggarWindow =
-            burnProfileMode is (BurnProfileMode.BeggarNoBattery or BurnProfileMode.BeggarFram or BurnProfileMode.BeggarWithBattery) &&
-            serialPorts.TryGetValue(protocol.PortName, out var entry) && entry.Module is Programmers.BeggarProgrammer;
-        int selectedBucket = -1;
-        try
+        if (segments.Count == 0) return;
+        var sectorMap = NorSectorMap.FromGeometry(geometry, WaterWlMappingCodec.SectorSize);
+        foreach (var segment in segments)
         {
-            for (int index = 0; index < segments.Count; index++)
-                ProgramNorSegment(protocol, programmerKind, geometry, segments[index], index + 1, segments.Count,
-                    ref selectedBucket, cancellationToken, originalBeggarWindow, directLegacyAddress);
-        }
-        catch (OperationCanceledException)
-        {
-            RestoreGbaBatchBank(protocol, selectedBucket, reportFailure: false);
-            throw;
-        }
-
-        RestoreGbaBatchBank(protocol, selectedBucket);
-    }
-
-    private void ProgramNorSegment(
-        WaterDeviceProtocol protocol,
-        ProgrammerKind programmerKind,
-        NorGeometryInfo geometry,
-        WaterNorWriteSegment segment,
-        int segmentIndex,
-        int segmentCount,
-        ref int selectedBucket,
-        CancellationToken cancellationToken,
-        bool originalBeggarWindow = false,
-        bool directLegacyAddress = false)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        int sectorSize = geometry.SectorSizeBytes > 0
-            ? geometry.SectorSizeBytes
-            : WaterWlMappingCodec.SectorSize;
-
-        if (segment.Data.Length == 0 || segment.Data.Length % sectorSize != 0)
-        {
-            throw new InvalidOperationException(
-                Tf(
+            if (segment.Data.Length == 0 || !sectorMap.IsAlignedRange(segment.StartAddress, segment.Data.Length))
+            {
+                throw new InvalidOperationException(Tf(
                     "error",
                     "import_segment_alignment_invalid",
                     "Import segment {0} is not aligned to the NOR sector size.",
                     segment.Label));
-        }
-
-        int sectorCount = segment.Data.Length / sectorSize;
-        string eraseProgressLogKey = $"segment:{segmentIndex}:erase";
-        string writeProgressLogKey = $"segment:{segmentIndex}:write";
-        AppendLog(Tf(
-            "log",
-            segment.EraseOnly ? "erase_segment_begin" : "program_segment_begin",
-            segment.EraseOnly
-                ? "Erase segment {0}/{1}: {2} | 0x{3:X6}-0x{4:X6} | {5} sector(s)"
-                : "Program segment {0}/{1}: {2} | 0x{3:X6}-0x{4:X6} | {5} sector(s)",
-            segmentIndex,
-            segmentCount,
-            segment.Label,
-            segment.StartAddress,
-            segment.StartAddress + (uint)segment.Data.Length - 1,
-            sectorCount));
-
-        BeginMeasuredProgressPhase(sectorCount, true, BuildProgressDetailText(segment.Label, "progress_phase_erase", "Erase"));
-        long erasePhaseStart = Stopwatch.GetTimestamp();
-        if (segment.EraseOnly)
-        {
-
-            for (int sectorIndex = 0; sectorIndex < sectorCount; sectorIndex++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (sectorCount <= 4 || sectorIndex == 0 || sectorIndex == sectorCount - 1 || sectorIndex % 8 == 0)
-                {
-                    AppendProgressLog(eraseProgressLogKey, Tf(
-                        "log",
-                        "erase_segment_progress",
-                        "  {0}: sector {1}/{2}",
-                        segment.Label,
-                        sectorIndex + 1,
-                        sectorCount));
-                }
-
-                uint sectorAddress = segment.StartAddress + (uint)(sectorIndex * sectorSize);
-                long eraseStart = StartLandscapeErase();
-                bool erased = directLegacyAddress && programmerKind == ProgrammerKind.BeggarLegacy
-                    ? TryEraseLegacyBeggarSector(protocol, sectorAddress, Timeout.Infinite)
-                    : TryEraseRomSectorForProgrammer(protocol, programmerKind, sectorAddress, ref selectedBucket);
-                if (!erased)
-                {
-                    throw new InvalidOperationException(
-                        Tf(
-                            "error",
-                            "erase_segment_failed",
-                            "Failed to erase {0} at offset 0x{1:X}.",
-                            segment.Label,
-                            sectorIndex * sectorSize) +
-                        BuildProgrammerFailureDetail(
-                            protocol,
-                            sectorAddress,
-                            sectorSize,
-                            sectorIndex * sectorSize,
-                            sectorSize));
-                }
-
-                FinishLandscapeErase(eraseStart, sectorSize);
-                AdvanceMeasuredProgress(
-                    sectorSize,
-                    1,
-                    BuildProgressDetailText(segment.Label, "progress_phase_erase", "Erase"));
-                cancellationToken.ThrowIfCancellationRequested();
             }
-            protocol.RomTiming.FinishErase(erasePhaseStart);
-            return;
         }
 
+        bool originalBeggarWindow =
+            burnProfileMode is (BurnProfileMode.BeggarNoBattery or BurnProfileMode.BeggarFram or BurnProfileMode.BeggarWithBattery) &&
+            serialPorts.TryGetValue(protocol.PortName, out var entry) && entry.Module is Programmers.BeggarProgrammer;
         ushort bufferWriteBytes = GetEffectiveBufferWriteBytes(geometry);
-        AppendLog(Tf(
-            "log",
-            "program_segment_erase_prepare",
-            "Erase-before-write: {0} | {1} sector(s)",
-            segment.Label,
-            sectorCount));
+        var backend = GbaNorBackends.Create(
+            protocol,
+            geometry,
+            isWaterLink: programmerKind != ProgrammerKind.BeggarLegacy,
+            directLinear: directLegacyAddress,
+            bufferWriteBytes: bufferWriteBytes,
+            originalBeggarWindow: originalBeggarWindow,
+            initialSelectedBucket: -1);
 
-        for (int sectorIndex = 0; sectorIndex < sectorCount; sectorIndex++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (sectorCount <= 4 || sectorIndex == 0 || sectorIndex == sectorCount - 1 || sectorIndex % 8 == 0)
-            {
-                AppendProgressLog(eraseProgressLogKey, Tf(
-                    "log",
-                    "erase_segment_progress",
-                    "  erase {0}: sector {1}/{2}",
-                    segment.Label,
-                    sectorIndex + 1,
-                    sectorCount));
-            }
+        var stages = segments
+            .Select(seg => new NorWriteStage(
+                seg.Label,
+                [new NorWritePatch(seg.StartAddress, seg.Data, seg.Label)],
+                EraseOnly: seg.EraseOnly))
+            .ToArray();
+        var plan = new NorWritePlan(
+            stages,
+            new NorWriteOptions(
+                SmartDiff: SmartDiffWriteEnabled,
+                VerifyAfterWrite: VerifyAfterWriteEnabled,
+                SkipBlankProgram: true));
+        var callbacks = NorWriteCallbacks.Create(
+            emitVerboseSectorLogs: false,
+            beginPhase: (units, erasing, detail, totalBytes) =>
+                BeginMeasuredProgressPhase(units, erasing, detail, totalBytes),
+            advance: (bytesDelta, unitsDelta, detail) =>
+                AdvanceMeasuredProgress(bytesDelta, unitsDelta, detail),
+            startEraseTimer: StartLandscapeErase,
+            finishEraseSector: FinishLandscapeErase,
+            romTiming: protocol.RomTiming,
+            log: AppendLog,
+            logProgress: AppendProgressLog,
+            formatPhaseDetail: BuildProgressDetailText);
 
-            uint sectorAddress = segment.StartAddress + (uint)(sectorIndex * sectorSize);
-            long eraseStart = StartLandscapeErase();
-            bool sectorErased = directLegacyAddress && programmerKind == ProgrammerKind.BeggarLegacy
-                ? TryEraseLegacyBeggarSector(protocol, sectorAddress, Timeout.Infinite)
-                : TryEraseRomSectorForProgrammer(protocol, programmerKind, sectorAddress, ref selectedBucket);
-            if (!sectorErased)
-            {
-                throw new InvalidOperationException(
-                    Tf(
-                        "error",
-                        "erase_segment_failed",
-                        "Failed to erase {0} at offset 0x{1:X}.",
-                        segment.Label,
-                        sectorIndex * sectorSize) +
-                    BuildProgrammerFailureDetail(
-                        protocol,
-                        sectorAddress,
-                        sectorSize,
-                        sectorIndex * sectorSize,
-                        sectorSize));
-            }
-
-            FinishLandscapeErase(eraseStart, sectorSize);
-            AdvanceMeasuredProgress(
-                sectorSize,
-                1,
-                BuildProgressDetailText(segment.Label, "progress_phase_erase", "Erase"));
-            cancellationToken.ThrowIfCancellationRequested();
-        }
-
-        protocol.RomTiming.FinishErase(erasePhaseStart);
-        BeginMeasuredProgressPhase(sectorCount, false, BuildProgressDetailText(segment.Label, "progress_phase_write", "Write"));
-        long writePhaseStart = Stopwatch.GetTimestamp();
-        long programmedBytes = 0;
-        for (int sectorIndex = 0; sectorIndex < sectorCount; sectorIndex++)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            int sectorOffset = sectorIndex * sectorSize;
-            uint sectorAddress = segment.StartAddress + (uint)sectorOffset;
-
-            byte[] sectorData = segment.Data.AsSpan(sectorOffset, sectorSize).ToArray();
-            if (!IsAllBytes(sectorData, 0xFF))
-            {
-                ProgramNorSectorChunks(protocol, programmerKind, sectorAddress, sectorData, bufferWriteBytes,
-                    segment.Label, sectorOffset, emitLogs: false, cancellationToken, ref selectedBucket,
-                    directLegacyAddress: directLegacyAddress, originalBeggarWindow: originalBeggarWindow);
-                programmedBytes += sectorData.Length;
-
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-            if (sectorCount <= 4 || sectorIndex == 0 || sectorIndex == sectorCount - 1 || (sectorIndex + 1) % 8 == 0)
-            {
-                AppendProgressLog(writeProgressLogKey, Tf(
-                    "log",
-                    "program_segment_progress",
-                    "  {0}: sector {1}/{2}",
-                    segment.Label,
-                    sectorIndex + 1,
-                    sectorCount));
-            }
-
-            AdvanceMeasuredProgress(
-                sectorSize,
-                1,
-                BuildProgressDetailText(segment.Label, "progress_phase_write", "Write"));
-            cancellationToken.ThrowIfCancellationRequested();
-        }
-        protocol.RomTiming.FinishProgram(writePhaseStart, segment.Data.LongLength, programmedBytes);
+        NorFlashWriteEngine.Execute(backend, plan, callbacks, cancellationToken, restoreBankOnExit: true);
     }
 
     private void DataGridViewRoms_MouseDown(object? sender, MouseEventArgs e)

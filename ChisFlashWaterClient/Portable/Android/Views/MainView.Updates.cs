@@ -16,6 +16,46 @@ public sealed partial class MainView
         autoMenuSyncCts = null;
     }
 
+    private Task ShowReleaseNotesOnFirstLaunchAsync()
+    {
+        string version = App.Activity?.GetDisplayVersion() ?? "2.046 r52";
+        if (AppConfigService.HasSeenReleaseNotes(version)) return Task.CompletedTask;
+        string key = "release_notes_" + version.Replace(" Beta", "", StringComparison.OrdinalIgnoreCase).Trim().Replace(' ', '_');
+        string notes = LocalizedText.T("updates", key, string.Empty);
+        if (string.IsNullOrWhiteSpace(notes)) return Task.CompletedTask;
+
+        ShowModalWithCancel(
+            LocalizedText.Tf("updates", "release_notes_title", "What's new in {0}", version),
+            body =>
+            {
+                body.Children.Add(new Avalonia.Controls.ScrollViewer
+                {
+                    MaxHeight = 320,
+                    Content = new Avalonia.Controls.TextBlock
+                    {
+                        Text = notes,
+                        TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+                        FontSize = 13,
+                        LineHeight = 20,
+                    },
+                });
+            },
+            onCancel: () => AppConfigService.MarkReleaseNotesSeen(version),
+            (LocalizedText.T("updates", "release_notes_github", "View releases on GitHub"), "", () =>
+            {
+                AppConfigService.MarkReleaseNotesSeen(version);
+                CloseModal();
+                try { App.Activity?.OpenUrl(ClientReleaseUpdate.ReleasesPage); }
+                catch (Exception ex) { AddLog(ex.Message); }
+            }),
+            (TM("btn_ok", "OK"), "primary", () =>
+            {
+                AppConfigService.MarkReleaseNotesSeen(version);
+                CloseModal();
+            }));
+        return Task.CompletedTask;
+    }
+
     private async Task AutoSyncGbaMenuAsync()
     {
         if (!AppConfigService.LoadGbaMenuAutoSync() || autoMenuSyncCts is { IsCancellationRequested: false }) return;
@@ -54,7 +94,7 @@ public sealed partial class MainView
             if (showUpToDate)
                 AddLog(TM("upd_checking", "Checking for updates…"));
 
-            string displayVer = App.Activity?.GetDisplayVersion() ?? "2.046 r51";
+            string displayVer = App.Activity?.GetDisplayVersion() ?? "2.046 r52";
             Version? currentVersion = ClientReleaseUpdate.ParseVersion(displayVer);
             if (currentVersion is null)
             {
@@ -94,7 +134,7 @@ public sealed partial class MainView
 
     private Task PromptInstallAndroidUpdateAsync(ClientReleaseUpdate update)
     {
-        string displayVer = App.Activity?.GetDisplayVersion() ?? "2.046 r51";
+        string displayVer = App.Activity?.GetDisplayVersion() ?? "2.046 r52";
         ShowModal(
             TM("upd_available_title", "Update Available"),
             body =>

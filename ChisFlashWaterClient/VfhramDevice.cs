@@ -1,3 +1,5 @@
+using ClientText = ChisFlashWaterClient.Services.LocalizedText;
+
 namespace ChisFlashWaterClient;
 
 internal sealed class VfhramDevice : IDisposable
@@ -50,7 +52,7 @@ internal sealed class VfhramDevice : IDisposable
             var chunk = data[..span];
             if (chunk.ContainsAnyExcept((byte)0xff) &&
                 (!Select(address >> 14) || !device.TryProgramGbcRom(Window(address), chunk.ToArray(), pageBytes, TimeoutMs)))
-                throw new IOException($"VFHRAM NOR 写入失败，地址 0x{address:X}。");
+                throw new IOException(ClientText.Tf("error", "vfhram_nor_write_failed", "VFHRAM NOR write failed at 0x{0:X}.", address));
             address += span;
             data = data[span..];
         }
@@ -61,7 +63,7 @@ internal sealed class VfhramDevice : IDisposable
     private void WriteRegister(uint address, byte value)
     {
         if (!device.TryWriteGbc(address, [value], TimeoutMs))
-            throw new IOException($"VFHRAM 物理窗口寄存器 0x{address:X} 写入失败。");
+            throw new IOException(ClientText.Tf("error", "vfhram_window_reg_write_failed", "Failed to write VFHRAM physical window register 0x{0:X}.", address));
     }
 
     public void Dispose() => device.TryWriteGbc(0xb102, [0], TimeoutMs);

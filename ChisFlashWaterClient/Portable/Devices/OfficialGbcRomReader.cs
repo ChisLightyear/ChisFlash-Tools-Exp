@@ -17,15 +17,6 @@ internal static class OfficialGbcRomReader
             throw new InvalidDataException(ClientText.T("client", "official_gbc_rom_size_unknown",
                 "Unknown GB/GBC ROM size. Please select a read length."));
 
-        // GB-Link 在普通单卡上支持整卡直读；特殊 Mapper 走精确总线切页。
-        if (mapper is GbcMapperSubtype.RomOnly or GbcMapperSubtype.Mbc1 or GbcMapperSubtype.Mbc2
-            or GbcMapperSubtype.Mbc3 or GbcMapperSubtype.Mbc3Rtc or GbcMapperSubtype.Mbc30Rtc
-            or GbcMapperSubtype.Mbc5 or GbcMapperSubtype.Mbc5Rumble &&
-            bus.TransferByLink(null) is not null)
-        {
-            // GB-Link 整卡 ROM 导出仍由外层 gbc.DumpRom() 处理，此处仅在非 GB-Link 或特殊 Mapper 时走精确切页。
-        }
-
         byte[] result = new byte[romSizeBytes];
 
         // 1. ROM ONLY（0x00/0x08/0x09）：无 Mapper，直接读取 0x0000 起步，绝不发切页写命令

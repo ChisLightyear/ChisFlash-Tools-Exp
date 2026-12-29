@@ -50,7 +50,9 @@ public sealed record CartridgeDefinition(
     public string UiDisplayName => Id switch
     {
         WaterlineCompatibleId => "128MiB（01G）",
-        WaterLinkMultiNorId => "640MiB（奇美拉水线）",
+        WaterLinkMultiNorId => (GbaMultiMenuBuilder.Services.AppConfigService.LoadLanguageCode() ?? "").StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+            ? "640MiB（奇美拉水线）"
+            : "640MiB (Chimera WaterLink)",
         S70Gl02GId => "256MiB（02G）",
         Gbc32MiBId => "32MiB",
         Gbc128MiBId => "128MiB",

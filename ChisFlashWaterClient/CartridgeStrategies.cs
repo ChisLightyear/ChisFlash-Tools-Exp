@@ -85,6 +85,7 @@ internal sealed class DefaultNorStrategy(CartridgeCatalog.Entry entry) : ICartri
         or CartridgeWriteStrategy.Chm1Fragment
         or CartridgeWriteStrategy.WlmiV2
         or CartridgeWriteStrategy.ChdrV2
+        or CartridgeWriteStrategy.SuperChisNor
         or CartridgeWriteStrategy.MulticartMenu;
     public int? FixedSlotCount => entry.WriteStrategy switch
     {
@@ -92,7 +93,7 @@ internal sealed class DefaultNorStrategy(CartridgeCatalog.Entry entry) : ICartri
         CartridgeWriteStrategy.FixedSlots16 => 16,
         _ => null,
     };
-    public bool UsesFragmentMapping => entry.WriteStrategy is CartridgeWriteStrategy.Chm1Fragment or CartridgeWriteStrategy.ChdrV2;
+    public bool UsesFragmentMapping => entry.WriteStrategy is CartridgeWriteStrategy.Chm1Fragment or CartridgeWriteStrategy.ChdrV2 or CartridgeWriteStrategy.SuperChisNor;
     public bool UsesWaterLinkLayout => entry.WriteStrategy is CartridgeWriteStrategy.WlmiV2 or CartridgeWriteStrategy.ChdrV2;
     public bool IsMix => entry.WriteStrategy == CartridgeWriteStrategy.MixV2;
     public bool RequiresSramBackupBeforeScan => entry.BackupSramBeforeScan;
@@ -140,6 +141,7 @@ internal sealed class DefaultSaveIoStrategy(CartridgeCatalog.Entry entry) : ICar
         or CartridgeSaveIoStrategy.BatterylessRomTail
         or CartridgeSaveIoStrategy.WaterLinkLogicalSlot
         or CartridgeSaveIoStrategy.ChdrFixedSramSlot
+        or CartridgeSaveIoStrategy.SuperChisFramDualBank
         or CartridgeSaveIoStrategy.BeggarMaxRamSlot;
     public bool SupportsRtcFooter =>
         entry.Clock is GbaClockKind.RealTime or GbaClockKind.Virtual &&
@@ -157,7 +159,7 @@ internal sealed class DefaultSaveIoStrategy(CartridgeCatalog.Entry entry) : ICar
     public bool UsesMbc2Protocol => entry.SaveIoStrategy == CartridgeSaveIoStrategy.GbcMbc2Ram;
     public int? DefaultSaveLengthBytes => entry.SaveIoStrategy switch
     {
-        CartridgeSaveIoStrategy.DirectChipFlash => 0x10000,
+        CartridgeSaveIoStrategy.DirectChipFlash => 0x20000,
         CartridgeSaveIoStrategy.DirectChipFram or CartridgeSaveIoStrategy.DirectChipRam => 0x8000,
         CartridgeSaveIoStrategy.GbaEeprom => 0x2000,
         CartridgeSaveIoStrategy.GbaDacs8M => 0x100000,
@@ -165,7 +167,8 @@ internal sealed class DefaultSaveIoStrategy(CartridgeCatalog.Entry entry) : ICar
         CartridgeSaveIoStrategy.GbcMbc6Flash => 0x108000,
         CartridgeSaveIoStrategy.GbcMbc7Eeprom => 0x100,
         CartridgeSaveIoStrategy.GbcTama5Eeprom => 0x20,
-        CartridgeSaveIoStrategy.ChdrFixedSramSlot => 0x20000,
+        CartridgeSaveIoStrategy.ChdrFixedSramSlot
+            or CartridgeSaveIoStrategy.SuperChisFramDualBank => 0x20000,
         _ => null,
     };
     public int? MaximumSaveLengthBytes => entry.SaveIoStrategy switch
@@ -173,7 +176,8 @@ internal sealed class DefaultSaveIoStrategy(CartridgeCatalog.Entry entry) : ICar
         CartridgeSaveIoStrategy.DirectChipFlash
             or CartridgeSaveIoStrategy.DirectChipFram
             or CartridgeSaveIoStrategy.DirectChipRam
-            or CartridgeSaveIoStrategy.ChdrFixedSramSlot => 0x20000,
+            or CartridgeSaveIoStrategy.ChdrFixedSramSlot
+            or CartridgeSaveIoStrategy.SuperChisFramDualBank => 0x20000,
         CartridgeSaveIoStrategy.GbaEeprom => 0x2000,
         CartridgeSaveIoStrategy.GbaDacs8M => 0x100000,
         CartridgeSaveIoStrategy.GbcMbc2Ram => 0x200,
@@ -186,6 +190,7 @@ internal sealed class DefaultSaveIoStrategy(CartridgeCatalog.Entry entry) : ICar
     {
         CartridgeSaveIoStrategy.DirectChipFlash => "FLASH",
         CartridgeSaveIoStrategy.DirectChipFram => "FRAM",
+        CartridgeSaveIoStrategy.SuperChisFramDualBank => "FRAM (128 KiB)",
         CartridgeSaveIoStrategy.DirectChipRam => "SRAM",
         CartridgeSaveIoStrategy.GbaEeprom => "EEPROM",
         CartridgeSaveIoStrategy.GbaDacs8M => "8M DACS",
@@ -210,6 +215,8 @@ internal sealed class DefaultSaveIoStrategy(CartridgeCatalog.Entry entry) : ICar
             return (false, ClientText.Tf("client", "official_mbc7_size_err", "GBC MBC7 EEPROM save must be 256 B (2K) or 512 B (4K), got {0} B.", rawByteLength));
         if (entry.SaveIoStrategy == CartridgeSaveIoStrategy.GbcTama5Eeprom && rawByteLength != 0x20)
             return (false, ClientText.Tf("client", "official_tama5_size_err", "GB TAMA5 EEPROM save must be 32 B, got {0} B.", rawByteLength));
+        if (entry.SaveIoStrategy == CartridgeSaveIoStrategy.SuperChisFramDualBank && rawByteLength > 0x20000)
+            return (false, ClientText.Tf("client", "superchis_fram_size_err", "SuperChis FRAM save must not exceed 128 KiB (got {0} B).", rawByteLength));
         return (true, null);
     }
 }

@@ -77,10 +77,22 @@ public static class GbcCfiSectorMap
         return new GbcCfiBurnGeometry(deviceSizeBytes, bufferWriteBytes, sectors);
     }
 
+    internal static bool HasValidCfiQrySignature(ReadOnlySpan<byte> cfi) =>
+        cfi.Length >= 0x25 && cfi[0x20] == (byte)'Q' && cfi[0x22] == (byte)'R' && cfi[0x24] == (byte)'Y';
+
     internal static GbcCfiBurnGeometry ReadBurnGeometry(byte[] cfi, NorGeometryInfo measured, int imageLength)
     {
-        if (cfi.AsSpan().IndexOfAnyExcept((byte)0) >= 0 && cfi.AsSpan().IndexOfAnyExcept((byte)0xFF) >= 0)
-            return ReadBurnGeometry(cfi);
+        if (cfi.Length >= 0x9F &&
+            HasValidCfiQrySignature(cfi) &&
+            cfi.AsSpan().IndexOfAnyExcept((byte)0) >= 0 &&
+            cfi.AsSpan().IndexOfAnyExcept((byte)0xFF) >= 0)
+        {
+            var decoded = ReadBurnGeometry(cfi);
+            if (decoded.DeviceSizeBytes > 0 &&
+                decoded.Sectors.Count > 0 &&
+                decoded.Sectors.All(s => s.Offset >= 0 && s.Size > 0 && (long)s.Offset + s.Size <= decoded.DeviceSizeBytes))
+                return decoded;
+        }
         return UseMeasuredGeometry(measured, imageLength);
     }
 

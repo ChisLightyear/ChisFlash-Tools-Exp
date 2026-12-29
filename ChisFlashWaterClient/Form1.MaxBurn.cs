@@ -1096,7 +1096,7 @@ public partial class Form1
             {
                 AppendLog(Tf(
                     "log",
-                    "beggar_max_read_sector_failed_detail",
+                    "beggar_max_read_sector_failed_switch_bank",
                     "MAX sector read failed before data read: sector=0x{0:X6} bank={1} bankOffset=0x{2:X4} op=switch-bank ack={3}",
                     sectorAddress,
                     bank,
@@ -1362,7 +1362,7 @@ public partial class Form1
         throw new InvalidOperationException(Tf(
             "error",
             "base_menu_not_found_detail",
-            "未找到基础菜单 ROM。请确认程序目录下存在 Assets\\menu_zh.gb 或 Assets\\menu_en.gb。\n\n已查找：\n{0}",
+            "Base menu ROM was not found. Make sure Assets\\menu_zh.gb or Assets\\menu_en.gb exists next to the program.\n\nChecked paths:\n{0}",
             string.Join("\n", candidatePaths.Distinct(StringComparer.OrdinalIgnoreCase))));
     }
 

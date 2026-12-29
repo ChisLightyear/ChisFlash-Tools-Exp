@@ -13,29 +13,95 @@ public sealed partial class MainView
 
     private void RefreshSaveGameList()
     {
-        saveTargetRows = session.Rows().Where(r => r.Index >= 0 && !r.Empty && r.Installed).ToList();
-        SaveGamePicker.ItemsSource = saveTargetRows.Select(r => $"#{r.Number} {r.Title}").ToArray();
-        SaveGamePicker.SelectedIndex = saveTargetRows.Count > 0 ? 0 : -1;
+        int prevIndex = SaveGamePicker.SelectedIndex >= 0 && SaveGamePicker.SelectedIndex < saveTargetRows.Count
+            ? saveTargetRows[SaveGamePicker.SelectedIndex].Index
+            : -1;
+        string prevTitle = SaveGamePicker.SelectedIndex >= 0 && SaveGamePicker.SelectedIndex < saveTargetRows.Count
+            ? saveTargetRows[SaveGamePicker.SelectedIndex].Title
+            : string.Empty;
+
+        saveTargetRows = session.Rows().Where(r => r.Index >= 0 && !r.Empty && (r.Installed || session.HasEmbeddedDCardSave(r.Index))).ToList();
+        SaveGamePicker.ItemsSource = saveTargetRows.Select(r =>
+            r.Installed
+                ? $"#{r.Number} {r.Title}"
+                : $"#{r.Number} {r.Title} [{TM("save_embedded_tag", "D-Card Embedded")}]").ToArray();
+        int keep = prevIndex >= 0
+            ? saveTargetRows.FindIndex(r => r.Index == prevIndex && r.Title == prevTitle)
+            : -1;
+        SaveGamePicker.SelectedIndex = keep >= 0 ? keep : saveTargetRows.Count > 0 ? 0 : -1;
+        UpdateSaveActionButtons();
+        RefreshChipSaveCard();
     }
 
-    private GameRow RequireSaveTargetRow()
+    private void UpdateSaveActionButtons()
+    {
+        if (busy) return;
+        if (session.IsMix)
+        {
+            BtnExportSave.IsEnabled = true;
+            BtnClearSave.IsEnabled = false;
+            BtnImportSave.IsEnabled = true;
+            return;
+        }
+        int idx = SaveGamePicker.SelectedIndex;
+        if (idx >= 0 && idx < saveTargetRows.Count)
+        {
+            var target = saveTargetRows[idx];
+            BtnExportSave.IsEnabled = true;
+            BtnImportSave.IsEnabled = target.Installed;
+            BtnClearSave.IsEnabled = target.Installed && session.CanClearEntrySave(target.Index, out _);
+        }
+        else
+        {
+            BtnExportSave.IsEnabled = false;
+            BtnImportSave.IsEnabled = false;
+            BtnClearSave.IsEnabled = false;
+        }
+    }
+
+    private void RefreshChipSaveCard()
+    {
+        var chip = session.DescribeChipSave();
+        ChipSaveCard.IsVisible = chip.CanExport;
+        if (!chip.CanExport) return;
+        ChipSaveDescText.Text = TMf("chip_save_desc_fmt", "Active game: {0} ({1} KiB)",
+            chip.EntryTitle, chip.SaveSizeBytes / 1024);
+        if (!busy)
+        {
+            BtnExportChipSave.IsEnabled = chip.CanExport;
+            BtnImportChipSave.IsEnabled = chip.CanImport;
+            BtnClearChipSave.IsEnabled = chip.CanClear;
+        }
+    }
+
+    private GameRow RequireSaveTargetRow(bool forExport = false)
     {
         if (session.IsMix) return new GameRow(-1, "", "MIX", "MIX_ALL", "", 0, "", "", "", true);
         if (SaveGamePicker.SelectedIndex < 0 || SaveGamePicker.SelectedIndex >= saveTargetRows.Count)
             throw new InvalidOperationException(TM("save_need_game", "Analyze the cartridge and select an installed game first."));
-        return saveTargetRows[SaveGamePicker.SelectedIndex];
+        var cached = saveTargetRows[SaveGamePicker.SelectedIndex];
+        var live = session.Rows().FirstOrDefault(r => r.Index == cached.Index && !r.Empty &&
+            (r.Installed || (forExport && session.HasEmbeddedDCardSave(r.Index))));
+        if (live is null || !string.Equals(live.Title, cached.Title, StringComparison.Ordinal))
+        {
+            RefreshSaveGameList();
+            throw new InvalidOperationException(TM("save_need_game", "Analyze the cartridge and select an installed game first."));
+        }
+        return live;
     }
 
     private async Task ExportSelectedSaveAsync()
     {
-        var row = RequireSaveTargetRow();
+        var row = RequireSaveTargetRow(forExport: true);
         await ExportSaveByIndexAsync(row.Index, row.Title);
     }
 
     private async Task ExportSaveByIndexAsync(int index, string title)
     {
-        await EnsureReadyForHardwareAsync();
-        int? requestedBytes = await ResolveExportSaveLengthAsync(index);
+        bool isEmbeddedOffline = session.HasEmbeddedDCardSave(index);
+        if (!isEmbeddedOffline)
+            await EnsureReadyForHardwareAsync();
+        int? requestedBytes = isEmbeddedOffline ? null : await ResolveExportSaveLengthAsync(index);
         var ct = activeCts?.Token ?? CancellationToken.None;
         BeginSessionOperation();
         SetProgressIndeterminate(TM("btn_export_save", "Export Save"));
@@ -62,28 +128,12 @@ public sealed partial class MainView
         bool installed = index >= 0 && session.Rows().Any(r => r.Index == index && r.Installed);
         if (!installed) return null;
 
-        if (session.OfficialEeprom && session.Scan?.DetectedGbaEepromBytes is null)
-        {
-            int choice = await ShowChoiceModalAsync(
-                TM("save_len_title", "Choose Save Size"),
-                [TM("save_len_auto", "Automatic"), "512 B", "8 KiB"]);
-            return choice switch { 1 => 512, 2 => 8192, _ => null };
-        }
-        if (session.OfficialMbc7)
-        {
-            int choice = await ShowChoiceModalAsync(
-                TM("save_len_title", "Choose Save Size"),
-                ["256 B (2K)", "512 B (4K)"]);
-            return choice == 1 ? 512 : 256;
-        }
-        if (!session.IsMtpSession && !session.IsOfficialGba && !session.IsOfficialGbc && !session.IsMix && !session.IsGb)
-        {
-            int[] sizes = [0, 8, 32, 64, 128];
-            var labels = sizes.Select(i => i == 0 ? TM("save_len_auto", "Automatic") : $"{i} KiB").ToArray();
-            int choice = await ShowChoiceModalAsync(TM("save_len_title", "Choose Save Size"), labels);
-            return choice == 0 ? null : sizes[choice] * 1024;
-        }
-        return null;
+        var choices = session.GetExportSaveLengthChoices(index);
+        if (choices.Count == 0) return null;
+        int choice = await ShowChoiceModalAsync(
+            TM("save_len_title", "Choose Save Size"),
+            choices.Select(c => c.Label).ToArray());
+        return choices[choice].Bytes;
     }
 
     private async Task ImportSaveUriAsync(Android.Net.Uri uri)
@@ -109,6 +159,113 @@ public sealed partial class MainView
         SaveStatusText.Text = TMf("save_cleared_log", "Cleared save: {0}", row.Title);
         AddLog(SaveStatusText.Text);
         RenderQueue();
+        RefreshSaveGameList();
+    }
+
+    private async Task ExportChipSaveAsync()
+    {
+        if (session.IsSuperChisSession)
+        {
+            ShowModal(
+                TM("chip_save_export", "Export Chip"),
+                body =>
+                {
+                    body.Spacing = 8;
+                    foreach (var choice in new (string Label, int Bytes)[]
+                    {
+                        ("128 KiB (Auto)", SuperChisLayout.FramCapacityBytes),
+                        ("64 KiB", 0x10000),
+                        ("32 KiB", 0x8000),
+                    })
+                    {
+                        var btn = new Avalonia.Controls.Button
+                        {
+                            Content = choice.Label,
+                            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+                            HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+                            Padding = new Avalonia.Thickness(12, 10),
+                        };
+                        int exportBytes = choice.Bytes;
+                        btn.Click += (_, _) =>
+                        {
+                            CloseModal();
+                            _ = RunSafe(async () =>
+                            {
+                                await EnsureReadyForHardwareAsync();
+                                var ct = activeCts?.Token ?? CancellationToken.None;
+                                BeginSessionOperation();
+                                SetProgressIndeterminate(TM("chip_save_export", "Export Chip"));
+                                byte[] data = await Task.Run(() => session.ExportSuperChisFram(exportBytes, ct), ct);
+                                string fileName = $"SuperChis_FRAM_{exportBytes / 1024}K.sav";
+                                if (saveTreeUri is not null && App.Activity is { } act)
+                                {
+                                    await act.WriteBytesToTreeAsync(saveTreeUri, fileName, "application/octet-stream", data);
+                                    SaveStatusText.Text = TMf("chip_save_exported", "Exported chip save: {0} ({1:N0} bytes)", fileName, data.Length);
+                                    AddLog(SaveStatusText.Text);
+                                }
+                                else
+                                {
+                                    RequestFileSave(fileName, "application/octet-stream", data, fileName, onSaved: () =>
+                                    {
+                                        SaveStatusText.Text = TMf("chip_save_exported", "Exported chip save: {0} ({1:N0} bytes)", fileName, data.Length);
+                                        AddLog(SaveStatusText.Text);
+                                    });
+                                }
+                            }, showProgress: true);
+                        };
+                        body.Children.Add(btn);
+                    }
+                },
+                (TM("btn_cancel", "Cancel"), "", CloseModal));
+            return;
+        }
+        await EnsureReadyForHardwareAsync();
+        var ct = activeCts?.Token ?? CancellationToken.None;
+        BeginSessionOperation();
+        SetProgressIndeterminate(TM("chip_save_export", "Export Chip"));
+        var (title, data) = await Task.Run(() => session.ExportChipSave(ct), ct);
+        string fileName = $"{SanitizeFileName(title)}_chip.sav";
+        if (saveTreeUri is not null && App.Activity is { } act)
+        {
+            await act.WriteBytesToTreeAsync(saveTreeUri, fileName, "application/octet-stream", data);
+            SaveStatusText.Text = TMf("chip_save_exported", "Exported chip save: {0} ({1:N0} bytes)", fileName, data.Length);
+            AddLog(SaveStatusText.Text);
+        }
+        else
+        {
+            RequestFileSave(fileName, "application/octet-stream", data, fileName, onSaved: () =>
+            {
+                SaveStatusText.Text = TMf("chip_save_exported", "Exported chip save: {0} ({1:N0} bytes)", fileName, data.Length);
+                AddLog(SaveStatusText.Text);
+            });
+        }
+    }
+
+    private async Task ImportChipSaveUriAsync(Android.Net.Uri uri)
+    {
+        await EnsureReadyForHardwareAsync();
+        if (App.Activity is not { } act) return;
+        string name = act.GetDisplayName(uri, "chip.sav");
+        string tempPath = await act.CopyUriToCacheAsync(uri, name, "saves");
+        var ct = activeCts?.Token ?? CancellationToken.None;
+        BeginSessionOperation();
+        string title = await Task.Run(() => session.ImportChipSave(tempPath, ct), ct);
+        SaveStatusText.Text = TMf("chip_save_imported", "Imported chip save: {0} → {1}", name, title);
+        AddLog(SaveStatusText.Text);
+        RenderQueue();
+        RefreshSaveGameList();
+    }
+
+    private async Task ClearChipSaveAsync()
+    {
+        await EnsureReadyForHardwareAsync();
+        var ct = activeCts?.Token ?? CancellationToken.None;
+        BeginSessionOperation();
+        string title = await Task.Run(() => session.ClearChipSave(ct), ct);
+        SaveStatusText.Text = TMf("chip_save_cleared", "Cleared chip save: {0}", title);
+        AddLog(SaveStatusText.Text);
+        RenderQueue();
+        RefreshSaveGameList();
     }
 
     private async Task RefreshSaveDirListAsync(Android.Net.Uri treeUri)

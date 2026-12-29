@@ -7,7 +7,9 @@ internal sealed partial class Form1
 {
     internal byte[]? PreviewPng(int selected)
     {
-        if (!HasMenu || IsFixed) return null;
+        if (IsSuperChisSession) return null;
+        if (IsFixed) return PreviewFixedCard(selected);
+        if (!HasMenu) return PreviewSingleCard(selected);
         if (IsGb) return PreviewGameBoy();
         if (menuSelection != GbaMenuSelection.Legacy) return PreviewCovers(selected);
         ReadOnlySpan<byte> pixels = currentScanResult?.MenuBackgroundBitmapData;
@@ -116,8 +118,15 @@ internal sealed partial class Form1
             return null;
         if ((row.CoverPathOverride ?? row.PendingItem?.CoverPath ?? (row.CartEntry is { } e ? mtpCoverPaths.GetValueOrDefault(e) : null)) is string path && File.Exists(path))
         {
-            using var source = new Bitmap(path);
-            return GbaMenuCoverPackBuilder.FitCover(source);
+            try
+            {
+                using var source = new Bitmap(path);
+                return GbaMenuCoverPackBuilder.FitCover(source);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidDataException or InvalidOperationException)
+            {
+                return null;
+            }
         }
         if (row.PendingItem is null && row.CartEntry?.MenuItem is { } item &&
             currentScanResult?.GbaMenuFirstScreenPreview is { IsDetected: true } preview)
@@ -157,6 +166,73 @@ internal sealed partial class Form1
             Draw("Ver1.04", 8, 136);
             Draw(titles.Length == 0 ? "00/00" : $"01/{(titles.Length + 15) / 16:D2}", 112, 136);
         }
+        return Encode(image);
+    }
+
+    private byte[]? PreviewSingleCard(int selected)
+    {
+        if (workspaceRows.Count == 0) return null;
+        int idx = Math.Clamp(selected, 0, workspaceRows.Count - 1);
+        var row = workspaceRows[idx];
+        string title = GetWorkspaceRowDisplayTitle(row);
+        string badge = IsGb ? "GB / GBC" : "GBA";
+        string sub = row.PendingItem is { } p
+            ? $"{p.FileSizeBytes / 1024.0 / 1024.0:F2} MiB"
+            : (row.CartEntry is { } ce ? $"{GetCartEntryAllocatedSizeBytes(ce) / 1024.0 / 1024.0:F2} MiB" : "Cartridge ROM");
+        return DrawInfoCard(IsGb ? 160 : 240, IsGb ? 144 : 160, badge, title, sub, "Click to launch emulator");
+    }
+
+    private byte[]? PreviewFixedCard(int selected)
+    {
+        var layout = ActiveMbc5Layout;
+        int slot = selected >= 0 ? selected + 1 : 0;
+        var content = layout.GetContent(slot) ?? layout.GetContent(0);
+        if (content is null) return null;
+        string badge = slot == 0 ? "MBC5 SLOT 0" : $"MBC5 SLOT {slot}";
+        string sub = $"{content.Data.Length / 1024.0 / 1024.0:F2} MiB";
+        return DrawInfoCard(160, 144, badge, content.Title, sub, "Click to preview");
+    }
+
+    private static byte[] DrawInfoCard(int width, int height, string badge, string title, string subtitle, string footer)
+    {
+        using var image = new SKBitmap(width, height);
+        using var canvas = new SKCanvas(image);
+        canvas.Clear(new SKColor(24, 32, 44));
+        using var paint = new SKPaint { IsAntialias = true };
+
+        paint.Color = new SKColor(38, 128, 196);
+        canvas.DrawRect(0, 0, width, 24, paint);
+
+        paint.Color = new SKColor(68, 86, 108);
+        canvas.DrawRect(10, 38, width - 20, height - 68, paint);
+        paint.Color = new SKColor(32, 43, 58);
+        canvas.DrawRect(11, 39, width - 22, height - 70, paint);
+
+        string safeTitle = title.Length > 20 ? title[..19] + "…" : title;
+#if CHIS_ANDROID
+        using var smallFont = new SKFont(SKTypeface.Default, 10);
+        using var titleFont = new SKFont(SKTypeface.Default, 12);
+        paint.Color = SKColors.White;
+        canvas.DrawText(badge, 8, 16, SKTextAlign.Left, smallFont, paint);
+        canvas.DrawText(safeTitle, width / 2f, height / 2f - 2, SKTextAlign.Center, titleFont, paint);
+        paint.Color = new SKColor(168, 186, 208);
+        canvas.DrawText(subtitle, width / 2f, height / 2f + 16, SKTextAlign.Center, smallFont, paint);
+        paint.Color = new SKColor(110, 200, 160);
+        canvas.DrawText(footer, width / 2f, height - 10, SKTextAlign.Center, smallFont, paint);
+#else
+        paint.TextSize = 10;
+        paint.Color = SKColors.White;
+        paint.TextAlign = SKTextAlign.Left;
+        canvas.DrawText(badge, 8, 16, paint);
+        paint.TextSize = 12;
+        paint.TextAlign = SKTextAlign.Center;
+        canvas.DrawText(safeTitle, width / 2f, height / 2f - 2, paint);
+        paint.TextSize = 10;
+        paint.Color = new SKColor(168, 186, 208);
+        canvas.DrawText(subtitle, width / 2f, height / 2f + 16, paint);
+        paint.Color = new SKColor(110, 200, 160);
+        canvas.DrawText(footer, width / 2f, height - 10, paint);
+#endif
         return Encode(image);
     }
 

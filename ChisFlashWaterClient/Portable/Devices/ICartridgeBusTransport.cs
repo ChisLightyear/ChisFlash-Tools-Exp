@@ -28,8 +28,10 @@ internal interface ICartridgeBusTransport : IChisSaveBus
     bool SupportsCameraLiveView => false;
     bool SupportsWaterLinkCommands => false;
     bool FramUsesRam => true;
+    bool DefersCartPowerOn => false;
     byte? LastAckByte => null;
     bool LastAckTimedOut => false;
+    IDisposable BeginCleanupScope() => NoOpDisposable.Instance;
     string IChisSaveBus.DescribeLastAckFailure() => ClientText.T("client", "bus_ack_failed", "ACK failed");
 
     bool TryReadLegacyNorId(out byte[] id, int timeoutMs);
@@ -70,4 +72,10 @@ internal interface ICartridgeBusTransport : IChisSaveBus
     void WriteCameraRamNoCsPulse(uint address, byte[] data) => throw new NotSupportedException(CameraText.Get("requires"));
     bool SendVendorCommand(ChisCommand command, int timeoutMs, uint address = 0, byte[]? data = null, byte[]? response = null);
     void Close();
+}
+
+internal sealed class NoOpDisposable : IDisposable
+{
+    public static readonly NoOpDisposable Instance = new();
+    public void Dispose() { }
 }

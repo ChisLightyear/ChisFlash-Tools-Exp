@@ -138,8 +138,25 @@ public partial class Form1
                 "The queued cover order does not match the final menu directory."));
 
         string? directory = GbaCoverCatalog.FindCatalogDirectory();
-        IReadOnlyDictionary<string, GbaCoverCatalogEntry> catalog = directory is null
-            ? new Dictionary<string, GbaCoverCatalogEntry>() : GbaCoverCatalog.LoadPrimaryByGameCode(directory);
+        IReadOnlyDictionary<string, GbaCoverCatalogEntry> catalog;
+        if (directory is null)
+        {
+            catalog = new Dictionary<string, GbaCoverCatalogEntry>(StringComparer.OrdinalIgnoreCase);
+        }
+        else
+        {
+            try
+            {
+                catalog = GbaCoverCatalog.LoadPrimaryByGameCode(directory);
+            }
+            catch (Exception ex)
+            {
+                AppendLog(ShellText(
+                    $"加载封面索引失败，已跳过自动匹配封面：{ex.Message}",
+                    $"Failed to load cover catalog; skipping auto cover match: {ex.Message}"));
+                catalog = new Dictionary<string, GbaCoverCatalogEntry>(StringComparer.OrdinalIgnoreCase);
+            }
+        }
         Color[] palette = BuildGbaPreviewCoverPalette(initialScan.GbaMenuFirstScreenPreview);
         List<Bitmap?> covers = [];
         Dictionary<int, string> gameCodes = [];

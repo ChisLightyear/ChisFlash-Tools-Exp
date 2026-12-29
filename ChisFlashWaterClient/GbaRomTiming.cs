@@ -9,6 +9,7 @@ internal sealed class GbaRomTiming
     internal TimeSpan Program { get; private set; }
     internal long ImageBytes { get; private set; }
     internal long ProgrammedBytes { get; private set; }
+    internal int SkippedIdenticalSectors { get; private set; }
 
     internal void FinishErase(long start) => Erase += Stopwatch.GetElapsedTime(start);
 
@@ -19,8 +20,14 @@ internal sealed class GbaRomTiming
         ProgrammedBytes += programmedBytes;
     }
 
-    internal void RecordSkippedImageBytes(long imageBytes)
+    internal void RecordSkippedImageBytes(long imageBytes, int skippedIdenticalSectors = 0)
     {
         if (imageBytes > 0) ImageBytes += imageBytes;
+        if (skippedIdenticalSectors > 0) SkippedIdenticalSectors += skippedIdenticalSectors;
+    }
+
+    internal void RecordSkippedIdenticalSectors(int count)
+    {
+        if (count > 0) SkippedIdenticalSectors += count;
     }
 }

@@ -160,7 +160,7 @@ internal static class ProgrammerTransportChecks
 
         public override bool TryWriteRom(uint address, byte[] data, int timeout)
         {
-            Assert(address == 0xFFFF00 && readOffset == -1 && busy == 0);
+            Assert(address == 0xFFFF80 && readOffset == -1 && busy == 0);
             Requests++;
             int width = large ? 14 : 6;
             int cursor = 0;
@@ -184,14 +184,14 @@ internal static class ProgrammerTransportChecks
                 busy = 2;
             }
             Assert(Take(1) == 0 && cursor == data.Length);
-            byte[] command = [0xF5, 0, 0xFF, 0xFF, 0, .. data];
+            byte[] command = [0xF5, 0x80, 0xFF, 0xFF, 0, .. data];
             Assert(LegacyCommandFraming.BuildFrames(command, false).Count == 1);
             return true;
         }
 
         public override bool TryReadRom(uint address, byte[] data, int timeout)
         {
-            Assert(address == 0x1FFFE00);
+            Assert(address == 0x1FFFF00);
             Array.Fill(data, (byte)0xFF);
             if (busy > 0)
             {

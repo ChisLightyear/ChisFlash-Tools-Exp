@@ -8,12 +8,12 @@ public partial class Form1
         IReadOnlyList<WorkspaceListRow> workspace, CancellationToken cancellationToken)
     {
         if (scan.VfhramDirectory is not { } initial)
-            throw new InvalidOperationException("VFHRAM 游戏目录无法解析。");
+            throw new InvalidOperationException(T("error", "vfhram_directory_parse_failed", "Unable to parse VFHRAM game directory."));
 
         var geometry = scan.Geometry;
         if (!GbcCfiSectorMap.TryBuild(geometry.EraseRegions, geometry.GbcBootBlockFlag,
                 geometry.DeviceSizeBytes, out var sectors))
-            throw new InvalidOperationException("无法按已读取的 VFHRAM NOR 扇区布局规划映射写入。");
+            throw new InvalidOperationException(T("error", "vfhram_sector_layout_plan_failed", "Unable to plan VFHRAM mapped writes from the scanned NOR sector layout."));
 
         (int Address, byte[] Data)? baseline = initial.ActiveCopy == 0 ? initial.PrepareCommit() : null;
         if (baseline is { } empty) initial = VfhramDirectory.CommittedCopy(empty.Data, empty.Address);
@@ -36,7 +36,7 @@ public partial class Form1
         {
             var range = sectors.Where(item => item.Offset >= address && item.Offset + item.Size <= address + size).ToArray();
             if (range.Sum(item => item.Size) != size)
-                throw new InvalidOperationException($"VFHRAM 区域 0x{address:X} 无法按 NOR 扇区边界擦除。");
+                throw new InvalidOperationException(Tf("error", "vfhram_erase_alignment_failed", "VFHRAM region at 0x{0:X} cannot be erased on NOR sector boundaries.", address));
             return range;
         }
         var writes = images.SelectMany(image =>
@@ -80,7 +80,7 @@ public partial class Form1
             physical.Program(target.Address + VfhramDirectory.CommitOffset, [VfhramDirectory.Committed], 0, cancellationToken);
             protocol.RomTiming.FinishProgram(writeStart, target.Data.Length, target.Data.Length);
         }
-        BeginIndeterminateProgress("VFHRAM", "写入 VFHRAM 映射游戏…");
+        BeginIndeterminateProgress("VFHRAM", T("status", "vfhram_writing_mapped_games", "Writing VFHRAM mapped games…"));
         if (baseline is { } start) WriteDirectory(start, initialSectors);
         foreach (var region in writes) Erase(region.Sectors);
         foreach (var region in writes)
