@@ -38,6 +38,8 @@ internal sealed class BeggarBaconProgrammer()
             SupportsGbLinkNative: false,
             FirmwareVersion: runtime?.FirmwareVersion);
 
+    internal override FlashGbxProgrammerProfile FlashGbxProfile => FlashGbxProgrammerProfile.BeggarBacon;
+
     internal override string DisplayName(string? pnpDeviceId) =>
         ClientText.T("value", "programmer_bacon_beggar", "Beggar Bacon (GBA / GBC)");
 
@@ -66,6 +68,8 @@ internal sealed class ChisBreadBaconProgrammer()
             SupportsPowerControl: true,
             SupportsGbLinkNative: false,
             FirmwareVersion: runtime?.FirmwareVersion);
+
+    internal override FlashGbxProgrammerProfile FlashGbxProfile => FlashGbxProgrammerProfile.ChisBreadBacon;
 
     internal override string DisplayName(string? pnpDeviceId) =>
         ClientText.T("value", "programmer_bacon_chisbread", "Bacon (ChisBread mainline · GBA only)");

@@ -12,6 +12,7 @@ internal sealed partial class Form1
 
     internal string DescribeWrite()
     {
+        if (IsFlashGbxSession) return DescribeFlashGbxWrite();
         if (IsSuperChisSession) return DescribeSuperChisWrite();
         if (IsMtpSession)
         {
@@ -29,6 +30,7 @@ internal sealed partial class Form1
 
     internal void Burn(CancellationToken token, bool? keepCurrentGbaGame = null)
     {
+        if (IsFlashGbxSession) { BurnFlashGbx(token); return; }
         if (IsSuperChisSession) { BurnSuperChis(token); return; }
         if (IsMtpSession) { BurnMtp(token); return; }
         var scan = WritableScan();

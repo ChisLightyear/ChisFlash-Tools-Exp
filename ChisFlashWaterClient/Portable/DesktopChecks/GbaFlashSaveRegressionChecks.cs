@@ -37,7 +37,15 @@ internal static class GbaFlashSaveRegressionChecks
         public void Close() { }
         public bool SendVendorCommand(ChisCommand command, int timeoutMs, uint address = 0, byte[]? data = null, byte[]? response = null) => true;
         public bool TryReadLegacyNorId(out byte[] id, int timeoutMs = -1) { id = new byte[8]; return true; }
-        public bool TryWriteRom(uint wordAddress, byte[] bytes, int timeoutMs = -1) => true;
+        public bool TryWriteRom(uint wordAddress, byte[] bytes, int timeoutMs = -1)
+        {
+            if (wordAddress == 0x800000 && bytes.Length >= 2)
+            {
+                CurrentBank = bytes[0] & 1;
+                Events.Add($"ROM_BANK:{CurrentBank}");
+            }
+            return true;
+        }
         public bool TryWriteGbaNorCommands(ReadOnlySpan<(uint WordAddress, ushort Value)> commands, int timeoutMs) => true;
         public bool TryReadRom(uint byteAddress, byte[] buffer, int timeoutMs = -1) => true;
         public bool TryEraseLegacyRomChip(int timeoutMs = -1) => true;
@@ -76,7 +84,17 @@ internal static class GbaFlashSaveRegressionChecks
                     }
                     return true;
                 }
+                else
+                {
+                    int offset = CurrentBank * 0x10000 + (int)byteAddress;
+                    bytes.CopyTo(Memory.AsSpan(offset));
+                }
                 EraseStep = 0;
+            }
+            else
+            {
+                int offset = CurrentBank * 0x10000 + (int)byteAddress;
+                bytes.CopyTo(Memory.AsSpan(offset));
             }
             return true;
         }
@@ -272,6 +290,62 @@ internal static class GbaFlashSaveRegressionChecks
                 expectedAddr += (uint)dataLen;
             }
             check(reassembled.SequenceEqual(cmd.AsSpan(5).ToArray()), "V1.1-SAVE: 0xF9 分包重组数据必须与原始载荷一致。");
+        }
+
+        // 6. ChisFlash 1.0V 默认 Auto (128 KiB) + 512 B 选项，且线性 0x800000 切页读写 128 KiB 后自动复位回 Bank 0
+        using (var s = new Form1 { Confirm = _ => true })
+        {
+            s.SelectDevice(new DeviceChoice("COM33", "CHIS-10V", ProgrammerModules.Beggar, "CHIS-10V"));
+            scanField.SetValue(s, MakeSingleGbaScan());
+            lastPortField.SetValue(s, "COM33");
+            s.ApplyScanForPreview(MakeSingleGbaScan());
+            s.SelectProfile(Mode.ChisFlash10);
+
+            var choices10v = s.GetExportSaveLengthChoices(0);
+            check(choices10v.Count == 6 &&
+                  choices10v[0].Bytes is null && choices10v[0].Label.Contains("128 KiB") &&
+                  choices10v[1].Bytes == 0x200 && choices10v[1].Label == "512 B" &&
+                  choices10v[5].Bytes == 0x20000,
+                $"1.0V-SAVE: 导出容量选项应包含 Auto (128 KiB) 与 512 B..128 KiB。actual={string.Join(", ", choices10v.Select(c => c.Label))}");
+
+            object chipRamKind = Enum.Parse(storageKindType, "BeggarChipRam");
+            byte[] ramPayload = new byte[0x20000];
+            for (int i = 0; i < ramPayload.Length; i++)
+                ramPayload[i] = (byte)((i * 19 + (i >> 9) * 7) & 0xFF);
+
+            var ramBus = new FakeFlash128KTransport();
+            using (var proto = new WaterDeviceProtocol(ramBus) { DelayAction = _ => { } })
+            {
+                _ = transferMethod.Invoke(s, [proto, chipRamKind, ramPayload.Length, ramPayload, false]);
+            }
+            check(ramBus.Memory.SequenceEqual(ramPayload) && ramBus.CurrentBank == 0 &&
+                  ramBus.Events.Contains("ROM_BANK:1") && ramBus.Events[^1] == "ROM_BANK:0",
+                "1.0V-SAVE: 128 KiB 线性 RAM 写入应通过 0x800000 切换双 Bank 并在结束时复位回 Bank 0。");
+
+            ramBus.Events.Clear();
+            byte[] ramExported;
+            using (var proto = new WaterDeviceProtocol(ramBus) { DelayAction = _ => { } })
+            {
+                ramExported = (byte[])transferMethod.Invoke(s, [proto, chipRamKind, 0x20000, null, false])!;
+            }
+            check(ramExported.SequenceEqual(ramPayload) && ramBus.CurrentBank == 0 &&
+                  ramBus.Events.Contains("ROM_BANK:1") && ramBus.Events[^1] == "ROM_BANK:0",
+                "1.0V-SAVE: 128 KiB 线性 RAM 导出应完整读出双 Bank 并在结束时复位回 Bank 0。");
+        }
+
+        // 7. GbaFlashSave.Transfer (正版 128 KiB FLASH 对齐 FlashGBX 切页 [0, 1]) 且拒绝过短输入
+        {
+            var officialBus = new FakeFlash128KTransport();
+            using var proto = new WaterDeviceProtocol(officialBus) { DelayAction = _ => { } };
+            var gbaBus = new OfficialGbaBus(proto);
+            byte[] dumped = GbaFlashSave.Transfer(gbaBus, 0xC209, 0x20000, null, false);
+            check(dumped.Length == 0x20000 && officialBus.Events.Contains("BANK:0") && officialBus.Events.Contains("BANK:1"),
+                "OFFICIAL-FLASH: GbaFlashSave.Transfer 必须完整读取双 Bank。");
+
+            bool rejectedShort = false;
+            try { _ = GbaFlashSave.Transfer(gbaBus, 0xC209, 0x20000, new byte[0x10000], false); }
+            catch (InvalidDataException) { rejectedShort = true; }
+            check(rejectedShort, "OFFICIAL-FLASH: GbaFlashSave.Transfer 传入过短数组时应抛 InvalidDataException。");
         }
     }
 }

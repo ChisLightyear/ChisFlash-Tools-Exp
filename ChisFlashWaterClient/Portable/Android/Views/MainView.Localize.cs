@@ -32,6 +32,9 @@ public sealed partial class MainView
         PreviewHintText.Text = TM("preview_hint", "Tap a game row below to preview and edit title, patches or save");
         BtnChooseMenuQuick.Content = TM("btn_choose_menu_quick", "Choose / Change Menu");
         LblQueueTitle.Text = TM("queue_title", "Workspace Queue");
+        BtnSortQueue.Content = session.CanSortGames && session.IsGamesSortedByTitle(ascending: true)
+            ? TM("btn_sort_za_short", "Z↑A")
+            : TM("btn_sort_az_short", "A↓Z");
         QueueEmptyText.Text = TM("queue_empty", "Workspace is empty. Tap + Scan Dir to pick from a ROM folder, or + File for a single ROM/ZIP.");
         BtnScanRomDir.Content = TM("btn_scan_rom", "+ Scan Dir");
         BtnPickSingleRom.Content = TM("btn_pick_rom", "+ File");
@@ -124,7 +127,14 @@ public sealed partial class MainView
         VersionInfoText.Text = TMf("settings_version_fmt", "Current version: {0}", App.Activity?.GetDisplayVersion() ?? "2.046 r52");
         LblAutoSyncMenu.Text = TM("settings_auto_sync_menu", "Automatically sync GBA menus on startup");
         BtnSyncMenus.Content = TM("settings_sync_menu_now", "Sync Menus");
+        BtnImportFlashGbx.Content = TC("fgbx_btn_import_short", "Import .txt");
+        BtnSyncFlashGbx.Content = TC("fgbx_btn_sync_short", "Sync");
+        ChkFlashGbxVerify.Content = TC("fgbx_chk_verify", "Verify");
+        ChkFlashGbxChipErase.Content = TC("fgbx_chk_chip_erase", "Prefer chip erase");
+        BtnFlashGbxEraseChip.Content = TC("fgbx_btn_erase_chip", "Erase chip");
+        BtnFlashGbxSwitch.Content = TC("fgbx_btn_switch", "Switch config…");
         UpdateMenuVersionLabel();
+        UpdateFlashGbxUi();
         BtnUpdateBadge.Content = TM("upd_badge_new", "Update");
         BtnClearCache.Content = TM("settings_clear_cache", "Clear SAF Cache");
         BtnAbout.Content = TM("settings_about", "About & Acknowledgements");

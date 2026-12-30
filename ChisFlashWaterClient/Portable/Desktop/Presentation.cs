@@ -13,6 +13,10 @@ public sealed partial class MainWindow
 {
     private MenuItem? menuDeleteMapping;
     private MenuItem? ctxDeleteMapping;
+    private MenuItem? menuSortTitleAsc;
+    private MenuItem? menuSortTitleDesc;
+    private MenuItem? ctxSortTitleAsc;
+    private MenuItem? ctxSortTitleDesc;
     private MenuItem? menuToggleWaitcnt;
     private MenuItem? menuEditMenuTitle;
     private MenuItem? ctxEditMenuTitle;
@@ -52,6 +56,12 @@ public sealed partial class MainWindow
     {
         Title = $"{TClient("desk_title", "ChisFlash Water Client")} {DesktopApp.DisplayVersion}";
         ThemeLabel.Text = TClient("desk_theme", "Theme");
+        FlashGbxButton.Content = TClient("fgbx_btn_top", "FlashGBX Configs");
+        ToolTip.SetTip(FlashGbxButton, TClient("fgbx_btn_top_tip", "Open the FlashGBX config library to browse, sync from GitHub, or import .txt profiles."));
+        FlashGbxVerifyCheck.Content = TClient("fgbx_chk_verify", "Verify");
+        FlashGbxChipEraseCheck.Content = TClient("fgbx_chk_chip_erase", "Prefer chip erase");
+        FlashGbxEraseChipButton.Content = TClient("fgbx_btn_erase_chip", "Erase chip");
+        FlashGbxSwitchButton.Content = TClient("fgbx_btn_switch", "Switch config…");
         AutomationProperties.SetName(ThemePicker, ThemeLabel.Text);
         var choices = DesktopTheme.Options();
         var chosen = ThemePicker.SelectedItem is DesktopTheme previous
@@ -103,6 +113,9 @@ public sealed partial class MainWindow
         ClearLogButton.Content = TClient("desk_clear_log", "Clear Log");
         ToolTip.SetTip(Up, TClient("desk_move_up", "Move up"));
         ToolTip.SetTip(Down, TClient("desk_move_down", "Move down"));
+        SortButton.Content = TClient("desk_btn_sort_az", "A↓Z");
+        ToolTip.SetTip(SortButton, TClient("desk_sort_title_tip",
+            "Sort games by title first letter (Pinyin / A-Z / natural numbers; click again to reverse)"));
         ToolTip.SetTip(Sizes, TClient("desk_offline_cap", "Offline image capacity"));
         ToolTip.SetTip(MatchCoversButton, TClient("desk_btn_match_covers_tip", "Match covers for GBA games with missing or cleared covers (keeps existing and manual covers)"));
         ToolTip.SetTip(ManageCoversButton, TClient("desk_btn_manage_covers_tip", "Manage, pick, clear, or fetch covers in a compact list"));
@@ -166,12 +179,25 @@ public sealed partial class MainWindow
         openGithubItem.Click += (_, _) => OpenReleasesPage(ClientReleaseUpdate.ReleasesPage);
         var aboutItem = new MenuItem { Header = TClient("desk_menu_about", "About & Acknowledgements…") };
         aboutItem.Click += (_, _) => OpenAboutDialog();
+        var helpItems = new List<object> { checkUpdateItem, autoUpdateItem, new Separator(), openGithubItem };
+        if (Ch347DriverService.IsSupportedPlatform)
+        {
+            helpItems.Add(Command(
+                TClient("ch347_drv_menu_item", "Install CH347 (Bacon) Driver…"),
+                () => InstallCh347DriverCoreAsync(requireConfirmation: true)));
+        }
+        helpItems.Add(new Separator());
+        helpItems.Add(aboutItem);
         string helpHeader = availableUpdate is not null
             ? T("updates", "help_available", "Help · Update available")
             : T("updates", "help", "Help");
 
         menuDeleteMapping = Command(TClient("desk_menu_delete_mapping", "Delete mapping only…"), DeleteSelectedMappingOnly);
         ctxDeleteMapping = Command(TClient("desk_menu_delete_mapping", "Delete mapping only…"), DeleteSelectedMappingOnly);
+        menuSortTitleAsc = Command(TClient("desk_menu_sort_az", "Sort by title (A → Z)"), () => SortWorkspaceByTitle(true));
+        menuSortTitleDesc = Command(TClient("desk_menu_sort_za", "Sort by title (Z → A)"), () => SortWorkspaceByTitle(false));
+        ctxSortTitleAsc = Command(TClient("desk_menu_sort_az", "Sort by title (A → Z)"), () => SortWorkspaceByTitle(true));
+        ctxSortTitleDesc = Command(TClient("desk_menu_sort_za", "Sort by title (Z → A)"), () => SortWorkspaceByTitle(false));
         menuToggleWaitcnt = Command(TClient("desk_menu_waitcnt_toggle", "Toggle all WAITCNT patches"), () =>
         {
             session.ToggleAllWaitcntPatches();
@@ -216,7 +242,10 @@ public sealed partial class MainWindow
                 menuMixBatchNesCheck,
                 menuMixTitlePreview,
                 menuMixToggleEnable,
-                Command(TClient("desk_menu_edit_game", "Edit game…"), EditRow), new Separator(),
+                Command(TClient("desk_menu_edit_game", "Edit game…"), EditRow),
+                menuSortTitleAsc,
+                menuSortTitleDesc,
+                new Separator(),
                 menuToggleWaitcnt,
                 menuDeleteMapping,
                 Command(TClient("desk_menu_remove_sel", "Remove selected"), RemoveSelected), Command(TClient("desk_menu_clear_ws", "Clear workspace"), ClearWorkspace),
@@ -261,7 +290,7 @@ public sealed partial class MainWindow
                     () => { OpenDirectoryEnsured(GbaMultiMenuBuilder.Services.GbcFontService.GetBuiltInFontsDirectory()); return Task.CompletedTask; }),
                 Command(T("resources", "open_covers", "Open Covers Folder…"),
                     () => { OpenDirectoryEnsured(GbaMultiMenuBuilder.Services.GbaCoverCatalog.GetLocalCatalogDirectory()); return Task.CompletedTask; })),
-            Group(helpHeader, checkUpdateItem, autoUpdateItem, new Separator(), openGithubItem, new Separator(), aboutItem),
+            Group(helpHeader, helpItems.ToArray()),
         };
         var gameContextItems = new object[]
         {
@@ -272,6 +301,7 @@ public sealed partial class MainWindow
             Cover(), ClearCoverItem(), ManageCovers(),
             new Separator(), SaveOut(), SaveIn(), ctxClearSave,
             ctxChipSaveSep, ctxExportChipSave, ctxImportChipSave, ctxClearChipSave,
+            new Separator(), ctxSortTitleAsc, ctxSortTitleDesc,
             new Separator(), ctxDeleteMapping, Command(TClient("desk_menu_remove_sel", "Remove selected"), RemoveSelected),
         };
         var ctxMenuAddOrReplace = Command(TClient("desk_menu_add_menu", "Add menu…"), AddMenu);
@@ -408,34 +438,82 @@ public sealed partial class MainWindow
             var cap = session.GetCapacitySummary();
             string count = TfClient("desk_game_count", "{0} games", session.GameCount);
             static string FormatMiBNum(long bytes) => $"{bytes / 1048576d:0.##}";
-            if (session.IsMix)
+            if (session.IsFlashGbxSession && session.ActiveFlashGbxConfig is { } fgCfg)
             {
-                var mixSum = session.EvaluateMixWorkspaceSummary();
-                Summary.Text = mixSum.PlanError is not null
-                    ? mixSum.PlanError
-                    : $"{mixSum.CheckedCount}/{mixSum.TotalCount} · {mixSum.EndBytes / 1048576d:0.##}/{mixSum.CapacityBytes / 1048576d:0.##} MiB · SRAM {mixSum.DedicatedBanks}/60+{mixSum.SharedBanks}/4";
-                Summary.Classes.Set("over-capacity", mixSum.PlanError is not null);
-                ToolTip.SetTip(Summary, mixSum.DetailTooltip);
-                WorkspaceInfoBanner.IsVisible = mixSum.TotalCount > 0 || mixSum.PlanError is not null;
-                WorkspaceInfoText.Text = mixSum.SummaryLine;
-                WorkspaceInfoText.Foreground = mixSum.PlanError is not null
-                    ? Brushes.IndianRed
-                    : (this.TryFindResource("Muted", ActualThemeVariant, out var mb) && mb is IBrush b1 ? b1 : Brushes.Gray);
-                ToolTip.SetTip(WorkspaceInfoBanner, mixSum.DetailTooltip);
-            }
-            else if (session.IsFixed)
-            {
-                var banner = session.DescribeFixedSlotBanner();
-                WorkspaceInfoBanner.IsVisible = banner.Visible;
-                WorkspaceInfoText.Text = banner.Text;
-                WorkspaceInfoText.Foreground = banner.IsWarning
-                    ? Brushes.DarkOrange
-                    : (this.TryFindResource("Muted", ActualThemeVariant, out var mb) && mb is IBrush b2 ? b2 : Brushes.Gray);
-                ToolTip.SetTip(WorkspaceInfoBanner, banner.DetailTooltip);
+                var compat = session.EvaluateActiveFlashGbxCompat();
+                FlashGbxButton.Content = $"● FlashGBX · {fgCfg.ShortDisplayName}";
+                FlashGbxButton.Classes.Set("primary", true);
+                ToolTip.SetTip(FlashGbxButton, $"{fgCfg.PrimaryName} ({fgCfg.FileName}) · {fgCfg.VoltageVolts:0.#}V · WE={fgCfg.NormalizedWritePin}");
+                WorkspaceInfoBanner.IsVisible = true;
+                FlashGbxBar.IsVisible = true;
+                WorkspaceInfoText.Text = compat.BlockReason is not null
+                    ? $"⚠ {compat.BadgeText} — {compat.BlockReason}"
+                    : TfClient("fgbx_banner_line", "FlashGBX: {0} · {1:0.##} MiB · {2:0.#}V · WE={3} · {4}",
+                        fgCfg.FileName,
+                        (session.LastFlashGbxCfi?.DeviceSizeBytes ?? fgCfg.FlashSizeBytes) / 1048576d,
+                        fgCfg.VoltageVolts,
+                        fgCfg.NormalizedWritePin,
+                        compat.BadgeText) + (string.IsNullOrWhiteSpace(compat.Notice) ? "" : $" · ⚠ {compat.Notice}");
+                WorkspaceInfoText.Foreground = compat.CanWrite
+                    ? (this.TryFindResource("AccentInk", ActualThemeVariant, out var ab) && ab is IBrush ba ? ba : Brushes.Teal)
+                    : Brushes.IndianRed;
+                FlashGbxBarSummary.Text = session.LastFlashGbxMatches.Count > 1
+                    ? TfClient("fgbx_multi_match_short", "⚠ {0} ID matches", session.LastFlashGbxMatches.Count)
+                    : fgCfg.PrimaryFlashIdHex;
+                var saveItems = FlashGbxConfig.GetSaveChoices(fgCfg.Platform);
+                FlashGbxSaveBox.ItemsSource = saveItems.Select(FlashGbxConfig.FormatSaveOverrideLabel).ToArray();
+                int saveIdx = -1;
+                for (int i = 0; i < saveItems.Count; i++)
+                    if (saveItems[i] == session.FlashGbxSaveMode) { saveIdx = i; break; }
+                FlashGbxSaveBox.SelectedIndex = Math.Max(0, saveIdx);
+                FlashGbxSaveBox.IsEnabled = session.Module?.FlashGbxProfile.SupportsStandaloneSaveBus != false && !busy;
+                FlashGbxVerifyCheck.IsChecked = session.FlashGbxVerifyAfterWrite;
+                FlashGbxChipEraseCheck.IsChecked = session.FlashGbxPreferChipErase;
+                FlashGbxEraseChipButton.IsEnabled = compat.CanWrite && fgCfg.SupportsChipErase && !busy;
             }
             else
             {
-                WorkspaceInfoBanner.IsVisible = false;
+                FlashGbxButton.Content = TClient("fgbx_btn_top", "FlashGBX Configs");
+                FlashGbxButton.Classes.Set("primary", false);
+                ToolTip.SetTip(FlashGbxButton, TClient("fgbx_btn_top_tip", "Open the FlashGBX config library to browse, sync from GitHub, or import .txt profiles."));
+                FlashGbxBar.IsVisible = false;
+                if (session.IsMix)
+                {
+                    var mixSum = session.EvaluateMixWorkspaceSummary();
+                    Summary.Text = mixSum.PlanError is not null
+                        ? mixSum.PlanError
+                        : $"{mixSum.CheckedCount}/{mixSum.TotalCount} · {mixSum.EndBytes / 1048576d:0.##}/{mixSum.CapacityBytes / 1048576d:0.##} MiB · SRAM {mixSum.DedicatedBanks}/60+{mixSum.SharedBanks}/4";
+                    Summary.Classes.Set("over-capacity", mixSum.PlanError is not null);
+                    ToolTip.SetTip(Summary, mixSum.DetailTooltip);
+                    WorkspaceInfoBanner.IsVisible = mixSum.TotalCount > 0 || mixSum.PlanError is not null;
+                    WorkspaceInfoText.Text = mixSum.SummaryLine;
+                    WorkspaceInfoText.Foreground = mixSum.PlanError is not null
+                        ? Brushes.IndianRed
+                        : (this.TryFindResource("Muted", ActualThemeVariant, out var mb) && mb is IBrush b1 ? b1 : Brushes.Gray);
+                    ToolTip.SetTip(WorkspaceInfoBanner, mixSum.DetailTooltip);
+                }
+                else if (session.IsFixed)
+                {
+                    var banner = session.DescribeFixedSlotBanner();
+                    WorkspaceInfoBanner.IsVisible = banner.Visible;
+                    WorkspaceInfoText.Text = banner.Text;
+                    WorkspaceInfoText.Foreground = banner.IsWarning
+                        ? Brushes.DarkOrange
+                        : (this.TryFindResource("Muted", ActualThemeVariant, out var mb) && mb is IBrush b2 ? b2 : Brushes.Gray);
+                    ToolTip.SetTip(WorkspaceInfoBanner, banner.DetailTooltip);
+                }
+                else if (session.LastFlashGbxMatches.Count > 1)
+                {
+                    WorkspaceInfoBanner.IsVisible = true;
+                    WorkspaceInfoText.Text = TfClient("fgbx_probe_multi_hit",
+                        "FlashGBX ID matched {0} candidate profiles. Open FlashGBX Configs to confirm.",
+                        session.LastFlashGbxMatches.Count);
+                    WorkspaceInfoText.Foreground = Brushes.DarkOrange;
+                }
+                else
+                {
+                    WorkspaceInfoBanner.IsVisible = false;
+                }
             }
             if (!session.IsMix && session.GameCount == 0 && cap.AllocatedTotalBytes == 0)
             {
@@ -557,6 +635,24 @@ public sealed partial class MainWindow
         bool canMove = game && session.CanReorder;
         Up.IsEnabled = canMove && Selected!.Index > 0;
         Down.IsEnabled = canMove && Selected!.Index < session.GameCount - 1;
+        bool canSort = session.CanSortGames;
+        SortButton.IsEnabled = canSort && !busy;
+        bool nextSortDesc = canSort && session.IsGamesSortedByTitle(ascending: true);
+        SortButton.Content = nextSortDesc
+            ? TClient("desk_btn_sort_za", "Z↑A")
+            : TClient("desk_btn_sort_az", "A↓Z");
+        string baseColTitle = TClient("desk_col_title", "Game / menu");
+        ColTitle.Text = canSort
+            ? (nextSortDesc ? $"{baseColTitle} ↑" : (session.IsGamesSortedByTitle(ascending: false) ? $"{baseColTitle} ↓" : baseColTitle))
+            : baseColTitle;
+        ColTitle.Cursor = canSort && !busy ? new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand) : null;
+        ToolTip.SetTip(ColTitle, canSort
+            ? TClient("desk_sort_title_tip", "Sort games by title first letter (Pinyin / A-Z / natural numbers; click again to reverse)")
+            : null);
+        if (menuSortTitleAsc is not null) menuSortTitleAsc.IsEnabled = canSort && !busy;
+        if (menuSortTitleDesc is not null) menuSortTitleDesc.IsEnabled = canSort && !busy;
+        if (ctxSortTitleAsc is not null) ctxSortTitleAsc.IsEnabled = canSort && !busy;
+        if (ctxSortTitleDesc is not null) ctxSortTitleDesc.IsEnabled = canSort && !busy;
         ExportButton.IsEnabled = session.HasContent && !session.IsSuperChisSession;
         ClearButton.IsEnabled = session.HasContent;
         BurnButton.IsEnabled = session.HasContent || session.Changed;
@@ -874,11 +970,21 @@ public sealed partial class MainWindow
     /// </summary>
     private void RenderHardwareCard(WaterCartScanResult? scan, CartridgeIdentity identity)
     {
-        var model = CartridgeHardwareInfoBuilder.Build(
-            scan,
-            identity,
-            isOnline: session.PortName is not null,
-            hasCartResponse: session.HasCartResponse);
+        var model = session.IsFlashGbxSession && session.ActiveFlashGbxConfig is { } fgCfg
+            ? CartridgeHardwareInfoBuilder.BuildFlashGbx(
+                fgCfg,
+                scan,
+                session.LastFlashGbxCfi,
+                session.LastFlashGbxObservedId,
+                session.LastFlashGbxMatches.Count,
+                session.EvaluateActiveFlashGbxCompat(),
+                session.FlashGbxSaveMode,
+                isOnline: session.PortName is not null)
+            : CartridgeHardwareInfoBuilder.Build(
+                scan,
+                identity,
+                isOnline: session.PortName is not null,
+                hasCartResponse: session.HasCartResponse);
         CardLabel.Text = model.CardLabel;
         Chip.Text = model.CardValue;
         ToolTip.SetTip(Chip, Chip.Text);

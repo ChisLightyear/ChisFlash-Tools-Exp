@@ -81,6 +81,23 @@
                   <Button Grid.Column="2" x:Name="BtnMaintain" Content="Tools…" Classes="subtle" VerticalAlignment="Stretch" />
                 </Grid>
 
+                <Button x:Name="BtnFlashGbxConfigs" Content="FlashGBX Configs" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Padding="10,7" />
+
+                <Border x:Name="FlashGbxBannerCard" IsVisible="False" CornerRadius="8" Padding="10,8" Background="{DynamicResource SystemControlBackgroundBaseLowBrush}" BorderThickness="1" BorderBrush="#26006951">
+                  <StackPanel Spacing="6">
+                    <TextBlock x:Name="FlashGbxBannerText" FontSize="12" FontWeight="SemiBold" TextWrapping="Wrap" />
+                    <ComboBox x:Name="FlashGbxSavePicker" HorizontalAlignment="Stretch" />
+                    <WrapPanel Orientation="Horizontal">
+                      <CheckBox x:Name="ChkFlashGbxVerify" Content="Verify" Margin="0,0,12,0" />
+                      <CheckBox x:Name="ChkFlashGbxChipErase" Content="Prefer chip erase" />
+                    </WrapPanel>
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                      <Button x:Name="BtnFlashGbxEraseChip" Content="Erase chip" Classes="danger" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                      <Button Grid.Column="1" x:Name="BtnFlashGbxSwitch" Content="Switch config…" Classes="subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    </Grid>
+                  </StackPanel>
+                </Border>
+
                 <Border CornerRadius="8" Padding="10,8" Background="{DynamicResource SystemControlBackgroundBaseLowBrush}">
                   <StackPanel Spacing="5">
                     <TextBlock x:Name="CartInfoText" Text="Cartridge info: Offline mode (queue ROMs and covers now, flash when connected)" FontSize="12" TextWrapping="Wrap" />
@@ -122,9 +139,10 @@
             <Border Classes="card">
               <StackPanel Spacing="9">
                 <StackPanel Spacing="5">
-                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                     <TextBlock x:Name="LblQueueTitle" Text="Workspace Queue" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
-                    <TextBlock Grid.Column="1" x:Name="QueueCapText" Text="0 games · 0 / 128 MiB" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" x:Name="BtnSortQueue" Content="A↓Z" Classes="subtle" Padding="8,2" MinHeight="24" FontSize="11" VerticalAlignment="Center" IsVisible="False" />
+                    <TextBlock Grid.Column="2" x:Name="QueueCapText" Text="0 games · 0 / 128 MiB" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" />
                   </Grid>
                   <ProgressBar x:Name="QueueCapBar" Classes="cap-bar" Minimum="0" Maximum="100" Value="0" IsVisible="False" />
                 </StackPanel>
@@ -356,6 +374,11 @@
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                   <TextBlock x:Name="MenuVersionText" Text="GBA menus: Bundled" VerticalAlignment="Center" FontSize="12" Opacity="0.8" TextTrimming="CharacterEllipsis" />
                   <Button Grid.Column="1" x:Name="BtnSyncMenus" Content="Sync Menus" Classes="subtle" />
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                  <TextBlock x:Name="FlashGbxSettingsInfoText" Text="FlashGBX configs: 0 cached" VerticalAlignment="Center" FontSize="12" Opacity="0.8" TextTrimming="CharacterEllipsis" />
+                  <Button Grid.Column="1" x:Name="BtnImportFlashGbx" Content="Import .txt" Classes="subtle" />
+                  <Button Grid.Column="2" x:Name="BtnSyncFlashGbx" Content="Sync" Classes="subtle" />
                 </Grid>
                 <TextBlock x:Name="RomDirText" Text="ROM scan folder: Not granted" FontSize="12" TextWrapping="Wrap" Opacity="0.78" />
                 <WrapPanel Orientation="Horizontal">

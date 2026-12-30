@@ -11,6 +11,7 @@ internal sealed class CarbonateProgrammer(bool flashGbxCompatibility) : Programm
     flashGbxCompatibility ? new UsbProgrammerId("0483", "5740") : BeggarProgrammer.UsbId)
 {
     internal override bool UsesGenericGbaProfileFallback => false;
+    internal override FlashGbxProgrammerProfile FlashGbxProfile => FlashGbxProgrammerProfile.CarbonateDualMode;
 
     internal static string? ReadFirmwareVersion(string portName)
     {

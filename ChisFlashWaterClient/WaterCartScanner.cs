@@ -4074,13 +4074,36 @@ public static class WaterCartScanner
             return false;
         }
 
+        return header[0xBD] == ComputeGbaHeaderChecksum(header);
+    }
+
+    internal static byte ComputeGbaHeaderChecksum(ReadOnlySpan<byte> header)
+    {
         int checksum = 0;
         for (int i = 0xA0; i < 0xBD; i++)
         {
             checksum -= header[i];
         }
+        return (byte)((checksum - 0x19) & 0xFF);
+    }
 
-        return header[0xBD] == (byte)((checksum - 0x19) & 0xFF);
+    internal static (bool LogoValid, bool Fixed96Valid, bool ChecksumValid, byte ActualChecksum, byte ExpectedChecksum) InspectGbaHeader(
+        ReadOnlySpan<byte> header)
+    {
+        bool logoOk = header.Length >= 0xC0 && header.Slice(4, NintendoLogoGba.Length).SequenceEqual(NintendoLogoGba);
+        bool fixedOk = header.Length >= 0xC0 && header[0xB2] == 0x96;
+        byte actual = header.Length >= 0xC0 ? header[0xBD] : (byte)0;
+        byte expected = header.Length >= 0xC0 ? ComputeGbaHeaderChecksum(header) : (byte)0;
+        return (logoOk, fixedOk, actual == expected, actual, expected);
+    }
+
+    internal static byte[] RepairGbaHeader(ReadOnlySpan<byte> romData)
+    {
+        byte[] repaired = romData.ToArray();
+        NintendoLogoGba.CopyTo(repaired.AsSpan(4, NintendoLogoGba.Length));
+        repaired[0xB2] = 0x96;
+        repaired[0xBD] = ComputeGbaHeaderChecksum(repaired);
+        return repaired;
     }
 
     private static string FormatBucketList(IEnumerable<int> values)

@@ -71,6 +71,20 @@ internal interface ICartridgeBusTransport : IChisSaveBus
     byte[] ReadCameraRamNoCsPulse(uint address, int length) => throw new NotSupportedException(CameraText.Get("requires"));
     void WriteCameraRamNoCsPulse(uint address, byte[] data) => throw new NotSupportedException(CameraText.Get("requires"));
     bool SendVendorCommand(ChisCommand command, int timeoutMs, uint address = 0, byte[]? data = null, byte[]? response = null);
+
+    bool SupportsFlashGbxProtocol => false;
+    bool SupportsFlashGbxAudioWritePin => false;
+    int FlashGbxMaxReadChunkBytes => 32 * 1024;
+    void ConfigureFlashGbxBus(bool isDmg, double voltageVolts, string writePin) =>
+        throw new NotSupportedException(ClientText.T("client", "fgbx_prog_unsupported",
+            "This programmer does not support FlashGBX custom config read/write."));
+    void WriteFlashGbxBusCommands(bool isDmg, ReadOnlySpan<(uint Address, ushort Value)> commands, bool useFlashChannel) =>
+        throw new NotSupportedException(ClientText.T("client", "fgbx_prog_unsupported",
+            "This programmer does not support FlashGBX custom config read/write."));
+    bool TryProgramFlashGbxChunk(bool isDmg, FlashGbxConfig config, uint startAddress, byte[] data, int bufferSize, bool useBufferWrite, CancellationToken cancellationToken) =>
+        false;
+    void PowerCycleFlashGbxCart(bool isDmg, double voltageVolts) { }
+
     void Close();
 }
 

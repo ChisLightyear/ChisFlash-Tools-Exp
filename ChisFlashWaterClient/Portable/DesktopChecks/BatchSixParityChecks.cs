@@ -1,7 +1,10 @@
 using System.IO.Compression;
 using System.Reflection;
+using Avalonia.Controls;
+using Avalonia.Threading;
 using ChisFlash.Preview.Distribution;
 using ChisFlashWaterClient;
+using ChisFlashWaterClient.Desktop;
 using ChisFlashWaterClient.Programmers;
 using ChisFlashWaterClient.Services;
 using Mode = ChisFlashWaterClient.Form1.BurnProfileMode;
@@ -317,6 +320,362 @@ internal static class BatchSixParityChecks
             }
             var badRes = installer.ImportLocalCore(badBinZip);
             check(!badRes.Succeeded, "CoreInstaller.ImportLocalCore 必须拒绝非法二进制格式的 .zip。");
+        }
+
+        // 合卡游戏按名称首字母排序（汉语拼音首字母 + 英文 A-Z + 数字自然序 + 正倒序切换 + UI 联动）
+        {
+            string[] rawTitles =
+            [
+                "塞尔达传说 缩小帽",
+                "Zelda - The Minish Cap",
+                "黄金太阳 10",
+                "10 - 合金弹头",
+                "口袋妖怪 绿宝石",
+                "黄金太阳 2",
+                "advance wars",
+                "02 - 星之卡比",
+                "恶魔城 晓月圆舞曲",
+                "1 - 洛克人",
+            ];
+            string[] expectedAsc =
+            [
+                "1 - 洛克人",
+                "02 - 星之卡比",
+                "10 - 合金弹头",
+                "advance wars",
+                "Zelda - The Minish Cap",
+                "恶魔城 晓月圆舞曲",
+                "黄金太阳 2",
+                "黄金太阳 10",
+                "口袋妖怪 绿宝石",
+                "塞尔达传说 缩小帽",
+            ];
+            string[] actualAsc = rawTitles.OrderBy(t => t, GbaMultiMenuBuilder.Services.GameTitleNaturalComparer.Ascending).ToArray();
+            check(actualAsc.SequenceEqual(expectedAsc),
+                $"首字母正序排序不符: {string.Join(" | ", actualAsc)}");
+            string[] actualDesc = rawTitles.OrderBy(t => t, GbaMultiMenuBuilder.Services.GameTitleNaturalComparer.Descending).ToArray();
+            check(actualDesc.SequenceEqual(expectedAsc.Reverse()),
+                $"首字母倒序排序不符: {string.Join(" | ", actualDesc)}");
+
+            string[] rawPaths =
+            [
+                "F:/ROMs/口袋妖怪.gba",
+                "F:/ROMs/黄金太阳 10.gba",
+                "F:/ROMs/黄金太阳.gba",
+                "F:/ROMs/黄金太阳 2.gba",
+                "F:/ROMs/恶魔城.gba",
+            ];
+            string[] sortedPaths = GbaMultiMenuBuilder.Services.RomArchiveImportService.SortPathsNaturally(rawPaths);
+            check(sortedPaths.Select(Path.GetFileName).SequenceEqual(
+                ["恶魔城.gba", "黄金太阳.gba", "黄金太阳 2.gba", "黄金太阳 10.gba", "口袋妖怪.gba"]),
+                $"批量路径自然拼音排序不符: {string.Join(", ", sortedPaths.Select(Path.GetFileName))}");
+
+            // GBA 合卡会话：卡内已有游戏 + 待导入游戏混排、存档槽跟随、选中行追踪及正反序自动切换
+            string sortDir = Path.Combine(tempDir, "title_sort_roms");
+            Directory.CreateDirectory(sortDir);
+            string gbaH10 = Path.Combine(sortDir, "黄金太阳 10.gba");
+            string gbaH2 = Path.Combine(sortDir, "黄金太阳 2.gba");
+            File.WriteAllBytes(gbaH10, MakeSyntheticGbaRom("GOLDEN10", "AG10"));
+            File.WriteAllBytes(gbaH2, MakeSyntheticGbaRom("GOLDEN2", "AG02"));
+
+            using (var s = new Form1 { Confirm = _ => true })
+            {
+                s.SetMode(false);
+                s.SelectProfile(Mode.GbaSingle);
+                check(!s.CanSortGames, "单卡模式不应启用游戏排序。");
+
+                s.SelectProfile(Mode.BeggarFram);
+                var menuGame = new DetectedNorGameInfo { StartBucket = 0, EndBucket = 0, Title = "NS MULTIMENU", IsMenu = true };
+                var g1 = new DetectedNorGameInfo { StartBucket = 1, EndBucket = 2, Title = "POKEMON", GameCode = "BPEE" };
+                var g2 = new DetectedNorGameInfo { StartBucket = 3, EndBucket = 4, Title = "CASTLEVANIA", GameCode = "A2CE" };
+                var m1 = new MenuItemConfigInfo { Index = 0, RomOffsetBlocks = 8, RomSizeBlocks = 16, SaveType = 2, SaveIndex = 3, Title = "口袋妖怪 绿宝石", TitleLength = 8 };
+                var m2 = new MenuItemConfigInfo { Index = 1, RomOffsetBlocks = 24, RomSizeBlocks = 16, SaveType = 2, SaveIndex = 5, Title = "恶魔城 晓月圆舞曲", TitleLength = 8 };
+                var scan = new WaterCartScanResult
+                {
+                    NorId = [0x01, 0x00, 0x7E, 0x22, 0x28, 0x22, 0x01, 0x22],
+                    RawNorIdHex = "01 00 7E 22 28 22 01 22",
+                    ChipName = "S29GL01GS",
+                    IsChipRecognized = true,
+                    IsUniversalGbaMenuDetected = true,
+                    Geometry = new NorGeometryInfo { DeviceSizeBytes = 128 * 1024 * 1024, SectorSizeBytes = 128 * 1024, BufferWriteBytes = 512 },
+                    MenuConfig = new WaterMenuConfigInfo
+                    {
+                        IsDetected = true,
+                        Status = new MenuFlashStatusInfo { BatteryPresent = true, SectorSize = 128 * 1024, LastBootMenuIndex = 0 },
+                        Items = [m1, m2],
+                    },
+                    Games = [menuGame, g1, g2],
+                    Entries =
+                    [
+                        new WaterCartEntry { HeaderGame = g1, MenuItem = m1 },
+                        new WaterCartEntry { HeaderGame = g2, MenuItem = m2 },
+                    ],
+                };
+                s.ApplyScanForPreview(scan);
+                s.SelectProfile(Mode.BeggarFram);
+                s.Import([gbaH10, gbaH2]);
+                check(s.CanSortGames && s.GameCount == 4, "GBA 合卡包含 4 个游戏时应允许按标题排序。");
+
+                var firstSort = s.SortGamesByTitle(null, selectedIndex: 0); // 原第 0 项为 "口袋妖怪 绿宝石"
+                var rowsAsc = s.Rows().Where(r => r.Index >= 0).ToArray();
+                check(firstSort.Ascending && firstSort.OrderChanged && firstSort.NewSelectedIndex == 3,
+                    $"首次点击应正序排列并追踪原选中项到索引 3，实际 asc={firstSort.Ascending}, idx={firstSort.NewSelectedIndex}");
+                check(rowsAsc.Select(r => r.Title).SequenceEqual(
+                    ["恶魔城 晓月圆舞曲", "黄金太阳 2", "黄金太阳 10", "口袋妖怪 绿宝石"]),
+                    $"GBA 合卡正序结果不符: {string.Join(" | ", rowsAsc.Select(r => r.Title))}");
+                check(rowsAsc[0].Installed && rowsAsc[0].Patches.Contains("06") &&
+                      rowsAsc[3].Installed && rowsAsc[3].Patches.Contains("04"),
+                    $"重排后卡内游戏的物理存档槽号必须随条目移动: row0={rowsAsc[0].Patches}, row3={rowsAsc[3].Patches}");
+
+                var secondSort = s.SortGamesByTitle(null, selectedIndex: 3);
+                var rowsDesc = s.Rows().Where(r => r.Index >= 0).ToArray();
+                check(!secondSort.Ascending && secondSort.OrderChanged && secondSort.NewSelectedIndex == 0,
+                    "已处于 A->Z 时再次点击应自动切换为 Z->A 倒序并更新选中索引。");
+                check(rowsDesc.Select(r => r.Title).SequenceEqual(
+                    ["口袋妖怪 绿宝石", "黄金太阳 10", "黄金太阳 2", "恶魔城 晓月圆舞曲"]),
+                    $"GBA 合卡倒序结果不符: {string.Join(" | ", rowsDesc.Select(r => r.Title))}");
+            }
+
+            // GBC MBCX 自由合卡 & 固定槽位防误排
+            string gbK = Path.Combine(sortDir, "口袋妖怪 水晶.gbc");
+            string gbE = Path.Combine(sortDir, "恶魔城 漆黑前奏曲.gbc");
+            string gbZ = Path.Combine(sortDir, "Zelda DX.gbc");
+            File.WriteAllBytes(gbK, MakeSyntheticGbRom("CRYSTAL"));
+            File.WriteAllBytes(gbE, MakeSyntheticGbRom("CASTLE"));
+            File.WriteAllBytes(gbZ, MakeSyntheticGbRom("ZELDADX"));
+            using (var s = new Form1 { Confirm = _ => true })
+            {
+                s.SetMode(true);
+                s.SelectProfile(Mode.Mbc5EightMiB);
+                check(!s.CanSortGames, "MBC5 固定槽位合卡不应允许自由排序。");
+
+                s.SelectProfile(Mode.BeggarMaxSram);
+                s.ChooseMenu(1, null);
+                s.Import([gbK, gbZ, gbE]);
+                var gbSort = s.SortGamesByTitle();
+                var gbTitles = s.Rows().Where(r => r.Index >= 0).Select(r => r.Title).ToArray();
+                check(gbSort.Ascending && gbTitles.SequenceEqual(["Zelda DX", "恶魔城 漆黑前奏曲", "口袋妖怪 水晶"]),
+                    $"GBC MBCX 合卡排序结果不符: {string.Join(" | ", gbTitles)}");
+
+                // 汉化扩容未补齐尾部 0xFF 的 GBC ROM（1.25 MiB 文件 + 0x148=0x06 声明 2 MiB，如塞尔达大地之章/时空之章）导入与镜像导出校验
+                string zeldaUnpadded = Path.Combine(sortDir, "塞尔达传说-大地之章.gbc");
+                byte[] unpadded125M = MakeSyntheticGbRom("ZELDA DIN", size: 0x140000);
+                unpadded125M[0x148] = 0x06; // 头部声明 2 MiB (128 banks)，实际文件 1.25 MiB (80 banks)
+                byte hdrSum = 0;
+                for (int i = 0x134; i <= 0x14C; i++) hdrSum = unchecked((byte)(hdrSum - unpadded125M[i] - 1));
+                unpadded125M[0x14D] = hdrSum;
+                File.WriteAllBytes(zeldaUnpadded, unpadded125M);
+
+                s.Clear();
+                s.ChooseMenu(0, null);
+                var zeldaReport = s.ImportWithReport([zeldaUnpadded]);
+                check(zeldaReport.AddedCount == 1 && zeldaReport.FailedFiles.Count == 0,
+                    $"1.25 MiB 扩容未补齐 GBC ROM 应允许正常导入 MAX 自由合卡，实际失败={zeldaReport.FailedFiles.Count}");
+                check(s.GetCapacitySummary().AllocatedTotalBytes == 0x100000L + 0x200000L,
+                    $"1.25 MiB (0x148=0x06) GBC ROM 在 MAX 合卡中应按 2 MiB 寻址窗口分配，实际={s.GetCapacitySummary().AllocatedTotalBytes}");
+                string zeldaImg = Path.Combine(sortDir, "max_zelda_unpadded.gbc");
+                s.ExportImage(zeldaImg, CancellationToken.None);
+                byte[] exportedMax = File.ReadAllBytes(zeldaImg);
+                check(exportedMax.Length == 0x300000 &&
+                      exportedMax.AsSpan(0x100000, 0x140000).SequenceEqual(unpadded125M) &&
+                      exportedMax.AsSpan(0x240000, 0xC0000).IndexOfAnyExcept((byte)0xFF) < 0,
+                    $"包含未补齐扩容 GBC ROM 的 MAX 合卡镜像应按 1M 菜单 + 2M 寻址区生成并补齐尾部 0xFF，实际长度=0x{exportedMax.Length:X}");
+
+                // 头部/大小异常不强拦：提醒并询问是否修复头部 + 重新计算校验和（同时保护用户原文件不被篡改）
+                string truncatedGb = Path.Combine(sortDir, "custom_16k_bad_hdr.gbc");
+                byte[] shortGb = MakeSyntheticGbRom("SHORT", size: 0x8000)[..0x4000];
+                shortGb[0x104] ^= 0xFF; // 破坏任天堂 Logo
+                shortGb[0x148] = 0xFE;  // 非法容量码
+                shortGb[0x14D] ^= 0x55; // 破坏头部校验和
+                File.WriteAllBytes(truncatedGb, shortGb);
+
+                // 1) 用户选择「不修复，直接导入」(false)：不拦截，保留原头部字节导入
+                int promptCount = 0;
+                using (var keepSession = new Form1 { Confirm = _ => true, ConfirmRomHeaderRepair = _ => { promptCount++; return false; } })
+                {
+                    keepSession.SetMode(true);
+                    keepSession.SelectProfile(Mode.BeggarMaxSram);
+                    keepSession.ChooseMenu(0, null);
+                    var keepRep = keepSession.ImportWithReport([truncatedGb]);
+                    check(promptCount == 1 && keepRep.AddedCount == 1 && keepRep.FailedFiles.Count == 0,
+                        $"选择不修复时应原样放行导入，prompt={promptCount}, added={keepRep.AddedCount}");
+                    byte[] keptBytes = keepSession.ReadGame(0, CancellationToken.None);
+                    check(keptBytes.SequenceEqual(shortGb), "选择不修复直接导入时应保持原始字节不变。");
+                }
+
+                // 2) 用户选择「修复头部并导入」(true)：在临时副本上恢复 Logo、修正 0x148、补齐 32 KiB 并重算 0x14D 与 0x14E-0x14F 全局校验，原文件不变
+                string brokenZelda = Path.Combine(sortDir, "broken_zelda_125m.gbc");
+                byte[] broken125M = unpadded125M.ToArray();
+                broken125M[0x105] ^= 0xAA; // 破坏 Logo
+                broken125M[0x148] = 0x05;  // 错写成 1 MiB（小于实际 1.25 MiB）
+                broken125M[0x14D] ^= 0x33; // 破坏 0x14D 头校验
+                File.WriteAllBytes(brokenZelda, broken125M);
+
+                using (var repairSession = new Form1 { Confirm = _ => true, ConfirmRomHeaderRepair = _ => true })
+                {
+                    repairSession.SetMode(true);
+                    repairSession.SelectProfile(Mode.BeggarMaxSram);
+                    repairSession.ChooseMenu(0, null);
+                    var repairRep = repairSession.ImportWithReport([brokenZelda]);
+                    check(repairRep.AddedCount == 1, "选择修复头部并导入应成功加入工作区。");
+                    check(File.ReadAllBytes(brokenZelda).SequenceEqual(broken125M),
+                        "修复头部只能在工作区临时副本上进行，绝不能篡改用户磁盘上的原文件。");
+
+                    byte[] fixedRom = repairSession.ReadGame(0, CancellationToken.None);
+                    var healthAfter = GbaMultiMenuBuilder.Services.GameBoyRomHeaderService.InspectHealth(fixedRom);
+                    ushort expectedGlobal = GbaMultiMenuBuilder.Services.GameBoyRomHeaderService.ComputeGlobalChecksum(fixedRom);
+                    ushort actualGlobal = (ushort)((fixedRom[0x14E] << 8) | fixedRom[0x14F]);
+                    check(!healthAfter.HasAnyIssue && fixedRom.Length == 0x200000 && fixedRom[0x148] == 0x06 && actualGlobal == expectedGlobal,
+                        $"修复后应补齐至 2 MiB、0x148=0x06 且头校验与全局校验全部正确: len=0x{fixedRom.Length:X}, code=0x{fixedRom[0x148]:X2}, global=0x{actualGlobal:X4}/0x{expectedGlobal:X4}");
+                }
+
+                // 3) 用户在提醒弹窗点「取消」(null)：安静取消，不记为崩溃错误
+                using (var cancelSession = new Form1 { Confirm = _ => true, ConfirmRomHeaderRepair = _ => null })
+                {
+                    cancelSession.SetMode(true);
+                    cancelSession.SelectProfile(Mode.BeggarMaxSram);
+                    cancelSession.ChooseMenu(0, null);
+                    bool cancelledCleanly = false;
+                    try { cancelSession.ImportWithReport([brokenZelda]); }
+                    catch (OperationCanceledException) { cancelledCleanly = true; }
+                    check(cancelledCleanly && cancelSession.GameCount == 0, "提醒弹窗点击取消时应安静取消导入。");
+                }
+
+                // 4) GBA 头部损坏同样支持提醒 + 一键修复 Logo / 0x96 / 0xBD 补码校验和
+                string brokenGba = Path.Combine(sortDir, "broken_homebrew.gba");
+                byte[] badGbaBytes = MakeSyntheticGbaRom("HOMEBREW", "AHBW", size: 0x20000);
+                badGbaBytes[0x10] ^= 0xFF;
+                badGbaBytes[0xB2] = 0x00;
+                badGbaBytes[0xBD] ^= 0x77;
+                File.WriteAllBytes(brokenGba, badGbaBytes);
+                using (var gbaRepairSession = new Form1 { Confirm = _ => true, ConfirmRomHeaderRepair = _ => true })
+                {
+                    gbaRepairSession.SetMode(false);
+                    gbaRepairSession.SelectProfile(Mode.BeggarFram);
+                    gbaRepairSession.ChooseMenu(0, null);
+                    gbaRepairSession.Import([brokenGba]);
+                    byte[] fixedGba = gbaRepairSession.ReadGame(0, CancellationToken.None);
+                    check(WaterCartScanner.HasValidGbaHeader(fixedGba) && File.ReadAllBytes(brokenGba).SequenceEqual(badGbaBytes),
+                        "GBA 头部修复后应通过完整 GBA 头校验且不改动原文件。");
+                }
+
+                // 5) 批量导入多文件：勾选「对本批其余异常 ROM 执行相同操作」后只弹窗 1 次即可全部修复，且下一批重新恢复提示
+                string brokenZelda2 = Path.Combine(sortDir, "broken_zelda_ages_125m.gbc");
+                File.WriteAllBytes(brokenZelda2, broken125M);
+                string brokenZelda3 = Path.Combine(sortDir, "broken_zelda_third_125m.gbc");
+                File.WriteAllBytes(brokenZelda3, broken125M);
+                int batchPrompts = 0;
+                bool sawMultiFlag = false;
+                using (var batchSession = new Form1
+                {
+                    Confirm = _ => true,
+                    ConfirmRomHeaderRepairBatch = (_, isMulti) =>
+                    {
+                        batchPrompts++;
+                        sawMultiFlag = isMulti;
+                        return RomHeaderRepairChoice.RepairAllInBatch;
+                    },
+                })
+                {
+                    batchSession.SetMode(true);
+                    batchSession.SelectProfile(Mode.BeggarMaxSram);
+                    batchSession.ChooseMenu(0, null);
+                    var batchRep = batchSession.ImportWithReport([brokenZelda, brokenZelda2]);
+                    check(batchPrompts == 1 && sawMultiFlag && batchRep.AddedCount == 2,
+                        $"批量导入勾选本批全部修复时只应询问 1 次并修复全部 2 个 ROM，实际 prompts={batchPrompts}, multi={sawMultiFlag}, added={batchRep.AddedCount}");
+                    check(!GbaMultiMenuBuilder.Services.GameBoyRomHeaderService.InspectHealth(batchSession.ReadGame(0, CancellationToken.None)).HasAnyIssue &&
+                          !GbaMultiMenuBuilder.Services.GameBoyRomHeaderService.InspectHealth(batchSession.ReadGame(1, CancellationToken.None)).HasAnyIssue,
+                        "批量全部修复后列表内 2 个 ROM 的头部与校验均应修复完毕。");
+
+                    // 下一批单独导入单文件时，批次记忆必须已重置且 isMulti=false
+                    var nextSingleRep = batchSession.ImportWithReport([brokenZelda3]);
+                    check(batchPrompts == 2 && !sawMultiFlag && nextSingleRep.AddedCount == 1,
+                        $"下一批导入单文件时应重置批次记忆并按单文件提示，实际 prompts={batchPrompts}, multi={sawMultiFlag}");
+                }
+            }
+
+            // WaterLink SPI 存档槽位移动提示校验
+            var wlLogs = new List<string>();
+            using (var s = new Form1 { Confirm = _ => true, Log = msg => wlLogs.Add(msg) })
+            {
+                s.SetMode(false);
+                s.SelectProfile(Mode.WaterLinkSram);
+                var gA = new DetectedNorGameInfo { StartBucket = 1, EndBucket = 1, Title = "ZELDA" };
+                var gB = new DetectedNorGameInfo { StartBucket = 2, EndBucket = 2, Title = "ADVANCE" };
+                var wlScan = new WaterCartScanResult
+                {
+                    NorId = [0x01, 0x00, 0x7E, 0x22, 0x28, 0x22, 0x01, 0x22],
+                    RawNorIdHex = "01 00 7E 22 28 22 01 22",
+                    ChipName = "S29GL01GS",
+                    IsChipRecognized = true,
+                    Geometry = new NorGeometryInfo { DeviceSizeBytes = 128 * 1024 * 1024, SectorSizeBytes = 128 * 1024, BufferWriteBytes = 512 },
+                    WlMapping = new WaterWlMappingInfo
+                    {
+                        IsDetected = true,
+                        Header = new WlMappingHeaderInfo { Magic = WaterWlMappingCodec.Magic, BucketOwnerCount = 3 },
+                    },
+                    WaterLinkSaveDataByEntrySlot = { [0] = true },
+                    Games = [gA, gB],
+                    Entries =
+                    [
+                        new WaterCartEntry { HeaderGame = gA, WlRecord = new WlRomMapRecordInfo { EntrySlot = 0, LogicalBucketCount = 1, PhysicalBuckets = [1] } },
+                        new WaterCartEntry { HeaderGame = gB, WlRecord = new WlRomMapRecordInfo { EntrySlot = 1, LogicalBucketCount = 1, PhysicalBuckets = [2] } },
+                    ],
+                };
+                s.ApplyScanForPreview(wlScan);
+                s.SelectProfile(Mode.WaterLinkSram);
+                var wlSort = s.SortGamesByTitle(true);
+                check(wlSort.OrderChanged && wlLogs.Count >= 2,
+                    "WaterLink 卡带移动含有 SPI 存档的已安装条目时应输出备份提示日志。");
+            }
+
+            // 桌面端 MainWindow 排序按钮状态与顶栏菜单不增删校验
+            string uiCfg = Path.Combine(sortDir, "ui_theme.ini");
+            var win = new MainWindow(discover: false, themeConfigPath: uiCfg);
+            try
+            {
+                var topMenu = win.FindControl<Menu>("Commands")!;
+                var sortBtn = win.FindControl<Button>("SortButton")!;
+                var colTitle = win.FindControl<TextBlock>("ColTitle")!;
+                check(topMenu.Items.Count == 5, $"桌面顶栏菜单数必须保持 5，实际={topMenu.Items.Count}");
+                check(!sortBtn.IsEnabled, "空工作区时 SortButton 应禁用。");
+
+                win.Session.SetMode(false);
+                win.Session.SelectProfile(Mode.BeggarFram);
+                win.Session.ChooseMenu(1, null);
+                win.Session.Import([gbaH10, gbaH2]);
+                win.Render();
+                Dispatcher.UIThread.RunJobs();
+                check(sortBtn.IsEnabled && sortBtn.Content?.ToString() == "A↓Z",
+                    $"存在未排序多游戏时 SortButton 应启用并显示 A↓Z，实际={sortBtn.Content}");
+
+                win.Session.SortGamesByTitle(true);
+                win.Render();
+                Dispatcher.UIThread.RunJobs();
+                check(sortBtn.Content?.ToString() == "Z↑A" && (colTitle.Text?.Contains('↑') == true),
+                    $"正序完成后 SortButton 应切换为 Z↑A 且表头带 ↑ 标记，实际 btn={sortBtn.Content}, col={colTitle.Text}");
+            }
+            finally
+            {
+                win.Close();
+            }
+
+            // 新增双语词条完整性核查
+            var prevLang = LocalizedText.CurrentLanguage;
+            try
+            {
+                foreach (string lang in new[] { "zh_CN", "en_US" })
+                {
+                    LocalizedText.SetCurrent(LanguageService.Load(lang));
+                    check(LocalizedText.T("client", "desk_sort_title_tip", "").Length > 0, $"({lang}): 缺少 desk_sort_title_tip。");
+                    check(LocalizedText.T("client", "desk_menu_sort_az", "").Length > 0, $"({lang}): 缺少 desk_menu_sort_az。");
+                    check(LocalizedText.T("client", "desk_menu_sort_za", "").Length > 0, $"({lang}): 缺少 desk_menu_sort_za。");
+                    check(LocalizedText.T("client", "log_sorted_az", "").Length > 0, $"({lang}): 缺少 log_sorted_az。");
+                    check(LocalizedText.T("mobile", "btn_sort_title_az", "").Length > 0, $"({lang}): 缺少 btn_sort_title_az。");
+                    check(LocalizedText.T("mobile", "btn_sort_title_za", "").Length > 0, $"({lang}): 缺少 btn_sort_title_za。");
+                }
+            }
+            finally { LocalizedText.SetCurrent(prevLang); }
         }
     }
 }

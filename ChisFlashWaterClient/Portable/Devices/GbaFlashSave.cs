@@ -9,6 +9,9 @@ internal static class GbaFlashSave
 
     internal static byte[] Transfer(IOfficialGbaBus bus, ushort id, int bytes, byte[]? input, bool preserveCalibration)
     {
+        if (input is not null && input.Length < bytes)
+            throw new InvalidDataException(ClientText.Tf("client", "official_size_mismatch",
+                "Expected a {0}-byte save file, got {1} bytes.", bytes, input.Length));
         bool atmel = id == 0x1F3D;
         if (input is not null && atmel && !bus.SupportsAtmel)
             throw new NotSupportedException(ClientText.T("client", "official_atmel_lk", "AT29LV512 writes require an LK programmer."));

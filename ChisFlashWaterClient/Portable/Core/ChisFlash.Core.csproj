@@ -9,6 +9,7 @@
     <Compile Include="../../../GbaMultiMenuBuilder/Services/Chm1Layout.cs" />
     <Compile Include="../../../GbaMultiMenuBuilder/Services/WaterLinkLayout.cs" />
     <Compile Include="../../../GbaMultiMenuBuilder/Services/GameBoyRomHeaderService.cs" />
+    <Compile Include="../../../GbaMultiMenuBuilder/Services/GameTitleNaturalComparer.cs" />
     <Compile Include="../../../GbaMultiMenuBuilder/Services/GbaMenuBackgroundLocator.cs" />
     <EmbeddedResource Include="../../Assets/flash_eeprom_patch.bin;../../Assets/flash_native_patch.bin;../../Assets/flash_native_inline_patch.bin"
                       LogicalName="ChisFlashWaterClient.%(Filename)%(Extension)" />

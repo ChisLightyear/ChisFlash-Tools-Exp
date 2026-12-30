@@ -114,4 +114,41 @@ internal sealed class GbLinkBusTransport(ISerialLink port, Action<int>? observer
         (Gbc ?? throw Unsupported(0xFC)).ProgramRom(byteAddress, bytes);
         return true;
     }
+
+    public bool SupportsFlashGbxProtocol => true;
+    public bool SupportsFlashGbxAudioWritePin => false;
+    public int FlashGbxMaxReadChunkBytes => FlashGbxProgrammerProfile.GbLink.MaxReadChunkBytes;
+
+    public void ConfigureFlashGbxBus(bool isDmg, double voltageVolts, string writePin)
+    {
+        FlashGbxBusPrimitives.ValidateWritePin(writePin, FlashGbxWritePinSupport.WrOnly, Programmer.DisplayName(null));
+        if (isDmg && Gbc is null) throw Unsupported(0xFA);
+        if (!isDmg && Gba is null) throw Unsupported(0xF5);
+    }
+
+    public void WriteFlashGbxBusCommands(bool isDmg, ReadOnlySpan<(uint Address, ushort Value)> commands, bool useFlashChannel) =>
+        FlashGbxBusPrimitives.WriteStandardBusCommands(this, isDmg, commands);
+
+    public bool TryProgramFlashGbxChunk(
+        bool isDmg,
+        FlashGbxConfig config,
+        uint startAddress,
+        byte[] data,
+        int bufferSize,
+        bool useBufferWrite,
+        CancellationToken cancellationToken)
+    {
+        var profile = FlashGbxProgrammerProfile.GbLink;
+        return FlashGbxBusPrimitives.TryProgramStandardAmdChunked(
+            this,
+            isDmg,
+            config,
+            startAddress,
+            data,
+            bufferSize,
+            useBufferWrite,
+            profile.MaxProgramChunkBytes,
+            isDmg ? profile.MaxDmgFastBufferBytes : profile.MaxGbaFastBufferBytes,
+            cancellationToken);
+    }
 }

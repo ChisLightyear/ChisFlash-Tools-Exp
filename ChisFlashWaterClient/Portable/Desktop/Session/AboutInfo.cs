@@ -64,6 +64,7 @@ internal sealed partial class Form1
                     new("beggar_socket (julpage)", "https://github.com/julpage/beggar_socket"),
                     new("FlashGBX (Lesserkuma)", "https://github.com/lesserkuma/FlashGBX"),
                     new("GB-Link Cart Doctor", "https://github.com/GB-Link/gb-cart-doctor-web"),
+                    new("WCH CH341/CH347 Driver (wch.cn)", "https://www.wch.cn/"),
                 ]),
                 new("框架与库",
                 [
@@ -104,6 +105,7 @@ internal sealed partial class Form1
                     new("beggar_socket (julpage)", "https://github.com/julpage/beggar_socket"),
                     new("FlashGBX (Lesserkuma)", "https://github.com/lesserkuma/FlashGBX"),
                     new("GB-Link Cart Doctor", "https://github.com/GB-Link/gb-cart-doctor-web"),
+                    new("WCH CH341/CH347 Driver (wch.cn)", "https://www.wch.cn/"),
                 ]),
                 new("Frameworks",
                 [

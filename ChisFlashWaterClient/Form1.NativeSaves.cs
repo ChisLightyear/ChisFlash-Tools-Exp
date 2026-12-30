@@ -343,6 +343,7 @@ public partial class Form1
         if (trackProgress)
             BeginMeasuredProgress(progressTitle, data.Length, Math.Max(1, (data.Length + 4095) / 4096));
         bool flashBankSwitched = false;
+        bool sramBankSwitched = false;
         void WaitMs(int ms)
         {
             if (protocol.DelayAction is { } customDelay) customDelay(ms);
@@ -404,6 +405,8 @@ public partial class Form1
                     }
                     else if (!protocol.TryWriteRom(0x800000, BitConverter.GetBytes((ushort)bank)))
                         throw new IOException(protocol.DescribeLastAckFailure());
+                    else if (bank != 0)
+                        sramBankSwitched = true;
                 }
                 int count = Math.Min(4096, data.Length - offset);
                 if (importData is null)
@@ -461,13 +464,24 @@ public partial class Form1
         }
         finally
         {
-            // 128 KiB FLASH 读写结束时切回 Bank 0，避免不拔卡连续操作串读到 Bank 1。
+            // 128 KiB 存档读写结束时切回 Bank 0，避免不拔卡连续操作串读到 Bank 1。
             if (flashBankSwitched)
             {
                 try
                 {
                     WriteFlashCommand(0xB0);
                     WriteRamByte(0, 0);
+                }
+                catch
+                {
+                    // 不覆盖主流程异常或读回结果。
+                }
+            }
+            if (sramBankSwitched)
+            {
+                try
+                {
+                    protocol.TryWriteRom(0x800000, BitConverter.GetBytes((ushort)0));
                 }
                 catch
                 {

@@ -12,6 +12,7 @@ internal static class BaconProgrammerChecks
         CheckBeggarBaconEndToEnd(check);
         CheckSessionModeLockingAndManualSwitch(check);
         CheckAuditFixesRegression(check);
+        CheckCh347DriverServiceAndBundledPackage(check);
     }
 
     private static void CheckBulkProtocolFraming(Action<bool, string> check)
@@ -1280,5 +1281,108 @@ internal static class BaconProgrammerChecks
         }
 
         public void Dispose() => Disposed = true;
+    }
+
+    private static void CheckCh347DriverServiceAndBundledPackage(Action<bool, string> check)
+    {
+        // 1. Windows x64 构建输出目录必须包含完整的 9 文件 WHQL 驱动包
+        if (OperatingSystem.IsWindows() &&
+            System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture == System.Runtime.InteropServices.Architecture.X64)
+        {
+            var bundled = Ch347DriverService.ValidateBundledDriverFiles();
+            check(bundled.IsValid && bundled.MissingFiles.Count == 0 &&
+                  !string.IsNullOrEmpty(bundled.InfPath) && File.Exists(bundled.InfPath),
+                $"构建输出目录缺少随包 CH347 驱动文件：{string.Join(", ", bundled.MissingFiles)}");
+        }
+
+        // 2. 空目录校验应准确报出全部 9 个缺失文件
+        string emptyDir = Path.Combine(Path.GetTempPath(), "chis-ch347-drv-empty-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(emptyDir);
+        try
+        {
+            var missing = Ch347DriverService.ValidateBundledDriverFiles(emptyDir);
+            check(!missing.IsValid && missing.MissingFiles.Count == Ch347DriverService.RequiredDriverFiles.Length,
+                $"空目录校验应报出 {Ch347DriverService.RequiredDriverFiles.Length} 个缺失文件，实际={missing.MissingFiles.Count}");
+        }
+        finally
+        {
+            Directory.Delete(emptyDir, recursive: true);
+        }
+
+        // 3. PnP 状态分类覆盖 Ready / NoHardware / DriverMissing / InstalledButUnavailable / JtagModeOnly
+        check(Ch347DriverService.ClassifyPnpEntries(true, []).Status == Ch347DriverStatus.Ready,
+            "CH347 驱动分类：已枚举设备应返回 Ready");
+        check(Ch347DriverService.ClassifyPnpEntries(false, []).Status == Ch347DriverStatus.NoHardwareDetected,
+            "CH347 驱动分类：空列表应返回 NoHardwareDetected");
+        check(Ch347DriverService.ClassifyPnpEntries(false,
+            [
+                new(@"USB\VID_1A86&PID_55DB\1234", "usbccgp", 0, "USB Composite Device"),
+                new(@"USB\VID_1A86&PID_55DB&MI_02\6&ABCD&0&0002", "", 28, "CH347"),
+            ]).Status == Ch347DriverStatus.DriverMissing,
+            "CH347 驱动分类：PID_55DB&MI_02 ErrorCode=28 应返回 DriverMissing");
+        check(Ch347DriverService.ClassifyPnpEntries(false,
+            [
+                new(@"USB\VID_1A86&PID_55DE&MI_04\6&ABCD&0&0004", "", 28, "CH347F"),
+            ]).Status == Ch347DriverStatus.DriverMissing,
+            "CH347 驱动分类：PID_55DE&MI_04 缺驱动应返回 DriverMissing");
+        check(Ch347DriverService.ClassifyPnpEntries(false,
+            [
+                new(@"USB\VID_1A86&PID_55DB&MI_02\6&ABCD&0&0002", "CH341_A64", 0, "USB-EPP/I2C... CH347"),
+            ]).Status == Ch347DriverStatus.DriverInstalledButUnavailable,
+            "CH347 驱动分类：已绑定 CH341_A64 且 ErrorCode=0 不应误报缺驱动");
+        check(Ch347DriverService.ClassifyPnpEntries(false,
+            [
+                new(@"USB\VID_1A86&PID_55DC&MI_02\6&ABCD&0&0002", "HidUsb", 0, "USB Input Device"),
+            ]).Status == Ch347DriverStatus.DriverInstalledButUnavailable,
+            "CH347 驱动分类：Mode 2 HID (PID_55DC) 不应误催装 CH341PAR");
+        check(Ch347DriverService.ClassifyPnpEntries(false,
+            [
+                new(@"USB\VID_1A86&PID_55DD&MI_02\6&ABCD&0&0002", "", 28, "CH347 JTAG"),
+            ]).Status == Ch347DriverStatus.JtagModeOnly,
+            "CH347 驱动分类：仅 PID_55DD 应返回 JtagModeOnly");
+
+        // 4. pnputil 退出码映射
+        check(Ch347DriverService.MapPnpUtilExitCode(0) == Ch347DriverInstallOutcome.Installed &&
+              Ch347DriverService.MapPnpUtilExitCode(259) == Ch347DriverInstallOutcome.PreInstalledOrUpToDate &&
+              Ch347DriverService.MapPnpUtilExitCode(3010) == Ch347DriverInstallOutcome.RebootRequired &&
+              Ch347DriverService.MapPnpUtilExitCode(5) == Ch347DriverInstallOutcome.Failed,
+            "CH347 pnputil 退出码映射错误");
+
+        // 5. 测试钩子验证 Inspect 与 InstallBundledDriver 分发
+        var oldPlat = Ch347DriverService.TestPlatformSupported;
+        var oldPnp = Ch347DriverService.TestPnpReader;
+        var oldInf = Ch347DriverService.TestDriverInfResolver;
+        var oldInst = Ch347DriverService.TestInstaller;
+        try
+        {
+            Ch347DriverService.TestPlatformSupported = () => false;
+            check(Ch347DriverService.Inspect(false).Status == Ch347DriverStatus.NotApplicable,
+                "CH347 驱动检测：非支持平台应返回 NotApplicable");
+
+            Ch347DriverService.TestPlatformSupported = () => true;
+            Ch347DriverService.TestPnpReader = () => [new(@"USB\VID_1A86&PID_55DB&MI_02\1", "", 28, "CH347")];
+            var inspected = Ch347DriverService.Inspect(false);
+            check(inspected.Status == Ch347DriverStatus.DriverMissing && inspected.ErrorCode == 28,
+                "CH347 驱动检测：Inspect 钩子分发失败");
+
+            string? capturedInf = null;
+            Ch347DriverService.TestDriverInfResolver = _ => (true, @"C:\fake\CH341WDM.INF", []);
+            Ch347DriverService.TestInstaller = (inf, _) =>
+            {
+                capturedInf = inf;
+                return new(Ch347DriverInstallOutcome.PreInstalledOrUpToDate, 259, inf);
+            };
+            var installRes = Ch347DriverService.InstallBundledDriver();
+            check(installRes.Outcome == Ch347DriverInstallOutcome.PreInstalledOrUpToDate &&
+                  capturedInf == @"C:\fake\CH341WDM.INF",
+                "CH347 驱动安装：InstallBundledDriver 钩子分发失败");
+        }
+        finally
+        {
+            Ch347DriverService.TestPlatformSupported = oldPlat;
+            Ch347DriverService.TestPnpReader = oldPnp;
+            Ch347DriverService.TestDriverInfResolver = oldInf;
+            Ch347DriverService.TestInstaller = oldInst;
+        }
     }
 }

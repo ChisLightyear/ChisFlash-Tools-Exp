@@ -41,3 +41,14 @@ Avalonia UI (https://avaloniaui.net/), and SkiaSharp
 The project has not assigned a repository-wide licence. Third-party components
 retain their respective licences and notices. A separately distributed .NET
 runtime must retain its own licences and third-party notices.
+
+The Windows x64 release package bundles the Microsoft WHQL-signed WCH
+CH341PAR / CH347 kernel driver package (Drivers/CH347/) and CH347DLLA64.DLL
+from Nanjing Qinheng Microelectronics Co., Ltd. (https://www.wch.cn/) to
+support CH347-based Bacon programmers. All rights to these drivers remain
+with WCH / Microsoft as signed.
+
+FlashGBX cartridge configuration files (https://github.com/lesserkuma/FlashGBX,
+GPL v3) are NOT bundled with the application. When requested by the user,
+official fc_*.txt profiles are fetched on demand into local cache via
+jsDelivr / GitHub.

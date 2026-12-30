@@ -664,7 +664,9 @@ CheckCapacityOverflowDetection(window, args);
     GbaFlashSaveRegressionChecks.Run(Check, temp.FullName);
     BatchSixParityChecks.Run(Check, temp.FullName);
     SuperChisChecks.Run(Check, temp.FullName);
+    FlashGbxChecks.Run(Check, window, temp.FullName);
     LocalizationChecks.Run(Check, temp.FullName);
+    ChaosFuzzChecks.Run(Check, window, temp.FullName);
 
     Console.WriteLine($"PASS · {checks} 项桌面离线检查 · {Environment.OSVersion.Platform}");
 }
@@ -739,7 +741,7 @@ void CheckCartridgeStrategySimulation()
               io.ChipStorageLabel == "FLASH",
             $"{flashId} 应使用 DirectChipFlash（128 KiB 默认，支持 64/128 KiB，写前擦除）。");
     }
-    foreach (string framId in new[] { "chisflash.1.0", "chisflash.1.2", "chisflash.1.2v", "chisflash.1.2l" })
+    foreach (string framId in new[] { "chisflash.1.0", "chisflash.1.2" })
     {
         var io = CartridgeModuleResolver.ResolveById(framId)!.SaveIo;
         Check(io.Strategy == CartridgeSaveIoStrategy.DirectChipFram &&
@@ -748,11 +750,25 @@ void CheckCartridgeStrategySimulation()
               io.DefaultSaveLengthBytes == 0x8000 &&
               io.MaximumSaveLengthBytes == 0x20000 &&
               io.ChipStorageLabel == "FRAM",
-            $"{framId} 应使用 DirectChipFram（32/128 KiB，无需擦除）。");
+            $"{framId} 物理铁电单卡应使用 DirectChipFram（默认 32 KiB，最大 128 KiB，无需擦除）。");
+    }
+    foreach (string vFramId in new[] { "chisflash.1.2v", "chisflash.1.2l" })
+    {
+        var io = CartridgeModuleResolver.ResolveById(vFramId)!.SaveIo;
+        Check(io.Strategy == CartridgeSaveIoStrategy.DirectChipFram &&
+              io.UsesFramSaveProtocol &&
+              !io.RequiresChipEraseBeforeWrite &&
+              io.DefaultSaveLengthBytes == 0x20000 &&
+              io.MaximumSaveLengthBytes == 0x20000 &&
+              io.ChipStorageLabel == "FRAM",
+            $"{vFramId} AG32 虚拟存档单卡默认导出容量应为 128 KiB（0x20000）。");
     }
     var c10vIo = CartridgeModuleResolver.ResolveById("chisflash.1.0v")!.SaveIo;
-    Check(c10vIo.Strategy == CartridgeSaveIoStrategy.DirectChipRam && c10vIo.ChipStorageLabel == "SRAM",
-        "1.0V 应使用 DirectChipRam (SRAM)。");
+    Check(c10vIo.Strategy == CartridgeSaveIoStrategy.DirectChipRam &&
+          c10vIo.DefaultSaveLengthBytes == 0x20000 &&
+          c10vIo.MaximumSaveLengthBytes == 0x20000 &&
+          c10vIo.ChipStorageLabel == "SRAM",
+        "1.0V 应使用 DirectChipRam (SRAM) 且默认导出 128 KiB (0x20000)。");
 
     // 联合仿真：1.1V 虚拟时钟 + 16B RTC 尾标剥离 + 长度校验
     var v11Io = CartridgeModuleResolver.ResolveById("chisflash.1.1v.virtual-clock")!.SaveIo;

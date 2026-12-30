@@ -128,7 +128,7 @@
             "notes": "界面历史名称为 Virtual FRAM，现有 GbaCartridgeProfile 使用 Sram，保持与现有代码一致。",
             "hasHardwareId": false,
             "detectionMarkers": [],
-            "displayFallbackEn": "ChisFlash 1.0V · Virtual FRAM · 32MB",
+            "displayFallbackEn": "ChisFlash 1.0V · Virtual Save · 32MB",
             "displayTextSection": "value",
             "displayTextKey": "burn_profile_chisflash10",
             "backupSramBeforeScan": false,

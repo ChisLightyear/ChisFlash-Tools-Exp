@@ -186,6 +186,66 @@ internal static class CartridgeHardwareInfoBuilder
             CompactSummary: compact);
     }
 
+    internal static CartridgeHardwareInfoModel BuildFlashGbx(
+        FlashGbxConfig config,
+        WaterCartScanResult? scan,
+        FlashGbxCfiInfo? cfi,
+        byte[]? observedId,
+        int matchCount,
+        FlashGbxCompatReport compat,
+        FlashGbxSaveOverride saveOverride,
+        bool isOnline)
+    {
+        string cardValue = config.PrimaryName;
+        string idHex = observedId is { Length: > 0 }
+            ? FlashGbxConfig.FormatBytesHex(observedId)
+            : config.PrimaryFlashIdHex;
+        string idField = matchCount > 1
+            ? $"{idHex} · {matchCount}×"
+            : matchCount == 1
+                ? $"{idHex} · OK"
+                : idHex;
+        int effSize = cfi?.DeviceSizeBytes > 0 ? cfi.DeviceSizeBytes : config.FlashSizeBytes;
+        string capVolt = effSize > 0
+            ? $"{effSize / 1048576d:0.##} MiB · {config.VoltageVolts:0.#}V"
+            : $"{config.VoltageVolts:0.#}V";
+        string secText = cfi is { EraseRegions.Count: > 0 }
+            ? $"{cfi.EraseRegions.Min(r => r.SectorSizeBytes) / 1024d:0.##} KiB (CFI)"
+            : config.SectorSummaryText;
+        string secCmd = $"{secText} · {(string.IsNullOrEmpty(config.CommandSet) ? "—" : config.CommandSet)}";
+        int? effBuf = cfi?.BufferSizeBytes ?? config.BufferSizeBytes;
+        string bufPin = $"{(effBuf is > 0 ? $"{effBuf} B" : TClient("fgbx_single_word", "Single"))} · {config.NormalizedWritePin}";
+        string saveText = FlashGbxConfig.FormatSaveOverrideLabel(saveOverride);
+        string gameText = scan?.Games.FirstOrDefault(g => !g.IsMenu)?.Title is { Length: > 0 } title
+            ? title
+            : "—";
+        string statusText = !isOnline
+            ? TClient("desk_conn_offline", "Offline")
+            : compat.BadgeText;
+        string compact = $"{cardValue} ({idHex}) · {capVolt}\n{secCmd} · {bufPin} · {statusText}";
+
+        return new(
+            TClient("fgbx_card_label", "FlashGBX Profile"),
+            cardValue,
+            TClient("fgbx_field_id", "Flash ID · Match"),
+            idField,
+            TClient("fgbx_field_cap_volt", "Capacity · Voltage"),
+            capVolt,
+            TClient("fgbx_field_sector_cmd", "Sector · Cmd set"),
+            secCmd,
+            TClient("fgbx_field_buf_pin", "Buffer · WE pin"),
+            bufPin,
+            TClient("fgbx_field_save", "Save mode"),
+            saveText,
+            TClient("fgbx_field_game", "Installed game"),
+            gameText,
+            TClient("desk_status_label", "Device status"),
+            statusText,
+            IsReadOnly: !compat.CanWrite,
+            IsMtp: false,
+            CompactSummary: compact);
+    }
+
     internal static string FormatByteSize(int bytes) => bytes switch
     {
         0x108000 => "1.03 MiB",

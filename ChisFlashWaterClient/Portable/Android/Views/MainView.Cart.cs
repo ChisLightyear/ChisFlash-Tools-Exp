@@ -872,6 +872,24 @@ public sealed partial class MainView
 
     private void UpdateCartInfoText()
     {
+        UpdateFlashGbxUi();
+        if (session.IsFlashGbxSession && session.ActiveFlashGbxConfig is { } fgCfg)
+        {
+            var fgModel = CartridgeHardwareInfoBuilder.BuildFlashGbx(
+                fgCfg,
+                session.Scan,
+                session.LastFlashGbxCfi,
+                session.LastFlashGbxObservedId,
+                session.LastFlashGbxMatches.Count,
+                session.EvaluateActiveFlashGbxCompat(),
+                session.FlashGbxSaveMode,
+                isOnline: session.PortName is not null);
+            CartInfoText.Text = fgModel.CompactSummary;
+            CartStrategyPills.Children.Clear();
+            CartStrategyPills.IsVisible = false;
+            CartConfigRow.IsVisible = false;
+            return;
+        }
         var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
         if (session.Scan is null)
         {
@@ -929,6 +947,16 @@ public sealed partial class MainView
         }
     }
 
+    private void SortQueueByTitle(bool? ascending)
+    {
+        if (busy || !session.CanSortGames) return;
+        var res = session.SortGamesByTitle(ascending, selectedRowIndex);
+        selectedRowIndex = res.NewSelectedIndex;
+        InvalidateWorkspaceMutation();
+        RenderQueue();
+        RefreshSaveGameList();
+    }
+
     private void AddStrategyPill(string text, bool warn)
     {
         var pill = new Border();
@@ -951,6 +979,39 @@ public sealed partial class MainView
         bool canCovers = session.CanBatchMatchCovers && !session.IsGb && !session.IsMix && !session.IsSingle;
         ShowModal(TM("queue_more_title", "Workspace Tools"), body =>
         {
+            if (session.CanReorder)
+            {
+                var btnSortAz = new AvButton
+                {
+                    Content = TM("btn_sort_title_az", "Sort by Title (A → Z)"),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Center,
+                    Padding = new Thickness(12, 9),
+                    IsEnabled = session.CanSortGames,
+                };
+                btnSortAz.Click += (_, _) =>
+                {
+                    CloseModal();
+                    SortQueueByTitle(true);
+                };
+                body.Children.Add(btnSortAz);
+
+                var btnSortZa = new AvButton
+                {
+                    Content = TM("btn_sort_title_za", "Sort by Title (Z → A)"),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Center,
+                    Padding = new Thickness(12, 9),
+                    IsEnabled = session.CanSortGames,
+                };
+                btnSortZa.Click += (_, _) =>
+                {
+                    CloseModal();
+                    SortQueueByTitle(false);
+                };
+                body.Children.Add(btnSortZa);
+            }
+
             if (session.CanToggleWaitcntWorkspace)
             {
                 bool? state = session.GetWorkspaceWaitcntCheckState();
@@ -1130,6 +1191,11 @@ public sealed partial class MainView
         var cap = session.GetCapacitySummary();
         QueueHost.Children.Clear();
         QueueEmptyText.IsVisible = rows.Count == 0;
+        BtnSortQueue.IsVisible = session.CanReorder && session.GameCount > 1;
+        BtnSortQueue.IsEnabled = !busy && session.CanSortGames;
+        BtnSortQueue.Content = session.CanSortGames && session.IsGamesSortedByTitle(ascending: true)
+            ? TM("btn_sort_za_short", "Z↑A")
+            : TM("btn_sort_az_short", "A↓Z");
 
         if (session.IsMix)
         {
@@ -2488,6 +2554,13 @@ public sealed partial class MainView
         if (App.Activity is not { } act) return;
         string name = act.GetDisplayName(uri, "rom.gba");
         string path = await act.CopyUriToCacheAsync(uri, name, "roms");
+        if (session.IsFlashGbxSession)
+        {
+            await Task.Run(() => session.StageFlashGbxRom(path));
+            RenderQueue();
+            UpdateCartInfoText();
+            return;
+        }
         activeWorkspacePaths.Add(path);
         int? replaceIdx = pendingReplaceIndex >= 0 ? pendingReplaceIndex : null;
         pendingReplaceIndex = -1;

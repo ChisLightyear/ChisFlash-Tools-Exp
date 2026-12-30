@@ -263,19 +263,97 @@ public static class GameBoyRomHeaderService
         Encoding.ASCII.GetBytes(title, field);
     }
 
-    internal static void RecalculateChecksums(Span<byte> romData)
+    public static void RecalculateChecksums(Span<byte> romData)
+    {
+        romData[HeaderChecksumOffset] = ComputeHeaderChecksum(romData);
+
+        romData.Slice(GlobalChecksumOffset, 2).Clear();
+        ushort globalChecksum = ComputeGlobalChecksum(romData);
+        romData[GlobalChecksumOffset] = (byte)(globalChecksum >> 8);
+        romData[GlobalChecksumOffset + 1] = (byte)globalChecksum;
+    }
+
+    public static byte ComputeHeaderChecksum(ReadOnlySpan<byte> romData)
     {
         byte headerChecksum = 0;
         foreach (byte value in romData[HeaderTitleOffset..HeaderChecksumOffset])
             headerChecksum = unchecked((byte)(headerChecksum - value - 1));
-        romData[HeaderChecksumOffset] = headerChecksum;
+        return headerChecksum;
+    }
 
-        romData.Slice(GlobalChecksumOffset, 2).Clear();
+    public static ushort ComputeGlobalChecksum(ReadOnlySpan<byte> romData)
+    {
         uint globalChecksum = 0;
-        foreach (byte value in romData)
-            globalChecksum += value;
-        romData[GlobalChecksumOffset] = (byte)(globalChecksum >> 8);
-        romData[GlobalChecksumOffset + 1] = (byte)globalChecksum;
+        for (int i = 0; i < romData.Length; i++)
+        {
+            if (i is GlobalChecksumOffset or (GlobalChecksumOffset + 1)) continue;
+            globalChecksum += romData[i];
+        }
+        return (ushort)globalChecksum;
+    }
+
+    public static byte GetAddressableRomSizeCode(long addressableBytes) =>
+        addressableBytes switch
+        {
+            <= 0x8000L => 0x00,
+            <= 0x10000L => 0x01,
+            <= 0x20000L => 0x02,
+            <= 0x40000L => 0x03,
+            <= 0x80000L => 0x04,
+            <= 0x100000L => 0x05,
+            <= 0x200000L => 0x06,
+            <= 0x400000L => 0x07,
+            _ => 0x08,
+        };
+
+    public static GameBoyRomHeaderHealth InspectHealth(ReadOnlySpan<byte> romData)
+    {
+        if (romData.Length < 0x150)
+            throw new InvalidOperationException("ROM is too small to contain a Game Boy header.");
+
+        bool logoOk = romData.Slice(0x104, NintendoLogo.Length).SequenceEqual(NintendoLogo);
+        byte sizeCode = romData[0x148];
+        int declaredBanks = GetDeclaredRomBankCount(sizeCode);
+        long declaredBytes = (long)declaredBanks * RomBankSize;
+        byte actualHdrSum = romData[HeaderChecksumOffset];
+        byte expectedHdrSum = ComputeHeaderChecksum(romData);
+        return new GameBoyRomHeaderHealth(
+            HasValidNintendoLogo: logoOk,
+            HasValidRomSizeCode: declaredBanks > 0,
+            HasValidHeaderChecksum: actualHdrSum == expectedHdrSum,
+            ActualHeaderChecksum: actualHdrSum,
+            ExpectedHeaderChecksum: expectedHdrSum,
+            RomSizeCode: sizeCode,
+            FileSizeBytes: romData.Length,
+            DeclaredRomSizeBytes: declaredBytes);
+    }
+
+    public static byte[] RepairHeaderAndChecksums(
+        ReadOnlySpan<byte> romData,
+        long? maxAddressableBytes = null)
+    {
+        if (romData.Length < 0x150)
+            throw new InvalidOperationException("ROM is too small to contain a Game Boy header.");
+
+        long declaredBytes = (long)GetDeclaredRomBankCount(romData[0x148]) * RomBankSize;
+        if (maxAddressableBytes is > 0 && declaredBytes > maxAddressableBytes.Value && romData.Length <= maxAddressableBytes.Value)
+            declaredBytes = 0;
+
+        long targetBytes = NormalizeRomSizeBytesToAddressableSize(
+            Math.Max(romData.Length, Math.Max(2L * RomBankSize, declaredBytes)));
+        if (maxAddressableBytes is > 0 && romData.Length <= maxAddressableBytes.Value)
+            targetBytes = Math.Min(targetBytes, maxAddressableBytes.Value);
+
+        int finalLength = checked((int)Math.Max(romData.Length, Math.Min(targetBytes, 0x800000L)));
+        byte[] repaired = new byte[finalLength];
+        if (finalLength > romData.Length)
+            Array.Fill(repaired, (byte)0xFF, romData.Length, finalLength - romData.Length);
+        romData.CopyTo(repaired);
+
+        NintendoLogo.CopyTo(repaired.AsSpan(0x104, NintendoLogo.Length));
+        repaired[0x148] = GetAddressableRomSizeCode(finalLength);
+        RecalculateChecksums(repaired);
+        return repaired;
     }
 
     private static string ReadHeaderTitle(ReadOnlySpan<byte> romData, int length = HeaderTitleLength)
@@ -327,3 +405,25 @@ public sealed record GameBoyRomMetadata(
     int EffectiveRamBankCount,
     bool HasBattery,
     bool HasValidNintendoLogo);
+
+public readonly record struct GameBoyRomHeaderHealth(
+    bool HasValidNintendoLogo,
+    bool HasValidRomSizeCode,
+    bool HasValidHeaderChecksum,
+    byte ActualHeaderChecksum,
+    byte ExpectedHeaderChecksum,
+    byte RomSizeCode,
+    long FileSizeBytes,
+    long DeclaredRomSizeBytes)
+{
+    public bool IsSmallerThanMinimumRom => FileSizeBytes < 2L * GameBoyRomHeaderService.RomBankSize;
+    public bool IsSmallerThanDeclaredSize => HasValidRomSizeCode && FileSizeBytes < DeclaredRomSizeBytes;
+    public bool ExceedsDeclaredSize => HasValidRomSizeCode && FileSizeBytes > DeclaredRomSizeBytes;
+    public bool HasAnyIssue =>
+        !HasValidNintendoLogo ||
+        !HasValidRomSizeCode ||
+        !HasValidHeaderChecksum ||
+        IsSmallerThanMinimumRom ||
+        IsSmallerThanDeclaredSize ||
+        ExceedsDeclaredSize;
+}

@@ -17,6 +17,7 @@ internal sealed class BeggarProgrammer() : ProgrammerModule(
 
     internal override ProgrammerCapabilities DescribeCapabilities(ProgrammerRuntimeInfo? runtime = null) =>
         ChisCapabilities(runtime);
+    internal override FlashGbxProgrammerProfile FlashGbxProfile => FlashGbxProgrammerProfile.BeggarChis;
 
     internal override string DisplayName(string? pnpDeviceId) =>
         ClientText.T("value", "programmer_beggar", "chisburner");

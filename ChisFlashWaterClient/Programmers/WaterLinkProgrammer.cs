@@ -13,6 +13,7 @@ internal sealed class WaterLinkProgrammer() : ProgrammerModule(
 
     internal override ProgrammerCapabilities DescribeCapabilities(ProgrammerRuntimeInfo? runtime = null) =>
         ChisCapabilities(runtime);
+    internal override FlashGbxProgrammerProfile FlashGbxProfile => FlashGbxProgrammerProfile.WaterLinkCdc;
 
     internal override string DisplayName(string? pnpDeviceId) =>
         ClientText.T("value", "programmer_waterlink", "ChisFlash WaterLink");

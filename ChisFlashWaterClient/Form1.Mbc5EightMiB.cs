@@ -410,10 +410,11 @@ public partial class Form1
         byte[] bytes = File.ReadAllBytes(path);
         if (menuSlot && maxMode && Mbc5MaxMenuIdentity.IsKnownExtendedMenu(bytes))
             return new(bytes, bytes.Length, 0, label, label);
-        var metadata = GameBoyRomHeaderService.Read(path, bytes);
-        if (!metadata.HasValidNintendoLogo)
-            throw new InvalidOperationException(Mbc5Text("invalid_header", "未找到有效GB ROM标志，请检查文件。", "The GB ROM logo is invalid; check the file."));
-        return new(bytes, checked((int)metadata.EffectiveRomSizeBytes), metadata.EffectiveRamBankCount * 0x2000,
+        string stagedPath = path;
+        if (!PrepareGbRomForImport(label, ref stagedPath, ref bytes, maxAddressableBytes: capacity, padMinimum32KiBWhenUnrepaired: !menuSlot))
+            throw new OperationCanceledException();
+        var metadata = GameBoyRomHeaderService.Read(stagedPath, bytes);
+        return new(bytes, checked((int)Math.Max(bytes.Length, metadata.EffectiveRomSizeBytes)), metadata.EffectiveRamBankCount * 0x2000,
             label, label);
     }
 

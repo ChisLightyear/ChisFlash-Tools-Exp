@@ -19,7 +19,12 @@ internal sealed class LkCartTransport(ISerialLink port, Action<int>? transferObs
     public bool SupportsGbaDacsWrite => true;
     public bool SupportsGbcMbc7Eeprom => true;
     public bool SupportsGbcMbc6FlashWrite => true;
+    public bool SupportsFlashGbxProtocol => true;
+    public bool SupportsFlashGbxAudioWritePin => true;
     private (bool Gb, ushort Page)? flashConfiguration;
+    private string? activeFlashGbxCommandKey;
+    private double? activeFlashGbxVoltage;
+    private byte? activeFlashGbxWePin;
     private uint? transferSize;
     private bool? gbWriteCsPulse;
     private (byte Command, uint Address)? nextRomTransfer;
@@ -512,6 +517,235 @@ internal sealed class LkCartTransport(ISerialLink port, Action<int>? transferObs
     }
 
     public void EndGbaDacsWrite() => Variable(1, 7, 0);
+
+    internal static byte EncodeFlashGbxWePin(bool isDmg, string writePin)
+    {
+        if (!isDmg) return 0;
+        return writePin.Trim().ToUpperInvariant() switch
+        {
+            "AUDIO" or "VIN" => 0x02,
+            "WR+RESET" => 0x03,
+            _ => 0x01,
+        };
+    }
+
+    internal static byte[] BuildFlashGbxCommandPacket(bool isDmg, int firmwareVersion, ReadOnlySpan<(uint Address, ushort Value)> commands, bool useFlashChannel)
+    {
+        byte[] packet = new byte[3 + commands.Length * 6];
+        packet[0] = 0xD4;
+        packet[1] = useFlashChannel ? (byte)1 : (byte)0;
+        packet[2] = (byte)commands.Length;
+        for (int i = 0; i < commands.Length; i++)
+        {
+            uint addr = (!isDmg && useFlashChannel) ? commands[i].Address >> 1 : commands[i].Address;
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(3 + i * 6), addr);
+            BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(7 + i * 6), commands[i].Value);
+        }
+        return packet;
+    }
+
+    internal static byte[] BuildFlashGbxSetCmdPacket(bool isDmg, FlashGbxConfig config, bool useBufferWrite, int bufferSize)
+    {
+        byte cmdSet = config.CommandSet.ToUpperInvariant() switch
+        {
+            "INTEL" => 0x02,
+            "SHARP" => 0x03,
+            _ => 0x01,
+        };
+
+        IReadOnlyList<FlashGbxCommandStep> steps;
+        byte method;
+        if (config.IsF2A && useBufferWrite && bufferSize > 0)
+        {
+            method = 0x05;
+            steps =
+            [
+                new(null, "SA", 0xE8, null),
+                new(null, "SA", null, "BS"),
+                new(null, "PA", null, "PD"),
+                new(null, "SA", 0xD0, null),
+                new(null, "SA", 0xFF, null),
+            ];
+        }
+        else if (useBufferWrite && bufferSize > 0 && config.SupportsBufferWrite)
+        {
+            method = 0x02;
+            steps = config.GetCommands("buffer_write");
+        }
+        else if (config.SupportsSingleWrite)
+        {
+            method = 0x01;
+            steps = config.GetCommands("single_write");
+        }
+        else
+        {
+            throw new NotSupportedException(ClientText.T("client", "fgbx_err_no_write_cmd",
+                "This FlashGBX config does not define a supported write command sequence."));
+        }
+
+        byte wePin = EncodeFlashGbxWePin(isDmg, config.NormalizedWritePin);
+        byte[] packet = new byte[4 + 6 * 6];
+        packet[0] = 0xA7;
+        packet[1] = cmdSet;
+        packet[2] = method;
+        packet[3] = wePin;
+        for (int i = 0; i < 6 && i < steps.Count; i++)
+        {
+            uint addr = steps[i].Address ?? 0u;
+            if (!isDmg && steps[i].Address.HasValue) addr >>= 1;
+            ushort val = steps[i].Value ?? (ushort)0;
+            BinaryPrimitives.WriteUInt32BigEndian(packet.AsSpan(4 + i * 6), addr);
+            BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(8 + i * 6), val);
+        }
+        return packet;
+    }
+
+    public void ConfigureFlashGbxBus(bool isDmg, double voltageVolts, string writePin)
+    {
+        Prepare(isDmg);
+        nextRomTransfer = null;
+        if (profile.SupportsCartPower)
+        {
+            if (activeFlashGbxVoltage != voltageVolts)
+            {
+                Command([voltageVolts < 4.0 ? (byte)0xA4 : (byte)0xA5], FirmwareVersion >= 12);
+                activeFlashGbxVoltage = voltageVolts;
+            }
+        }
+        if (isDmg)
+        {
+            byte we = EncodeFlashGbxWePin(true, writePin);
+            if (activeFlashGbxWePin != we)
+            {
+                Variable(1, 4, we);
+                activeFlashGbxWePin = we;
+            }
+            SetGbWriteCsPulse(false);
+        }
+        flashConfiguration = null;
+        activeFlashGbxCommandKey = null;
+    }
+
+    public void WriteFlashGbxBusCommands(bool isDmg, ReadOnlySpan<(uint Address, ushort Value)> commands, bool useFlashChannel)
+    {
+        if (commands.IsEmpty) return;
+        Prepare(isDmg);
+        nextRomTransfer = null;
+
+        if (!useFlashChannel)
+        {
+            int unit = isDmg ? 1 : 2;
+            byte[] buf = new byte[unit];
+            foreach (var (address, value) in commands)
+            {
+                if (isDmg) buf[0] = (byte)(value & 0xFF);
+                else BinaryPrimitives.WriteUInt16LittleEndian(buf, value);
+                WriteBus(isDmg, address, buf);
+            }
+            return;
+        }
+
+        if (FirmwareVersion < 6)
+        {
+            if (isDmg)
+            {
+                byte[] cmd = new byte[6];
+                cmd[0] = 0xD1;
+                foreach (var (addr, val) in commands)
+                {
+                    BinaryPrimitives.WriteUInt32BigEndian(cmd.AsSpan(1), addr);
+                    cmd[5] = (byte)(val & 0xFF);
+                    Send(cmd);
+                }
+            }
+            else
+            {
+                byte[] cmd = new byte[7];
+                cmd[0] = 0xD2;
+                foreach (var (addr, val) in commands)
+                {
+                    BinaryPrimitives.WriteUInt32BigEndian(cmd.AsSpan(1), addr >> 1);
+                    BinaryPrimitives.WriteUInt16BigEndian(cmd.AsSpan(5), val);
+                    Send(cmd);
+                }
+            }
+            return;
+        }
+
+        Command(BuildFlashGbxCommandPacket(isDmg, FirmwareVersion, commands, useFlashChannel: true));
+    }
+
+    public bool TryProgramFlashGbxChunk(
+        bool isDmg,
+        FlashGbxConfig config,
+        uint startAddress,
+        byte[] data,
+        int bufferSize,
+        bool useBufferWrite,
+        CancellationToken cancellationToken)
+    {
+        if (!config.SupportsStandardWriteCommands || data.Length == 0)
+            return false;
+
+        Prepare(isDmg);
+        if (isDmg) SetGbWriteCsPulse(false);
+        int unit = isDmg ? 1 : 2;
+        if (startAddress % unit != 0 || data.Length % unit != 0)
+            throw new InvalidOperationException(ClientText.T("client", "gbflash_nor_alignment",
+                "The GBFlash NOR programming address and length must be aligned."));
+
+        int effectiveBuf = useBufferWrite && bufferSize > 0 && config.SupportsBufferWrite ? bufferSize : 0;
+        ushort page = profile.ClampFlashPageToWriteLimit && effectiveBuf > 0
+            ? (ushort)Math.Min(effectiveBuf, profile.MaxWriteChunk)
+            : (ushort)effectiveBuf;
+        string key = $"{config.FileName}|{isDmg}|{config.CommandSet}|{page}|{config.NormalizedWritePin}|{config.FlashCommandsOnBank1}|{config.HasDoubleDie}";
+        if (activeFlashGbxCommandKey != key)
+        {
+            nextRomTransfer = null;
+            flashConfiguration = null;
+            if (config.HasDoubleDie && FirmwareVersion >= 5)
+                Variable(1, 6, 1);
+            else if (FirmwareVersion >= 5)
+                Variable(1, 6, 0);
+
+            byte[] setCmd = BuildFlashGbxSetCmdPacket(isDmg, config, page > 0, page);
+            Command(setCmd, FirmwareVersion >= 12);
+            Variable(2, 1, page);
+            if (FirmwareVersion >= 6)
+                Variable(1, 5, config.FlashCommandsOnBank1 ? 1u : 0u);
+            if (FirmwareVersion >= 12)
+            {
+                Variable(2, 5, config.StatusRegisterMask ?? 0x80u);
+                Variable(2, 6, config.StatusRegisterValue ?? 0x80u);
+            }
+            activeFlashGbxCommandKey = key;
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        const byte opcode = 0xD3;
+        bool continuesRomWrite = nextRomTransfer == (opcode, startAddress);
+        nextRomTransfer = null;
+        if (!profile.UsesStreamingWrite)
+            WriteBlocks(opcode, startAddress / (uint)unit, data, setAddress: !continuesRomWrite);
+        else
+            WriteStreamingRom(startAddress / (uint)unit, data, page, setAddress: !continuesRomWrite);
+        nextRomTransfer = (opcode, startAddress + (uint)data.Length);
+        return true;
+    }
+
+    public void PowerCycleFlashGbxCart(bool isDmg, double voltageVolts)
+    {
+        if (!profile.SupportsCartPower) return;
+        Command([0xF3], FirmwareVersion >= 12);
+        Thread.Sleep(150);
+        Command([0xF2], FirmwareVersion >= 12);
+        activeFlashGbxVoltage = null;
+        activeFlashGbxWePin = null;
+        activeFlashGbxCommandKey = null;
+        nextRomTransfer = null;
+        ConfigureFlashGbxBus(isDmg, voltageVolts, "WR");
+        Thread.Sleep(100);
+    }
 
     private void WriteBlocks(byte opcode, uint address, byte[] data, bool flashSave = false, bool setAddress = true, byte saveMode = 1)
     {

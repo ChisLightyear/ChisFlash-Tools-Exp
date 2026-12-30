@@ -59,6 +59,10 @@ function Write-PortablePackage([string]$rid, [string]$directory) {
     }
     if ($rid -eq 'win-x64') {
         $entries[$prefix + 'CH347DLLA64.DLL'] = Join-Path $directory 'CH347DLLA64.DLL'
+        foreach ($drv in @('CH341WDM.INF', 'CH341WDM.CAT', 'CH341W64.SYS', 'CH341M64.SYS', 'CH341WDM.SYS',
+            'CH341DLL.DLL', 'CH341DLLA64.DLL', 'CH347DLL.DLL', 'CH347DLLA64.DLL')) {
+            $entries[$prefix + 'Drivers/CH347/' + $drv] = Join-Path $directory ('Drivers/CH347/' + $drv)
+        }
     }
     $entries[$prefix + 'covers/'] = $null
     $entries[$prefix + 'Assets/Fonts/'] = $null

@@ -19,59 +19,8 @@ public static class RomArchiveImportService
             .OrderBy(p => p, NaturalPathComparer)
             .ToArray();
 
-    public static int CompareNatural(string? x, string? y)
-    {
-        if (ReferenceEquals(x, y)) return 0;
-        if (x is null) return -1;
-        if (y is null) return 1;
-
-        int ix = 0, iy = 0;
-        while (ix < x.Length && iy < y.Length)
-        {
-            bool dx = IsAsciiDigit(x[ix]);
-            bool dy = IsAsciiDigit(y[iy]);
-            if (dx && dy)
-            {
-                int sx = ix, sy = iy;
-                while (ix < x.Length && IsAsciiDigit(x[ix])) ix++;
-                while (iy < y.Length && IsAsciiDigit(y[iy])) iy++;
-
-                int zx = sx, zy = sy;
-                while (zx < ix && x[zx] == '0') zx++;
-                while (zy < iy && y[zy] == '0') zy++;
-
-                int sigLenX = ix - zx;
-                int sigLenY = iy - zy;
-                if (sigLenX != sigLenY) return sigLenX.CompareTo(sigLenY);
-
-                for (int k = 0; k < sigLenX; k++)
-                {
-                    int cmp = x[zx + k].CompareTo(y[zy + k]);
-                    if (cmp != 0) return cmp;
-                }
-
-                // 数值相同（如 "01" vs "1"）时按原始数字段长度稳定排序
-                int rawLenCmp = (ix - sx).CompareTo(iy - sy);
-                if (rawLenCmp != 0) return rawLenCmp;
-            }
-            else if (dx != dy)
-            {
-                return dx ? -1 : 1;
-            }
-            else
-            {
-                int sx = ix, sy = iy;
-                while (ix < x.Length && !IsAsciiDigit(x[ix])) ix++;
-                while (iy < y.Length && !IsAsciiDigit(y[iy])) iy++;
-                int cmp = string.Compare(x, sx, y, sy, Math.Min(ix - sx, iy - sy), StringComparison.OrdinalIgnoreCase);
-                if (cmp != 0) return cmp;
-                if ((ix - sx) != (iy - sy)) return (ix - sx).CompareTo(iy - sy);
-            }
-        }
-        return (x.Length - ix).CompareTo(y.Length - iy);
-    }
-
-    private static bool IsAsciiDigit(char c) => c is >= '0' and <= '9';
+    public static int CompareNatural(string? x, string? y) =>
+        GameTitleNaturalComparer.Compare(x, y);
 
     private static int CompareNaturalPath(string? x, string? y)
     {
@@ -80,8 +29,20 @@ public static class RomArchiveImportService
         if (y is null) return 1;
         string nx = x.Replace('\\', '/');
         string ny = y.Replace('\\', '/');
-        int cmp = CompareNatural(nx, ny);
-        return cmp != 0 ? cmp : StringComparer.Ordinal.Compare(nx, ny);
+        string dirX = Path.GetDirectoryName(nx)?.Replace('\\', '/') ?? string.Empty;
+        string dirY = Path.GetDirectoryName(ny)?.Replace('\\', '/') ?? string.Empty;
+        int dirCmp = GameTitleNaturalComparer.Compare(dirX, dirY);
+        if (dirCmp != 0) return dirCmp;
+
+        string stemX = Path.GetFileNameWithoutExtension(nx);
+        string stemY = Path.GetFileNameWithoutExtension(ny);
+        int stemCmp = GameTitleNaturalComparer.Compare(stemX, stemY);
+        if (stemCmp != 0) return stemCmp;
+
+        string extX = Path.GetExtension(nx);
+        string extY = Path.GetExtension(ny);
+        int extCmp = GameTitleNaturalComparer.Compare(extX, extY);
+        return extCmp != 0 ? extCmp : StringComparer.Ordinal.Compare(nx, ny);
     }
 
     public static bool IsGameFile(string path) => Path.GetExtension(path).ToLowerInvariant() is

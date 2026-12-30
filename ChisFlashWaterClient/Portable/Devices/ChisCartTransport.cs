@@ -35,6 +35,12 @@ internal sealed class ChisCartTransport(ISerialLink port, Action<int>? transferO
     private bool lastReadTimedOut;
     private bool carbonateFlashGbxCompatibility;
     private bool useOriginalBeggarBufferHandling;
+    private byte? activeFlashGbxPowerMode;
+    private FlashGbxProgrammerProfile ActiveFlashGbxProfile =>
+        Programmer?.FlashGbxProfile ?? FlashGbxProgrammerProfile.BeggarChis;
+    public bool SupportsFlashGbxProtocol => ActiveFlashGbxProfile.Supported;
+    public bool SupportsFlashGbxAudioWritePin => false;
+    public int FlashGbxMaxReadChunkBytes => ActiveFlashGbxProfile.MaxReadChunkBytes;
 
     public void Open(bool carbonateFlashGbxCompatibility = false, bool initializeCartPower = false,
         bool useOriginalBeggarBufferHandling = false)
@@ -371,6 +377,75 @@ internal sealed class ChisCartTransport(ISerialLink port, Action<int>? transferO
         Array.Copy(buffer, 2, payload, 0, payload.Length);
         transferObserver?.Invoke(payload.Length);
         return true;
+    }
+
+    public void ConfigureFlashGbxBus(bool isDmg, double voltageVolts, string writePin)
+    {
+        var profile = ActiveFlashGbxProfile;
+        if (!profile.Supported)
+            throw new NotSupportedException(ClientText.T("client", "fgbx_prog_unsupported",
+                "This programmer does not support FlashGBX custom config read/write."));
+
+        string name = Programmer?.DisplayName(null) ?? "ChisFlash";
+        if ((isDmg || voltageVolts >= 4.0) && !profile.SupportsDmg)
+        {
+            throw new NotSupportedException(ClientText.Tf("client", "fgbx_gba_only_fmt",
+                "{0} only supports GBA 3.3V cartridges. Switch to a dual-voltage programmer (Carbonate / chisburner / GB-Link / Beggar Bacon / LK).",
+                name));
+        }
+
+        FlashGbxBusPrimitives.ValidateWritePin(
+            writePin,
+            FlashGbxWritePinSupport.WrOnly,
+            name,
+            isCarbonateChisFallback: Programmer is CarbonateProgrammer);
+
+        // 严格按供电积木控制 0xA0：丐版 chisburner 无软件切压、水线固定 3.3V，均严禁发 0xA0。
+        if (profile.PowerControl == FlashGbxPowerControlMode.ChisPowerCommand)
+        {
+            byte target = voltageVolts >= 4.0 ? (byte)2 : (byte)1;
+            if (activeFlashGbxPowerMode != target)
+            {
+                SendVendorCommand(ChisCommand.Power, Timeout.Infinite, target);
+                activeFlashGbxPowerMode = target;
+            }
+        }
+    }
+
+    public void WriteFlashGbxBusCommands(bool isDmg, ReadOnlySpan<(uint Address, ushort Value)> commands, bool useFlashChannel) =>
+        FlashGbxBusPrimitives.WriteStandardBusCommands(this, isDmg, commands);
+
+    public bool TryProgramFlashGbxChunk(
+        bool isDmg,
+        FlashGbxConfig config,
+        uint startAddress,
+        byte[] data,
+        int bufferSize,
+        bool useBufferWrite,
+        CancellationToken cancellationToken)
+    {
+        var profile = ActiveFlashGbxProfile;
+        return FlashGbxBusPrimitives.TryProgramStandardAmdChunked(
+            this,
+            isDmg,
+            config,
+            startAddress,
+            data,
+            bufferSize,
+            useBufferWrite,
+            profile.MaxProgramChunkBytes,
+            isDmg ? profile.MaxDmgFastBufferBytes : profile.MaxGbaFastBufferBytes,
+            cancellationToken);
+    }
+
+    public void PowerCycleFlashGbxCart(bool isDmg, double voltageVolts)
+    {
+        if (ActiveFlashGbxProfile.PowerControl != FlashGbxPowerControlMode.ChisPowerCommand) return;
+        byte target = voltageVolts >= 4.0 ? (byte)2 : (byte)1;
+        SendVendorCommand(ChisCommand.Power, Timeout.Infinite, 0);
+        Thread.Sleep(150);
+        SendVendorCommand(ChisCommand.Power, Timeout.Infinite, target);
+        activeFlashGbxPowerMode = target;
     }
 
     private void DiscardInputSafely()

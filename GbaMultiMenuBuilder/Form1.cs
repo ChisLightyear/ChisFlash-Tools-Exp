@@ -2328,6 +2328,7 @@ private void BindUiDataSources()
         _panelGameActions.Controls.Add(MakeFixedLocalizedButton("ui", "clear_all", "Clear All", buttonClearAll_Click));
         _panelGameActions.Controls.Add(MakeFixedLocalizedButton("ui", "move_up", "Move Up", buttonMoveUp_Click));
         _panelGameActions.Controls.Add(MakeFixedLocalizedButton("ui", "move_down", "Move Down", buttonMoveDown_Click));
+        _panelGameActions.Controls.Add(MakeFixedLocalizedButton("ui", "sort_title", "Sort A-Z", buttonSortByTitle_Click));
         _buttonPreviewMenu = MakeFixedLocalizedButton("ui", "preview_menu", "Preview Menu", buttonPreviewMenu_Click);
         _panelGameActions.Controls.Add(_buttonPreviewMenu);
         _panelGameActions.Controls.Add(MakeFixedLocalizedButton("ui", "view_config_area", "View Config", buttonViewConfigArea_Click));
@@ -3425,6 +3426,8 @@ private void BindUiDataSources()
     private void buttonMoveUp_Click(object? sender, EventArgs e) => MoveSelectedRow(-1);
 
     private void buttonMoveDown_Click(object? sender, EventArgs e) => MoveSelectedRow(1);
+
+    private void buttonSortByTitle_Click(object? sender, EventArgs e) => SortRowsByTitle();
 
     private async void buttonViewConfigArea_Click(object? sender, EventArgs e)
     {
@@ -5798,6 +5801,59 @@ private void BindUiDataSources()
         _dataGridViewGames.ClearSelection();
         _dataGridViewGames.Rows[newIndex].Selected = true;
         SaveCurrentGameList();
+    }
+
+    private void SortRowsByTitle()
+    {
+        if (_gamesLoading || _games.Count <= 1 || _games.Any(g => g.IsLoadingPlaceholder))
+        {
+            return;
+        }
+
+        static string KeyOf(GameEntryModel item) =>
+            !string.IsNullOrWhiteSpace(item.Title) ? item.Title : item.GameTitle;
+
+        bool hasDistinct = false;
+        bool alreadyAsc = true;
+        for (int i = 0; i < _games.Count - 1; i++)
+        {
+            int cmp = GameTitleNaturalComparer.Compare(KeyOf(_games[i]), KeyOf(_games[i + 1]));
+            if (cmp > 0) { alreadyAsc = false; break; }
+            if (cmp < 0) hasDistinct = true;
+        }
+
+        bool ascending = !(alreadyAsc && hasDistinct);
+        var selectedItem = _dataGridViewGames.SelectedRows.Count == 1
+            ? _dataGridViewGames.SelectedRows[0].DataBoundItem as GameEntryModel
+            : null;
+        var sorted = _games
+            .OrderBy(KeyOf, ascending ? GameTitleNaturalComparer.Ascending : GameTitleNaturalComparer.Descending)
+            .ToList();
+
+        _games.RaiseListChangedEvents = false;
+        try
+        {
+            _games.Clear();
+            foreach (var item in sorted)
+                _games.Add(item);
+        }
+        finally
+        {
+            _games.RaiseListChangedEvents = true;
+            _games.ResetBindings();
+        }
+
+        if (selectedItem is not null)
+        {
+            int newIndex = _games.IndexOf(selectedItem);
+            if (newIndex >= 0 && newIndex < _dataGridViewGames.Rows.Count)
+            {
+                _dataGridViewGames.ClearSelection();
+                _dataGridViewGames.Rows[newIndex].Selected = true;
+            }
+        }
+        SaveCurrentGameList();
+        RefreshBuildCapacitySummary();
     }
 
     private UiState CaptureUiState()

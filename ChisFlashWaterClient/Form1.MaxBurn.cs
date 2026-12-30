@@ -123,19 +123,56 @@ public partial class Form1
     {
         byte[] rom = File.ReadAllBytes(item.FilePath);
         int capacity = scan.Geometry.DeviceSizeBytes;
-        if (!WaterCartScanner.TryBuildBeggarMaxSingleRomEntry(rom, capacity, out var entry) ||
-            entry.AllocatedSizeBytesOverride > rom.Length || (capacity > 0 && rom.Length > capacity))
+        if (rom.Length < 0x150)
+            throw new InvalidDataException(ShellText("游戏头无效、文件不完整或超过卡带容量。",
+                "The game header is invalid, the ROM is incomplete, or it exceeds cartridge capacity."));
+        if (!WaterCartScanner.TryBuildBeggarMaxSingleRomEntry(rom, capacity, out var entry))
+        {
+            var metadata = GameBoyRomHeaderService.Read(item.FilePath, rom);
+            int fallbackAlloc = checked((int)Math.Max(2L * GameBoyRomHeaderService.RomBankSize, metadata.EffectiveRomSizeBytes));
+            int saveLen = metadata.HasBattery
+                ? metadata.CartridgeType is 0x05 or 0x06 ? 0x200 : metadata.EffectiveRamBankCount * GameBoyRomHeaderService.RamBankSize
+                : 0;
+            entry = new WaterCartEntry
+            {
+                HeaderGame = new()
+                {
+                    Title = GameBoyRomHeaderService.ReadFixedSlotRomTitle(rom),
+                    GameBoyRomTitleCapacity = GameBoyRomHeaderService.GetFixedSlotWritableTitleLength(rom),
+                },
+                AllocatedSizeBytesOverride = fallbackAlloc,
+                RomOffsetBankOverride = 0,
+                RomBankCountOverride = fallbackAlloc / GameBoyRomHeaderService.RomBankSize,
+                SourceTextOverride = T("value", "source_gbc", "GBC"),
+                SaveLengthBytesOverride = saveLen,
+                SaveTypeTextOverride = saveLen <= 0 ? T("value", "save_type_none", "NONE") : metadata.CartridgeType is 0x05 or 0x06 ? "MBC2" : $"RAM {FormatKiBSize(saveLen)}",
+                SaveBankMapOverride = Enumerable.Range(0, metadata.EffectiveRamBankCount).Select(bank => (byte)bank).ToArray(),
+                RamBankCountOverride = metadata.EffectiveRamBankCount,
+                MbcTypeOverride = metadata.CartridgeType,
+                HasBatteryOverride = metadata.HasBattery,
+            };
+        }
+        int addressableLength = Math.Max(rom.Length, Math.Max(2 * GameBoyRomHeaderService.RomBankSize, entry.AllocatedSizeBytesOverride));
+        if (capacity > 0 && addressableLength > capacity)
             throw new InvalidDataException(ShellText("游戏头无效、文件不完整或超过卡带容量。",
                 "The game header is invalid, the ROM is incomplete, or it exceeds cartridge capacity."));
         if (GetRomHeaderTitleDraft(item) is { } titleDraft)
         {
-            GameBoyRomHeaderService.WriteFixedSlotRomTitle(rom.AsSpan(0, entry.AllocatedSizeBytesOverride), titleDraft);
+            if (rom.Length < addressableLength)
+            {
+                int oldLength = rom.Length;
+                Array.Resize(ref rom, addressableLength);
+                Array.Fill(rom, (byte)0xFF, oldLength, addressableLength - oldLength);
+            }
+            GameBoyRomHeaderService.WriteFixedSlotRomTitle(rom.AsSpan(0, addressableLength), titleDraft);
             entry.HeaderGame!.Title = titleDraft;
         }
 
         int sectorSize = scan.Geometry.SectorSizeBytes > 0 ? scan.Geometry.SectorSizeBytes : 0x20000;
         int writeEnd = checked((rom.Length + sectorSize - 1) / sectorSize * sectorSize);
-        int eraseEnd = scan.HasBeggarMaxDirectoryHeaders ? Math.Max(BeggarMaxFixedMapReservedBytes, writeEnd) : writeEnd;
+        int addressableEnd = checked((addressableLength + sectorSize - 1) / sectorSize * sectorSize);
+        int eraseEnd = Math.Max(addressableEnd,
+            scan.HasBeggarMaxDirectoryHeaders ? Math.Max(BeggarMaxFixedMapReservedBytes, writeEnd) : writeEnd);
         string title = T("ui", "queue_burn", "Start Burn");
         string eraseDetail = BuildProgressDetailText(item.FileName, "progress_phase_erase", "Erase");
         string writeDetail = BuildProgressDetailText(item.FileName, "progress_phase_write", "Write");
@@ -497,8 +534,9 @@ public partial class Form1
 
     private List<(int Start, int End)> BuildBeggarMaxFreeRomRanges(List<BeggarMaxWorkspaceRowPlan> rowPlans)
     {
+        var effectiveScan = currentScanResult ?? PlanningScan(null);
         int accessibleBankCount = CompilationBuilder.GetGbcAccessibleFlashSize(
-            ResolveBeggarMaxCartridge(currentScanResult ?? throw new InvalidOperationException("No MAX scan result.")))
+            ResolveBeggarMaxCartridge(effectiveScan))
             / GameBoyRomHeaderService.RomBankSize;
         List<(int Start, int End)> ranges = [(BeggarMaxPayloadStartBank, accessibleBankCount - 1)];
 

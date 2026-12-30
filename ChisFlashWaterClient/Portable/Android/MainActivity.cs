@@ -50,6 +50,7 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
     public const int RequestChipSaveFileCode = 4015;
     public const int RequestPreviewCoreCode = 4016;
     public const int RequestPreviewCustomMenuCode = 4017;
+    public const int RequestFlashGbxConfigCode = 4018;
 
     public static event Action<Android.Net.Uri, int>? FolderPicked;
     public static event Action<Android.Net.Uri, int>? FilePicked;

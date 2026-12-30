@@ -80,6 +80,8 @@ public sealed partial class MainView : UserControl
         {
             Confirm = ConfirmFromWorker,
             ConfirmRtcSync = ConfirmRtcSyncFromWorker,
+            ConfirmRomHeaderRepair = ConfirmRomHeaderRepairFromWorker,
+            ConfirmRomHeaderRepairBatch = ConfirmRomHeaderRepairBatchFromWorker,
             Log = msg => Dispatcher.UIThread.Post(() => AddLog(msg)),
             ProgressLog = (key, msg) => Dispatcher.UIThread.Post(() => AddProgressLog(key, msg)),
             Progress = p => Dispatcher.UIThread.Post(() => OnSessionProgress(p)),
@@ -152,6 +154,7 @@ public sealed partial class MainView : UserControl
             App.Activity?.OpenSingleRomPicker();
         };
         BtnQueueMore.Click += (_, _) => OpenQueueMoreModal();
+        BtnSortQueue.Click += (_, _) => SortQueueByTitle(null);
         BtnExportImage.Click += async (_, _) => await RunSafe(ExportImageAsync);
         BtnStartBurn.Click += async (_, _) => await RunSafe(BurnAsync);
         PreviewCard.PointerPressed += (_, _) => OpenEmulatorPreviewModal(false);
@@ -205,6 +208,7 @@ public sealed partial class MainView : UserControl
             else CancelAutoGbaMenuSync();
         };
         BtnSyncMenus.Click += async (_, _) => await RunSafe(SyncGbaMenusAsync, showProgress: true);
+        WireFlashGbxEvents();
         BtnCheckUpdate.Click += async (_, _) => await CheckForUpdatesAsync(showUpToDate: true);
         BtnUpdateBadge.Click += async (_, _) =>
         {
@@ -449,6 +453,7 @@ public sealed partial class MainView : UserControl
         BtnChooseMenu.IsEnabled = !isBusy;
         BtnChooseMenuQuick.IsEnabled = !isBusy;
         BtnQueueMore.IsEnabled = !isBusy;
+        BtnSortQueue.IsEnabled = !isBusy && session.CanSortGames;
         BtnExportImage.IsEnabled = !isBusy;
         BtnStartBurn.IsEnabled = !isBusy;
         BtnExportSave.IsEnabled = !isBusy;
@@ -727,6 +732,9 @@ public sealed partial class MainView : UserControl
             case MainActivity.RequestPreviewCustomMenuCode:
                 _ = HandlePreviewCustomMenuPickedAsync(uri);
                 break;
+            case MainActivity.RequestFlashGbxConfigCode:
+                _ = RunSafe(() => ImportFlashGbxUrisAsync([uri]));
+                break;
         }
     }
 
@@ -873,6 +881,8 @@ public sealed partial class MainView : UserControl
     {
         if (requestCode == MainActivity.RequestFontFileCode)
             _ = RunSafe(() => ImportFontUrisAsync(uris));
+        else if (requestCode == MainActivity.RequestFlashGbxConfigCode)
+            _ = RunSafe(() => ImportFlashGbxUrisAsync(uris));
     }
 
     private async Task ImportFontUrisAsync(IReadOnlyList<Android.Net.Uri> uris)
@@ -1227,6 +1237,64 @@ public sealed partial class MainView : UserControl
             (TM("btn_cancel", "Cancel"), "", () => { CloseModal(); tcs.TrySetResult(null); }),
             (TM("rtc_btn_save_only", "Save Only"), "", () => { CloseModal(); tcs.TrySetResult(false); }),
             (TM("rtc_btn_sync", "Sync Clock"), "primary", () => { CloseModal(); tcs.TrySetResult(true); }));
+            return tcs.Task;
+        }).GetAwaiter().GetResult();
+    }
+
+    private bool? ConfirmRomHeaderRepairFromWorker(string message) =>
+        ConfirmRomHeaderRepairBatchFromWorker(message, isMultiFileBatch: false) switch
+        {
+            RomHeaderRepairChoice.RepairOnce or RomHeaderRepairChoice.RepairAllInBatch => true,
+            RomHeaderRepairChoice.KeepOnce or RomHeaderRepairChoice.KeepAllInBatch => false,
+            _ => null,
+        };
+
+    private RomHeaderRepairChoice ConfirmRomHeaderRepairBatchFromWorker(string message, bool isMultiFileBatch)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+            return RomHeaderRepairChoice.KeepOnce;
+        return Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var tcs = new TaskCompletionSource<RomHeaderRepairChoice>();
+            CheckBox? applyBatchBox = null;
+            ShowModalWithCancel(TM("rom_hdr_prompt_title", "ROM Header / Size Warning"), body =>
+            {
+                body.Children.Add(new TextBlock
+                {
+                    Text = message,
+                    TextWrapping = TextWrapping.Wrap,
+                    FontSize = 13,
+                    LineHeight = 20,
+                });
+                if (isMultiFileBatch)
+                {
+                    applyBatchBox = new CheckBox
+                    {
+                        Content = TM("rom_hdr_apply_batch", "Apply to remaining warnings in this batch"),
+                        IsChecked = true,
+                        Margin = new Thickness(0, 8, 0, 0),
+                    };
+                    body.Children.Add(applyBatchBox);
+                }
+            },
+            () => tcs.TrySetResult(RomHeaderRepairChoice.SkipOnce),
+            (isMultiFileBatch ? TM("rom_hdr_btn_skip", "Skip") : TM("btn_cancel", "Cancel"), "", () =>
+            {
+                CloseModal();
+                tcs.TrySetResult(RomHeaderRepairChoice.SkipOnce);
+            }),
+            (TM("rom_hdr_btn_keep", "Import As-Is"), "", () =>
+            {
+                bool all = applyBatchBox?.IsChecked == true;
+                CloseModal();
+                tcs.TrySetResult(all ? RomHeaderRepairChoice.KeepAllInBatch : RomHeaderRepairChoice.KeepOnce);
+            }),
+            (TM("rom_hdr_btn_repair", "Repair & Import"), "primary", () =>
+            {
+                bool all = applyBatchBox?.IsChecked == true;
+                CloseModal();
+                tcs.TrySetResult(all ? RomHeaderRepairChoice.RepairAllInBatch : RomHeaderRepairChoice.RepairOnce);
+            }));
             return tcs.Task;
         }).GetAwaiter().GetResult();
     }

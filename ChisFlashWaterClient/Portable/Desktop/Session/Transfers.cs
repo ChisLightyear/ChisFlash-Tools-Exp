@@ -58,14 +58,25 @@ internal sealed partial class Form1
     internal byte[] ReadGame(int index, CancellationToken token, bool prepare = false, int? size = null)
     {
         token.ThrowIfCancellationRequested();
-        if (IsMix) return LoadMix([mixGames[index]], token).Single().Data;
+        if (IsFlashGbxSession)
+            return flashGbxDraftRom is not null && !prepare ? flashGbxDraftRom : ExportFlashGbxRom(size, token);
+        if (IsMix)
+        {
+            if ((uint)index >= (uint)mixGames.Count)
+                throw new InvalidOperationException(T("client", "desk_select_game_first", "Select a game first."));
+            return LoadMix([mixGames[index]], token).Single().Data;
+        }
         if (IsFixed)
         {
             if (index == -1) return ExportFixedMenuSlot().Data;
-            return ActiveMbc5Layout.GetContent(index + 1)!.Data.ToArray();
+            if (index < 0 || index + 1 >= ActiveMbc5Layout.NumberOfSlots || ActiveMbc5Layout.GetContent(index + 1) is not { } fixedGame)
+                throw new InvalidOperationException(T("client", "desk_select_game_first", "Select a game first."));
+            return fixedGame.Data.ToArray();
         }
         if (IsSuperChisSession && index == -1)
             return ExportSuperChisFirmware(token);
+        if ((uint)index >= (uint)workspaceRows.Count)
+            throw new InvalidOperationException(T("client", "desk_select_game_first", "Select a game first."));
         var row = workspaceRows[index];
         if (row.PendingItem is { } item)
         {
@@ -173,6 +184,8 @@ internal sealed partial class Form1
 
     internal IReadOnlyList<SaveExportLengthChoice> GetExportSaveLengthChoices(int index)
     {
+        if (IsFlashGbxSession)
+            return GetFlashGbxExportSaveLengthChoices();
         if (IsSuperChisSession)
             return [new(Tf("dialog", "export_save_size_auto", "Auto ({0})", FormatKiBSize(SuperChisLayout.FramCapacityBytes)), null),
                     new(FormatKiBSize(0x8000), 0x8000),
@@ -198,16 +211,20 @@ internal sealed partial class Form1
         {
             new(Tf("dialog", "export_save_size_auto", "Auto ({0})", FormatKiBSize(autoBytes)), null),
         };
-        foreach (int size in new[] { 0x2000, 0x8000, 0x10000, 0x20000 })
+        int[] candidateSizes = Profile == BurnProfileMode.ChisFlash10
+            ? [0x200, 0x2000, 0x8000, 0x10000, 0x20000]
+            : [0x2000, 0x8000, 0x10000, 0x20000];
+        foreach (int size in candidateSizes)
         {
             if (size <= limit && (target.Kind != SelectedSaveStorageKind.BeggarFlash || size >= 0x10000))
-                choices.Add(new(FormatKiBSize(size), size));
+                choices.Add(new(FormatSaveTransferSize(size), size));
         }
         return choices;
     }
 
     internal byte[] ExportSave(int index, int? requestedBytes, CancellationToken token)
     {
+        if (IsFlashGbxSession) return ExportFlashGbxSave(requestedBytes, token);
         // P1-09: D 卡内嵌存档为纯离线导出，优先于 MTP / 硬件路径返回。
         if (HasEmbeddedDCardSave(index)) return workspaceRows[index].PendingItem!.EmbeddedDCardSave!;
         if (IsSuperChisSession) return ExportSuperChisFram(requestedBytes, token);
@@ -247,6 +264,7 @@ internal sealed partial class Form1
 
     internal void ImportSave(int index, string path, CancellationToken token)
     {
+        if (IsFlashGbxSession) { ImportFlashGbxSave(path, token); return; }
         if (IsSuperChisSession) { ImportSuperChisFram(path, token); return; }
         if (IsMtpSession)
         {
@@ -340,6 +358,7 @@ internal sealed partial class Form1
 
     internal void ClearSave(int index)
     {
+        if (IsFlashGbxSession) { ClearFlashGbxSave(default); return; }
         if (IsSuperChisSession) { ClearSuperChisFram(default); return; }
         if (IsMtpSession)
         {

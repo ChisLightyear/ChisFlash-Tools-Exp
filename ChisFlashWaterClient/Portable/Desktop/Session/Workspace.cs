@@ -55,6 +55,8 @@ internal sealed record GameOptions(bool Sram, bool Flash, bool Batteryless, bool
     bool CanSram, bool CanFlash, bool CanBatteryless, bool CanEditSave,
     bool IsFlash1MSram = false, bool BatterylessSupported = false, bool BatterylessRequiresSram = false);
 
+internal readonly record struct GameSortResult(bool Ascending, bool OrderChanged, int NewSelectedIndex);
+
 internal sealed partial class Form1
 {
     private GbaMenuSelection menuSelection = ParseGbaMenuSelectionPreference(ChisFlashWaterClient.Services.AppConfigService.LoadGbaMenuSelection());
@@ -73,14 +75,14 @@ internal sealed partial class Form1
     internal int CapacityMiB { get; set; } = 128;
     internal bool Changed => IsFixed ? changed || ActiveMbc5LayoutChanged : changed;
     private readonly Dictionary<WaterCartEntry, string> mtpCoverPaths = [];
-    internal bool HasMenu => IsSuperChisSession ? superChisDraftFirmware != null || Scan?.SuperChisFirmware != null : IsMtpSession ? gbaDraftMenu != null || Scan?.MtpMenuObjectId != null : IsFixed ? ActiveMbc5Layout.HasMenu : IsGb ? HasGbcFreeMenu() : HasGbaListMenu();
-    internal bool HasContent => IsFixed ? ActiveMbc5Layout.HasContent : IsMix ? mixGames.Count > 0 : workspaceRows.Count > 0 || HasMenu;
+    internal bool HasMenu => IsFlashGbxSession ? false : IsSuperChisSession ? superChisDraftFirmware != null || Scan?.SuperChisFirmware != null : IsMtpSession ? gbaDraftMenu != null || Scan?.MtpMenuObjectId != null : IsFixed ? ActiveMbc5Layout.HasMenu : IsGb ? HasGbcFreeMenu() : HasGbaListMenu();
+    internal bool HasContent => IsFlashGbxSession ? flashGbxDraftRom is not null || currentScanResult is not null : IsFixed ? ActiveMbc5Layout.HasContent : IsMix ? mixGames.Count > 0 : workspaceRows.Count > 0 || HasMenu;
     internal bool HeadAtRisk => !IsMtpSession && !IsGb && GetSingleGameAtRisk() is not null && !overwriteConfirmed;
     internal string HeadName => GetSingleGameAtRisk()?.Title ?? "";
     private bool overwriteConfirmed;
     private bool gbaDeletedMappingOnly;
-    internal string ImageExtension => IsMix ? "bin" : IsGb ? "gbc" : "gba";
-    internal int GameCount => IsMix ? mixGames.Count : IsFixed
+    internal string ImageExtension => IsFlashGbxSession ? (activeFlashGbxConfig!.IsDmg ? "gbc" : "gba") : IsMix ? "bin" : IsGb ? "gbc" : "gba";
+    internal int GameCount => IsFlashGbxSession ? (flashGbxDraftRom is not null || currentScanResult?.Games.Count > 0 ? 1 : 0) : IsMix ? mixGames.Count : IsFixed
         ? Enumerable.Range(1, ActiveMbc5Layout.NumberOfSlots - 1).Count(i => ActiveMbc5Layout.GetContent(i) is not null)
         : workspaceRows.Count;
     internal string MenuName => IsSuperChisSession ? (superChisDraftFirmwareInfo?.ShortSummary ?? Scan?.SuperChisFirmware?.ShortSummary ?? "")
@@ -170,6 +172,7 @@ internal sealed partial class Form1
 
     internal bool HasPendingWorkspaceChanges()
     {
+        if (IsFlashGbxSession) return flashGbxDraftRom is not null;
         if (IsSuperChisSession) return HasPendingSuperChisChanges();
         if (IsFixed) return ActiveMbc5LayoutChanged;
         if (gbaDraftMenu is not null || gbcFreeMenuDraft.HasValue || gbcFontPreviewChanged ||
@@ -248,6 +251,11 @@ internal sealed partial class Form1
 
     internal IEnumerable<GameRow> Rows()
     {
+        if (IsFlashGbxSession)
+        {
+            foreach (var r in BuildFlashGbxRows()) yield return r;
+            yield break;
+        }
         string pending = ShellText("待写入", "Pending");
         string installed = ShellText("卡内", "On cart");
         string platform = IsGb ? "GB/GBC" : "GBA";
@@ -466,7 +474,7 @@ internal sealed partial class Form1
 
     internal GameOptions Options(int index)
     {
-        if (IsSuperChisSession)
+        if (IsSuperChisSession || (uint)index >= (uint)workspaceRows.Count)
             return new(false, false, false, false, false, false, false, false, false);
         var row = workspaceRows[index];
         var item = row.PendingItem;
@@ -504,10 +512,16 @@ internal sealed partial class Form1
         title = title.Trim();
         if (title.Length == 0) throw new InvalidDataException(ShellText("标题不能为空。", "Enter a title."));
         if (IsRtc || IsVfhramWorkspace()) throw new InvalidOperationException(ShellText("此卡型保留原游戏标题。", "This profile preserves the original title."));
-        if (IsMix) mixGames[index].Name = title;
+        if (IsMix)
+        {
+            if ((uint)index >= (uint)mixGames.Count)
+                throw new InvalidOperationException(T("client", "desk_select_game_first", "Select a game first."));
+            mixGames[index].Name = title;
+        }
         else if (IsFixed)
         {
-            var game = ActiveMbc5Layout.GetContent(index + 1)!;
+            if (index < 0 || index + 1 >= ActiveMbc5Layout.NumberOfSlots || ActiveMbc5Layout.GetContent(index + 1) is not { } game)
+                throw new InvalidOperationException(T("client", "desk_select_game_first", "Select a game first."));
             ValidateHeaderTitle(title, GameBoyRomHeaderService.GetFixedSlotWritableTitleLength(game.Data.Span));
             var renamed = game.WithRomTitle(title.ToUpperInvariant());
             if (!ActiveMbc5Layout.TrySet(index + 1, renamed, out var error))
@@ -518,6 +532,8 @@ internal sealed partial class Form1
         }
         else
         {
+            if ((uint)index >= (uint)workspaceRows.Count)
+                throw new InvalidOperationException(T("client", "desk_select_game_first", "Select a game first."));
             var row = workspaceRows[index];
             if (title != GetWorkspaceRowDisplayTitle(row))
             {
@@ -616,8 +632,102 @@ internal sealed partial class Form1
     }
 
     internal bool CanReorder =>
-        !IsMtpSession && !IsFixed && !IsSingle && !IsRtc && !IsOfficialGba && !IsOfficialGbc &&
+        !IsFlashGbxSession && !IsMtpSession && !IsFixed && !IsSingle && !IsRtc && !IsOfficialGba && !IsOfficialGbc &&
         Profile != BurnProfileMode.Vfhram;
+
+    internal bool CanSortGames => CanReorder && GameCount > 1;
+
+    internal string GetGameSortTitle(int index)
+    {
+        if (IsMix)
+            return index >= 0 && index < mixGames.Count ? mixGames[index].Name : string.Empty;
+        return index >= 0 && index < workspaceRows.Count
+            ? GetWorkspaceRowDisplayTitle(workspaceRows[index])
+            : string.Empty;
+    }
+
+    internal bool IsGamesSortedByTitle(bool ascending)
+    {
+        int count = GameCount;
+        if (count <= 1) return false;
+        bool hasDistinctPair = false;
+        for (int i = 0; i < count - 1; i++)
+        {
+            int cmp = GameTitleNaturalComparer.Compare(GetGameSortTitle(i), GetGameSortTitle(i + 1), descending: !ascending);
+            if (cmp > 0) return false;
+            if (cmp < 0) hasDistinctPair = true;
+        }
+        return hasDistinctPair;
+    }
+
+    internal GameSortResult SortGamesByTitle(bool? ascending = null, int selectedIndex = -1)
+    {
+        int count = GameCount;
+        int preservedSelection = selectedIndex >= 0 && selectedIndex < count ? selectedIndex : -1;
+        if (!CanSortGames)
+            return new GameSortResult(ascending ?? true, false, preservedSelection);
+
+        bool targetAscending = ascending ?? !IsGamesSortedByTitle(ascending: true);
+        var comparer = targetAscending ? GameTitleNaturalComparer.Ascending : GameTitleNaturalComparer.Descending;
+        int[] orderedIndices = Enumerable.Range(0, count)
+            .OrderBy(i => GetGameSortTitle(i), comparer)
+            .ToArray();
+
+        bool moved = false;
+        for (int i = 0; i < count; i++)
+        {
+            if (orderedIndices[i] != i)
+            {
+                moved = true;
+                break;
+            }
+        }
+
+        int newSelected = preservedSelection >= 0 ? Array.IndexOf(orderedIndices, preservedSelection) : -1;
+        if (!moved)
+        {
+            AppendLog(T("client",
+                targetAscending ? "log_sorted_already_az" : "log_sorted_already_za",
+                targetAscending
+                    ? "Game list is already in title order (A → Z)."
+                    : "Game list is already in reverse title order (Z → A)."));
+            return new GameSortResult(targetAscending, false, newSelected);
+        }
+
+        bool movedWaterLinkSaveRow = !IsMix &&
+            UsesWaterLinkTargetMode(Profile) &&
+            currentScanResult is not null &&
+            orderedIndices.Where((oldIdx, newIdx) =>
+                oldIdx != newIdx &&
+                workspaceRows[oldIdx] is { PendingItem: null, CartEntry: { EntrySlot: >= 0 } wlEntry } &&
+                currentScanResult.WaterLinkSaveDataByEntrySlot.GetValueOrDefault(wlEntry.EntrySlot)).Any();
+
+        if (IsMix)
+        {
+            var sorted = orderedIndices.Select(i => mixGames[i]).ToArray();
+            mixGames.Clear();
+            mixGames.AddRange(sorted);
+        }
+        else
+        {
+            var sorted = orderedIndices.Select(i => workspaceRows[i]).ToArray();
+            workspaceRows.Clear();
+            workspaceRows.AddRange(sorted);
+        }
+
+        RecalculateChangedState();
+        AppendLog(Tf("client",
+            targetAscending ? "log_sorted_az" : "log_sorted_za",
+            targetAscending ? "Sorted {0} games by title (A → Z)." : "Sorted {0} games by title (Z → A).",
+            count));
+        if (movedWaterLinkSaveRow)
+        {
+            AppendLog(T("client", "log_sorted_wl_save_note",
+                "Note: WaterLink SPI saves are bound to list slot numbers; back up existing saves before burning if reordered."));
+        }
+
+        return new GameSortResult(targetAscending, true, newSelected);
+    }
 
     internal bool MoveTo(int fromIndex, int targetIndex)
     {
@@ -712,9 +822,16 @@ internal sealed partial class Form1
     {
         if (IsFixed)
         {
+            if (index < -1 || index + 1 >= ActiveMbc5Layout.NumberOfSlots)
+                throw new InvalidOperationException(T("client", "desk_select_remove", "Select an item to remove."));
             if (!ActiveMbc5Layout.TrySet(index + 1, null, out var error)) throw new InvalidDataException(Mbc5ErrorMessage(error));
         }
-        else if (IsMix) mixGames.RemoveAt(index);
+        else if (IsMix)
+        {
+            if ((uint)index >= (uint)mixGames.Count)
+                throw new InvalidOperationException(T("client", "desk_select_remove", "Select an item to remove."));
+            mixGames.RemoveAt(index);
+        }
         else if (index < 0)
         {
             if (IsSuperChisSession)
@@ -769,6 +886,8 @@ internal sealed partial class Form1
         }
         else
         {
+            if ((uint)index >= (uint)workspaceRows.Count)
+                throw new InvalidOperationException(T("client", "desk_select_remove", "Select an item to remove."));
             if (IsGbaConversionDraft() && workspaceRows[index].CartEntry is not null && workspaceRows[index].PendingItem is null)
                 gbaIncludeCartGameInDraft = false;
             if (workspaceRows[index].CartEntry is { } entry && !IsGb)
@@ -922,6 +1041,7 @@ internal sealed partial class Form1
 
     internal WorkspaceCapacitySummary GetCapacitySummary()
     {
+        if (IsFlashGbxSession) return BuildFlashGbxCapacitySummary();
         if (IsSuperChisSession) return BuildSuperChisCapacitySummary();
         if (IsMtpSession)
         {

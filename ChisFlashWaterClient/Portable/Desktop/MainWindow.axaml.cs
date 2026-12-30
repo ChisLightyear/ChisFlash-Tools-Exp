@@ -63,11 +63,31 @@ public sealed partial class MainWindow : Window
             selectedHapticBankParsed.Sha256, selectedHapticBankParsed.Capacity, selectedHapticBankParsed.FileCrcs.Count);
     }
     private bool syncHapticOnBurn;
+    private bool ch347DriverPromptedThisSession;
+    private bool ch347JtagHintLoggedThisSession;
     private FooterCompletionNotice? pendingCompletionNotice;
     private FooterCompletionNotice? activeCompletionNotice;
     internal bool SuppressSystemNotifications { get; set; }
     private GameRow? Selected => Games.SelectedItem as GameRow;
     internal Form1 Session => session;
+
+    private async Task OpenFlashGbxLibraryAsync()
+    {
+        if (busy) return;
+        var dlg = new FlashGbxLibraryDialog(session, this, startWithMatchedFilter: session.LastFlashGbxMatches.Count > 1);
+        await dlg.ShowDialog(this);
+        if (dlg.ExitedMode)
+        {
+            session.ExitFlashGbxMode();
+            Render();
+            return;
+        }
+        if (dlg.AppliedConfig is { } cfg)
+        {
+            session.ApplyFlashGbxConfig(cfg);
+            Render();
+        }
+    }
 
     private async Task OpenEmulatorPreviewAsync(bool preferSelectedGame)
     {
@@ -93,6 +113,8 @@ public sealed partial class MainWindow : Window
         {
             Confirm = ConfirmFromWorker,
             ConfirmRtcSync = ConfirmRtcSyncFromWorker,
+            ConfirmRomHeaderRepair = ConfirmRomHeaderRepairFromWorker,
+            ConfirmRomHeaderRepairBatch = ConfirmRomHeaderRepairBatchFromWorker,
             Log = message => Dispatcher.UIThread.Post(() => AddLog(message)),
             ProgressLog = (key, message) => Dispatcher.UIThread.Post(() => AddProgressLog(key, message)),
             Progress = value => Dispatcher.UIThread.Post(() => ShowProgress(value)),
@@ -154,6 +176,36 @@ public sealed partial class MainWindow : Window
     private void WireCommands()
     {
         Refresh.Click += async (_, _) => await Run(() => RefreshDevices(true));
+        FlashGbxButton.Click += async (_, _) => await OpenFlashGbxLibraryAsync();
+        FlashGbxSwitchButton.Click += async (_, _) => await OpenFlashGbxLibraryAsync();
+        FlashGbxSaveBox.SelectionChanged += (_, _) =>
+        {
+            if (updating || session.ActiveFlashGbxConfig is not { } fgCfg) return;
+            var choices = FlashGbxConfig.GetSaveChoices(fgCfg.Platform);
+            if (FlashGbxSaveBox.SelectedIndex >= 0 && FlashGbxSaveBox.SelectedIndex < choices.Count)
+            {
+                session.FlashGbxSaveMode = choices[FlashGbxSaveBox.SelectedIndex];
+                Render();
+            }
+        };
+        FlashGbxVerifyCheck.Click += (_, _) =>
+        {
+            if (updating) return;
+            session.FlashGbxVerifyAfterWrite = FlashGbxVerifyCheck.IsChecked == true;
+            Render();
+        };
+        FlashGbxChipEraseCheck.Click += (_, _) =>
+        {
+            if (updating) return;
+            session.FlashGbxPreferChipErase = FlashGbxChipEraseCheck.IsChecked == true;
+            Render();
+        };
+        FlashGbxEraseChipButton.Click += async (_, _) => await Run(async () =>
+        {
+            if (!await Confirm(TClient("fgbx_confirm_chip_erase", "Erase the entire flash chip using the active FlashGBX config? This cannot be undone."), destructive: true))
+                return;
+            await Task.Run(() => session.EraseFlashGbxChip(operation!.Token));
+        }, true);
         Analyze.Click += async (_, _) => await Run(Scan);
         Add.Click += async (_, _) => await Run(() => AddGames(false));
         ConfigButton.Click += async (_, _) => await Run(OpenCartridgeConfig);
@@ -174,6 +226,13 @@ public sealed partial class MainWindow : Window
         };
         Up.Click += async (_, _) => await Shift(-1);
         Down.Click += async (_, _) => await Shift(1);
+        SortButton.Click += async (_, _) => await SortWorkspaceByTitle(null);
+        ColTitle.PointerPressed += async (_, e) =>
+        {
+            if (busy || !session.CanSortGames || !e.GetCurrentPoint(ColTitle).Properties.IsLeftButtonPressed) return;
+            e.Handled = true;
+            await SortWorkspaceByTitle(null);
+        };
         BurnButton.Click += async (_, _) =>
         {
             if (!busy) await Run(ProgramCard, true);
@@ -467,6 +526,26 @@ public sealed partial class MainWindow : Window
             }
             string[] paths = GbaMultiMenuBuilder.Services.RomArchiveImportService.SortPathsNaturally(
                 e.DataTransfer.TryGetFiles()?.Select(f => f.TryGetLocalPath()).OfType<string>() ?? []);
+            if (paths.Length > 0 && paths.All(p => p.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)))
+            {
+                await Run(async () =>
+                {
+                    FlashGbxConfig? lastCfg = null;
+                    foreach (string txt in paths)
+                    {
+                        string raw = await File.ReadAllTextAsync(txt);
+                        lastCfg = FlashGbxConfigCatalog.ImportConfigText(Path.GetFileName(txt), raw);
+                    }
+                    if (lastCfg is not null)
+                        session.ApplyFlashGbxConfig(lastCfg);
+                });
+                return;
+            }
+            if (paths.Length > 0 && session.IsFlashGbxSession)
+            {
+                await Run(() => Task.Run(() => session.StageFlashGbxRom(paths[0])));
+                return;
+            }
             if (paths.Length > 0)
             {
                 await Run(async () =>
@@ -870,7 +949,9 @@ public sealed partial class MainWindow : Window
     private async Task<bool> DiscardChanges() => !session.Changed ||
         await Confirm(TClient("desk_discard_changes", "Discard pending workspace changes and switch?"));
 
-    private async Task RefreshDevices(bool active)
+    private Task RefreshDevices(bool active) => RefreshDevicesCore(active, allowDriverPrompt: true);
+
+    private async Task RefreshDevicesCore(bool active, bool allowDriverPrompt)
     {
         var choices = await Task.Run(() => session.Discover(active));
         var offline = new DeviceChoice("", "", null, TClient("desk_offline", "Offline"));
@@ -893,6 +974,145 @@ public sealed partial class MainWindow : Window
         AddLog(choices.Any(c => c.Module?.Protocol == ProgrammerProtocol.Mtp || Ch347DeviceDiscovery.IsCh347Port(c.Port))
             ? MtpCartridgeSession.Text("mtp_found", choices.Count)
             : TfClient("desk_found_ports", "Found {0} serial ports.", choices.Count));
+
+        if (allowDriverPrompt &&
+            !SuppressSystemNotifications &&
+            Ch347DriverService.IsSupportedPlatform &&
+            !choices.Any(c => Ch347DeviceDiscovery.IsCh347Port(c.Port)))
+        {
+            await PromptInstallCh347DriverIfNeededAsync(active);
+        }
+    }
+
+    private async Task PromptInstallCh347DriverIfNeededAsync(bool userTriggered)
+    {
+        var inspection = await Task.Run(() => Ch347DriverService.Inspect(hasEnumeratedCh347: false));
+        if (inspection.Status == Ch347DriverStatus.JtagModeOnly)
+        {
+            if (!ch347JtagHintLoggedThisSession || userTriggered)
+            {
+                ch347JtagHintLoggedThisSession = true;
+                AddLog(TClient("ch347_drv_jtag_hint",
+                    "Detected CH347 in JTAG mode (Mode 3, PID 55DD), which does not support SPI. Switch the board to Vendor SPI mode (Mode 1) and refresh."));
+            }
+            return;
+        }
+
+        if (inspection.Status != Ch347DriverStatus.DriverMissing)
+            return;
+
+        AddLog($"CH347 driver missing for {inspection.MatchedDeviceId ?? "VID_1A86"} (code={inspection.ErrorCode?.ToString() ?? "n/a"}).");
+        if (ch347DriverPromptedThisSession)
+            return;
+
+        ch347DriverPromptedThisSession = true;
+        int choice = await Ask(
+            TClient("ch347_drv_prompt_title", "CH347 (Bacon) Driver Not Installed"),
+            TClient("ch347_drv_prompt_msg",
+                "Detected CH347 USB hardware (Bacon programmer), but the WCH CH347 / CH341PAR kernel driver is not installed on Windows.\n\nInstall the bundled WHQL-signed driver now? Windows will ask for administrator permission (UAC)."),
+            false,
+            TClient("ch347_drv_install_btn", "Install Driver"),
+            TClient("desk_cancel", "Cancel"));
+        if (choice == 1)
+        {
+            // 当前已在 Run(...) 内（busy == true），直接执行核心流程以避免嵌套。
+            await InstallCh347DriverCoreAsync(requireConfirmation: false);
+        }
+    }
+
+    private async Task InstallCh347DriverCoreAsync(bool requireConfirmation)
+    {
+        var check = Ch347DriverService.ValidateBundledDriverFiles();
+        if (!check.IsValid)
+        {
+            string missingMsg = TfClient("ch347_drv_missing_files",
+                "Bundled CH347 driver files are incomplete (missing: {0}). Extract the complete Windows x64 release archive and try again.",
+                string.Join(", ", check.MissingFiles));
+            Status.Text = missingMsg;
+            AddLog(missingMsg);
+            await Ask(TClient("ch347_drv_prompt_title", "CH347 (Bacon) Driver Not Installed"),
+                missingMsg, false, TClient("desk_ok", "OK"));
+            return;
+        }
+
+        if (requireConfirmation)
+        {
+            int confirm = await Ask(
+                TClient("ch347_drv_menu_item", "Install CH347 (Bacon) Driver…"),
+                TClient("ch347_drv_manual_confirm",
+                    "This will install the bundled WHQL-signed WCH CH347 / CH341PAR driver via Windows pnputil for Bacon programmers.\n\nWindows will ask for administrator permission (UAC). Continue?"),
+                false,
+                TClient("ch347_drv_install_btn", "Install Driver"),
+                TClient("desk_cancel", "Cancel"));
+            if (confirm != 1) return;
+        }
+
+        Status.Text = TClient("ch347_drv_installing", "Installing WCH CH347 (Bacon) driver…");
+        var result = await Task.Run(() =>
+            Ch347DriverService.InstallBundledDriver(msg => Dispatcher.UIThread.Post(() => AddLog(msg))));
+
+        string doneTitle = TClient("ch347_drv_done_title", "CH347 Driver Installed");
+        switch (result.Outcome)
+        {
+            case Ch347DriverInstallOutcome.Canceled:
+            {
+                string canceled = TClient("ch347_drv_canceled",
+                    "CH347 driver installation was canceled (administrator permission was not granted).");
+                Status.Text = canceled;
+                AddLog(canceled);
+                break;
+            }
+            case Ch347DriverInstallOutcome.Installed:
+            {
+                await Task.Delay(800);
+                await RefreshDevicesCore(active: true, allowDriverPrompt: false);
+                int ch347Count = Ports.Items.OfType<DeviceChoice>().Count(c => Ch347DeviceDiscovery.IsCh347Port(c.Port));
+                string msg = ch347Count > 0
+                    ? TfClient("ch347_drv_done_detected",
+                        "WCH CH347 driver installed and {0} Bacon / CH347 device(s) detected. Ready to use.", ch347Count)
+                    : TClient("ch347_drv_done_replug",
+                        "WCH CH347 driver has been installed into the Windows Driver Store. If Bacon does not appear yet, replug the USB cable and click Refresh.");
+                Status.Text = msg;
+                AddLog(msg);
+                await Ask(doneTitle, msg, false, TClient("desk_ok", "OK"));
+                break;
+            }
+            case Ch347DriverInstallOutcome.PreInstalledOrUpToDate:
+            {
+                await Task.Delay(500);
+                await RefreshDevicesCore(active: true, allowDriverPrompt: false);
+                int ch347Count = Ports.Items.OfType<DeviceChoice>().Count(c => Ch347DeviceDiscovery.IsCh347Port(c.Port));
+                string msg = ch347Count > 0
+                    ? TfClient("ch347_drv_done_detected",
+                        "WCH CH347 driver installed and {0} Bacon / CH347 device(s) detected. Ready to use.", ch347Count)
+                    : TClient("ch347_drv_done_preinstalled",
+                        "WCH CH347 driver is registered in the Windows Driver Store (or already up to date). Connect your Bacon programmer and click Refresh.");
+                Status.Text = msg;
+                AddLog(msg);
+                await Ask(doneTitle, msg, false, TClient("desk_ok", "OK"));
+                break;
+            }
+            case Ch347DriverInstallOutcome.RebootRequired:
+            {
+                string msg = TClient("ch347_drv_done_reboot",
+                    "WCH CH347 driver installed successfully, and Windows requested a restart to complete setup. Reopen the client after restarting.");
+                Status.Text = msg;
+                AddLog(msg);
+                await Ask(doneTitle, msg, false, TClient("desk_ok", "OK"));
+                break;
+            }
+            default:
+            {
+                string msg = TfClient("ch347_drv_failed",
+                    "CH347 driver installation failed (exit code {0}). You can also manually install Drivers\\CH347\\CH341WDM.INF.\n\nDetails: {1}",
+                    result.ExitCode, result.ErrorMessage ?? "");
+                Status.Text = msg;
+                AddLog(msg);
+                await Ask(TClient("ch347_drv_prompt_title", "CH347 (Bacon) Driver Not Installed"),
+                    msg, false, TClient("desk_ok", "OK"));
+                break;
+            }
+        }
     }
 
     private async Task ChangeDevice(ProgrammerModule? manual)

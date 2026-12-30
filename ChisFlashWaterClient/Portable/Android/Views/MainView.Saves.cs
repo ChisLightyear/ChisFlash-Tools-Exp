@@ -36,6 +36,14 @@ public sealed partial class MainView
     private void UpdateSaveActionButtons()
     {
         if (busy) return;
+        if (session.IsFlashGbxSession)
+        {
+            bool enabled = session.FlashGbxSaveMode != FlashGbxSaveOverride.None;
+            BtnExportSave.IsEnabled = enabled;
+            BtnImportSave.IsEnabled = enabled;
+            BtnClearSave.IsEnabled = enabled;
+            return;
+        }
         if (session.IsMix)
         {
             BtnExportSave.IsEnabled = true;
@@ -76,6 +84,9 @@ public sealed partial class MainView
 
     private GameRow RequireSaveTargetRow(bool forExport = false)
     {
+        if (session.IsFlashGbxSession)
+            return new GameRow(-1, "", session.ActiveFlashGbxConfig?.IsDmg == true ? "GB/GBC" : "GBA",
+                session.ActiveFlashGbxConfig?.PrimaryName ?? "FlashGBX", "", 0, "", "", "", true);
         if (session.IsMix) return new GameRow(-1, "", "MIX", "MIX_ALL", "", 0, "", "", "", true);
         if (SaveGamePicker.SelectedIndex < 0 || SaveGamePicker.SelectedIndex >= saveTargetRows.Count)
             throw new InvalidOperationException(TM("save_need_game", "Analyze the cartridge and select an installed game first."));
@@ -125,7 +136,8 @@ public sealed partial class MainView
 
     private async Task<int?> ResolveExportSaveLengthAsync(int index)
     {
-        bool installed = index >= 0 && session.Rows().Any(r => r.Index == index && r.Installed);
+        bool installed = session.IsFlashGbxSession ||
+            (index >= 0 && session.Rows().Any(r => r.Index == index && r.Installed));
         if (!installed) return null;
 
         var choices = session.GetExportSaveLengthChoices(index);

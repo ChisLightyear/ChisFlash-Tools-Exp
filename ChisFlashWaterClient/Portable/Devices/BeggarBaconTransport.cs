@@ -53,6 +53,8 @@ internal sealed class BeggarBaconTransport(
     public bool SupportsGbcMbc6FlashWrite => true;
     public bool SupportsCameraLiveView => false;
     public bool SupportsWaterLinkCommands => false;
+    public bool SupportsFlashGbxProtocol => true;
+    public bool SupportsFlashGbxAudioWritePin => false;
     public bool FramUsesRam => true;
     public bool DefersCartPowerOn => true;
 
@@ -869,4 +871,44 @@ internal sealed class BeggarBaconTransport(
     public void WriteGbcMbc7Eeprom(uint address, byte[] data) => Saves.WriteGbcMbc7Eeprom(address, data);
     public void BeginGbcMbc6FlashWrite() { }
     public void WriteGbcMbc6FlashBlock(uint address, byte[] data) => Saves.WriteGbcMbc6FlashBlock(address, data);
+
+    public void ConfigureFlashGbxBus(bool isDmg, double voltageVolts, string writePin)
+    {
+        FlashGbxBusPrimitives.ValidateWritePin(writePin, FlashGbxWritePinSupport.WrOnly, Programmer?.DisplayName(null) ?? "Beggar Bacon");
+        EnsurePowerMode(voltageVolts >= 4.0 ? PowerState.V50 : PowerState.V33);
+    }
+
+    public void WriteFlashGbxBusCommands(bool isDmg, ReadOnlySpan<(uint Address, ushort Value)> commands, bool useFlashChannel) =>
+        FlashGbxBusPrimitives.WriteStandardBusCommands(this, isDmg, commands);
+
+    public bool TryProgramFlashGbxChunk(
+        bool isDmg,
+        FlashGbxConfig config,
+        uint startAddress,
+        byte[] data,
+        int bufferSize,
+        bool useBufferWrite,
+        CancellationToken cancellationToken)
+    {
+        // 标准 AMD 0xAAA/0x555 序列直接走 Bacon 高速单帧路径；Intel/Sharp/非标序列交回通用执行器。
+        var profile = FlashGbxProgrammerProfile.BeggarBacon;
+        return FlashGbxBusPrimitives.TryProgramStandardAmdChunked(
+            this,
+            isDmg,
+            config,
+            startAddress,
+            data,
+            bufferSize,
+            useBufferWrite,
+            profile.MaxProgramChunkBytes,
+            isDmg ? profile.MaxDmgFastBufferBytes : profile.MaxGbaFastBufferBytes,
+            cancellationToken);
+    }
+
+    public void PowerCycleFlashGbxCart(bool isDmg, double voltageVolts)
+    {
+        EnsurePowerMode(PowerState.Off);
+        delayAction(150);
+        EnsurePowerMode(voltageVolts >= 4.0 ? PowerState.V50 : PowerState.V33);
+    }
 }

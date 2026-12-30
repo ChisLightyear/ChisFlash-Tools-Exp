@@ -13,6 +13,15 @@ internal sealed record DeviceChoice(string Port, string Id, ProgrammerModule? Mo
 
 internal sealed record TransferProgress(string Stage, double? Percent, long Bytes, TimeSpan Elapsed, double? BytesPerSecond = null, long OperationId = 0);
 
+internal enum RomHeaderRepairChoice
+{
+    RepairOnce,
+    KeepOnce,
+    RepairAllInBatch,
+    KeepAllInBatch,
+    SkipOnce,
+}
+
 // 与原客户端共用事务成员。所有控件选择在进入工作线程前写入会话，设备代码只读取会话数据。
 internal sealed partial class Form1 : IDisposable
 {
@@ -29,6 +38,8 @@ internal sealed partial class Form1 : IDisposable
     internal Action<TransferProgress> Progress { get; init; } = _ => { };
     internal required Func<string, bool> Confirm { get; init; }
     internal Func<string, bool?>? ConfirmRtcSync { get; init; }
+    internal Func<string, bool?>? ConfirmRomHeaderRepair { get; init; }
+    internal Func<string, bool, RomHeaderRepairChoice>? ConfirmRomHeaderRepairBatch { get; init; }
     internal WaterCartScanResult? Scan => currentScanResult;
     internal BurnProfileMode Profile { get; private set; } = BurnProfileMode.BeggarFram;
     internal bool IsMtpSession => Module?.Protocol == ProgrammerProtocol.Mtp ||
@@ -39,10 +50,10 @@ internal sealed partial class Form1 : IDisposable
     internal bool IsMix => Profile == BurnProfileMode.FcMbcx;
     internal bool IsFixed => IsMbc5FixedSlotMode();
     internal bool IsRtc => IsGbcRawImageMode();
-    internal bool IsSingle => IsGb
+    internal bool IsSingle => IsFlashGbxSession || (IsGb
         ? CartridgeModuleResolver.ResolveByLegacyMode(Profile.ToString())?.Nor.IsSingleGame == true
-        : IsGbaSingleProfileSelected();
-    internal bool CanHaveMenu => !IsSingle && !IsMix && Profile is not (BurnProfileMode.GbcUnselected or BurnProfileMode.Vfhram);
+        : IsGbaSingleProfileSelected());
+    internal bool CanHaveMenu => !IsFlashGbxSession && !IsSingle && !IsMix && Profile is not (BurnProfileMode.GbcUnselected or BurnProfileMode.Vfhram);
     internal string ProfileName(BurnProfileMode mode) => GetBurnProfileModeDisplayName(mode);
 
     private SerialPortEntry? GetSelectedSerialPort() => port;
@@ -145,7 +156,9 @@ internal sealed partial class Form1 : IDisposable
 
     internal bool IsOfficialGba => !IsGb && IsOfficialCartridgeSession;
     internal bool IsOfficialGbc => IsGb && IsOfficialCartridgeSession;
-    internal bool HasCartResponse => currentScanResult is { IsMtpMode: true } or { HasNorId: true } or { IsOfficialMaskRomDetected: true };
+    internal bool HasCartResponse => IsFlashGbxSession
+        ? currentScanResult is { HasNorId: true } or { IsOfficialMaskRomDetected: true } || lastFlashGbxObservedId is { Length: > 0 }
+        : currentScanResult is { IsMtpMode: true } or { HasNorId: true } or { IsOfficialMaskRomDetected: true };
     internal bool OfficialEeprom => IsOfficialGba && GetActiveSaveIo()?.UsesEepromProtocol == true;
     internal bool OfficialMbc7 => IsOfficialGbc && Profile == BurnProfileMode.OfficialGbcMbc7;
     internal bool IsPocketCamera => IsGb && Profile == BurnProfileMode.OfficialGbcCamera;
@@ -436,6 +449,11 @@ internal sealed partial class Form1 : IDisposable
             var fallback = GbaCartridgeProfiles.Find(Profile)?.Nor.IsReadOnly == true
                 ? GetDefaultBurnProfileMode(kind) : Profile;
             Profile = GetUnknownBeggarGbaDefaultProfile(result, kind) ?? GetDetectedBurnProfileMode(result, kind, fallback);
+        }
+        if (!preserveProfile && !superChisDetected && !chdrDetected && !officialDetected &&
+            !result.IsVfhram && !result.IsBeggarMaxGbcMode && !result.IsChm1 && !result.IsChipRecognized)
+        {
+            TryAutoMatchFlashGbxFallback(IsGb);
         }
         if (officialDetected && Enum.TryParse<BurnProfileMode>(result.DetectedOfficialLegacyMode, out var detected))
             AppendLog(Tf("client", "official_cart_auto_detected", "Detected official cartridge: {0}", ProfileName(detected)));

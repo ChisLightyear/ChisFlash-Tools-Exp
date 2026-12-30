@@ -14,6 +14,7 @@ internal sealed class GbLinkProgrammer() : ProgrammerModule(
 
     internal override ProgrammerCapabilities DescribeCapabilities(ProgrammerRuntimeInfo? runtime = null) =>
         base.DescribeCapabilities(runtime) with { SupportsGbLinkNative = true };
+    internal override FlashGbxProgrammerProfile FlashGbxProfile => FlashGbxProgrammerProfile.GbLink;
 
     internal override string DisplayName(string? pnpDeviceId) => "GB-Link";
 

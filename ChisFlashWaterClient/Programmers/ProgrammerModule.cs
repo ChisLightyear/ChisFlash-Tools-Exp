@@ -41,6 +41,10 @@ internal abstract class ProgrammerModule(
     internal UsbProgrammerId? UsbProductIdentity { get; } = usbProductIdentity;
     internal ProgrammerProtocol Protocol { get; } = protocol;
     internal virtual bool UsesGenericGbaProfileFallback => true;
+    internal virtual FlashGbxProgrammerProfile FlashGbxProfile =>
+        Protocol == ProgrammerProtocol.Gbx
+            ? FlashGbxProgrammerProfile.LkNative
+            : FlashGbxProgrammerProfile.Unsupported;
 
     internal virtual ProgrammerCapabilities DescribeCapabilities(ProgrammerRuntimeInfo? runtime = null) =>
         ProgrammerCapabilities.Unknown with

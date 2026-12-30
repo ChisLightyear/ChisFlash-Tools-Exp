@@ -71,6 +71,75 @@ public sealed partial class MainWindow
         }).GetAwaiter().GetResult();
     }
 
+    private bool? ConfirmRomHeaderRepairFromWorker(string message) =>
+        ConfirmRomHeaderRepairBatchFromWorker(message, isMultiFileBatch: false) switch
+        {
+            RomHeaderRepairChoice.RepairOnce or RomHeaderRepairChoice.RepairAllInBatch => true,
+            RomHeaderRepairChoice.KeepOnce or RomHeaderRepairChoice.KeepAllInBatch => false,
+            _ => null,
+        };
+
+    private RomHeaderRepairChoice ConfirmRomHeaderRepairBatchFromWorker(string message, bool isMultiFileBatch)
+    {
+        if (SuppressSystemNotifications || Dispatcher.UIThread.CheckAccess())
+            return RomHeaderRepairChoice.KeepOnce;
+        return Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            var panel = new StackPanel { Spacing = 18 };
+            var dialog = Dialog(TClient("rom_hdr_prompt_title", "ROM Header / Size Warning"), panel, 520);
+            panel.Children.Add(Paragraph(message));
+            CheckBox? applyBatchBox = null;
+            if (isMultiFileBatch)
+            {
+                applyBatchBox = new CheckBox
+                {
+                    Content = TClient("rom_hdr_apply_batch", "Apply the same choice (repair all / import all as-is) to remaining warnings in this batch"),
+                    IsChecked = true,
+                };
+                panel.Children.Add(applyBatchBox);
+            }
+
+            var buttons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Spacing = 9,
+            };
+            var btnRepair = new Button
+            {
+                Content = TClient("rom_hdr_btn_repair", "Repair Header & Import"),
+                Classes = { "primary" },
+            };
+            var btnKeep = new Button
+            {
+                Content = TClient("rom_hdr_btn_keep", "Import As-Is"),
+            };
+            var btnCancel = new Button
+            {
+                Content = isMultiFileBatch
+                    ? TClient("rom_hdr_btn_skip", "Skip This File")
+                    : TClient("desk_cancel", "Cancel"),
+                IsCancel = true,
+            };
+            btnRepair.Click += (_, _) => dialog.Close(1);
+            btnKeep.Click += (_, _) => dialog.Close(2);
+            btnCancel.Click += (_, _) => dialog.Close(3);
+            buttons.Children.Add(btnRepair);
+            buttons.Children.Add(btnKeep);
+            buttons.Children.Add(btnCancel);
+            panel.Children.Add(buttons);
+
+            int result = await dialog.ShowDialog<int>(this);
+            bool applyAll = applyBatchBox?.IsChecked == true;
+            return result switch
+            {
+                1 => applyAll ? RomHeaderRepairChoice.RepairAllInBatch : RomHeaderRepairChoice.RepairOnce,
+                2 => applyAll ? RomHeaderRepairChoice.KeepAllInBatch : RomHeaderRepairChoice.KeepOnce,
+                _ => RomHeaderRepairChoice.SkipOnce,
+            };
+        }).GetAwaiter().GetResult();
+    }
+
     private async Task<int> Choose(string title, IReadOnlyList<string> choices, int selected = 0)
     {
         if (choices.Count == 0) throw new InvalidOperationException(TClient("desk_no_choices", "No choices available."));

@@ -13,6 +13,14 @@ public sealed partial class MainWindow
 
     private async Task AddGames(bool replace)
     {
+        if (session.IsFlashGbxSession && session.ActiveFlashGbxConfig is { } fgCfg)
+        {
+            string[] fgbxExt = fgCfg.IsDmg ? ["gb", "gbc", "bin"] : ["gba", "agb", "bin"];
+            var fgbxPicked = await Pick(TClient("desk_add_rom_title", "Add ROM"), false, fgbxExt);
+            if (fgbxPicked.Length > 0)
+                await Task.Run(() => session.StageFlashGbxRom(fgbxPicked[0]));
+            return;
+        }
         int? index = replace && Selected?.Empty != true ? SelectedGame().Index : null;
         if (replace && session.IsFixed) index = SelectedGame(true).Index;
         string[] extensions = session.IsMix ? ["nes", "md", "gen", "smd", "sfc", "smc", "bin", "zip"] :
@@ -121,6 +129,11 @@ public sealed partial class MainWindow
 
     private Task RemoveSelected()
     {
+        if (session.IsFlashGbxSession)
+        {
+            session.ClearFlashGbxDraft();
+            return Task.CompletedTask;
+        }
         if (Selected is not { Empty: false } row) throw new InvalidOperationException(TClient("desk_select_remove", "Select an item to remove."));
         session.Remove(row.Index);
         return Task.CompletedTask;
@@ -166,6 +179,11 @@ public sealed partial class MainWindow
 
     private async Task ClearWorkspace()
     {
+        if (session.IsFlashGbxSession)
+        {
+            session.ClearFlashGbxDraft();
+            return;
+        }
         if (session.RequiresClearWorkspaceConfirm(out _, out string msg) && !await Confirm(msg, true))
             return;
         session.Clear();
@@ -183,6 +201,20 @@ public sealed partial class MainWindow
         int index = SelectedGame().Index;
         await Run(() => { session.Move(index, direction); return Task.CompletedTask; });
         Games.SelectedItem = Games.Items.OfType<GameRow>().FirstOrDefault(r => r.Index == index + direction);
+    }
+
+    private async Task SortWorkspaceByTitle(bool? ascending)
+    {
+        int selectedIdx = Selected is { Index: >= 0, Empty: false } row ? row.Index : -1;
+        int nextSelected = selectedIdx;
+        await Run(() =>
+        {
+            var res = session.SortGamesByTitle(ascending, selectedIdx);
+            nextSelected = res.NewSelectedIndex;
+            return Task.CompletedTask;
+        });
+        if (nextSelected >= 0)
+            Games.SelectedItem = Games.Items.OfType<GameRow>().FirstOrDefault(r => r.Index == nextSelected);
     }
 
     private async Task ExportGame()
@@ -218,6 +250,23 @@ public sealed partial class MainWindow
 
     private async Task ExportSave()
     {
+        if (session.IsFlashGbxSession)
+        {
+            var fgChoices = session.GetExportSaveLengthChoices(-1);
+            int? fgLen = null;
+            if (fgChoices.Count > 0)
+            {
+                int fgChoice = await Choose(TClient("desk_choose_save_size", "Choose save size"),
+                    fgChoices.Select(c => c.Label).ToList());
+                fgLen = fgChoices[fgChoice].Bytes;
+            }
+            string defaultName = session.ActiveFlashGbxConfig?.PrimaryName ?? "FlashGBX";
+            string fgPath = await Destination(TClient("desk_export_save", "Export save"), defaultName, "sav");
+            var fgToken = operation!.Token;
+            await Task.Run(() => Form1.SaveFile(fgPath, session.ExportSave(-1, fgLen, fgToken)));
+            AddLog(fgPath);
+            return;
+        }
         if (session.IsSuperChisSession)
         {
             var scChoices = session.GetExportSaveLengthChoices(-1);
@@ -254,7 +303,7 @@ public sealed partial class MainWindow
 
     private async Task ImportSave()
     {
-        int index = session.IsMix || session.IsSuperChisSession ? -1 : SelectedGame().Index;
+        int index = session.IsMix || session.IsSuperChisSession || session.IsFlashGbxSession ? -1 : SelectedGame().Index;
         string file = (await Pick(TClient("desk_import_save_title", "Import save"), false, session.IsMix ? "json" : "sav"))[0];
         var token = operation!.Token;
         await Task.Run(() => session.ImportSave(index, file, token));

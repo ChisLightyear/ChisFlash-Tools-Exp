@@ -70,6 +70,7 @@ public sealed class FcWorkspaceControl : UserControl
         AddButton("remove","Remove",(_,_)=>RemoveSelected());
         AddButton("clear","Clear",(_,_)=>ClearGames());
         AddButton("up","Up",(_,_)=>MoveRow(-1));AddButton("down","Down",(_,_)=>MoveRow(1));
+        AddButton("sort_title","Sort A-Z",(_,_)=>SortRowsByTitle());
         AddButton("title_preview","12px title preview",(_,_)=>PreviewTitle());
         if(backendFactory is not null)AddButton("rebuild_menu","重建菜单",async(_,_)=>await RebuildCardConfigurationAsync());
         AddButton("rebuild_config","检查 / 重建 NES 配置",(_,_)=>RebuildConfigurations());
@@ -216,6 +217,29 @@ public sealed class FcWorkspaceControl : UserControl
     {
         if(grid.CurrentRow?.DataBoundItem is not FcGame item)return;int from=games.IndexOf(item),to=from+delta;if(to<0||to>=games.Count)return;
         games.RemoveAt(from);games.Insert(to,item);grid.ClearSelection();grid.Rows[to].Selected=true;grid.CurrentCell=grid.Rows[to].Cells[1];RefreshSummary();
+    }
+    public void SortRowsByTitle()
+    {
+        if(IsBusy||games.Count<=1)return;
+        bool hasDistinct=false,alreadyAsc=true;
+        for(int i=0;i<games.Count-1;i++)
+        {
+            int cmp=Services.GameTitleNaturalComparer.Compare(games[i].Name,games[i+1].Name);
+            if(cmp>0){alreadyAsc=false;break;}
+            if(cmp<0)hasDistinct=true;
+        }
+        bool ascending=!(alreadyAsc&&hasDistinct);
+        var selected=grid.CurrentRow?.DataBoundItem as FcGame;
+        var sorted=games.OrderBy(g=>g.Name,ascending?Services.GameTitleNaturalComparer.Ascending:Services.GameTitleNaturalComparer.Descending).ToList();
+        games.RaiseListChangedEvents=false;
+        try{games.Clear();foreach(var g in sorted)games.Add(g);}
+        finally{games.RaiseListChangedEvents=true;games.ResetBindings();}
+        if(selected is not null)
+        {
+            int idx=games.IndexOf(selected);
+            if(idx>=0&&idx<grid.Rows.Count){grid.ClearSelection();grid.Rows[idx].Selected=true;grid.CurrentCell=grid.Rows[idx].Cells[1];}
+        }
+        RefreshSummary();
     }
     public void EditConfiguration()
     {

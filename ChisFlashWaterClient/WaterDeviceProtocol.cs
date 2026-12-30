@@ -270,7 +270,9 @@ public sealed class WaterDeviceProtocol : IDisposable
         public void Dispose() { }
     }
 
-    internal bool TryOpenCarbonateCameraLk(ProgrammerModule carbonate)
+    internal bool TryOpenCarbonateCameraLk(ProgrammerModule carbonate) => TryOpenCarbonateLk(carbonate);
+
+    internal bool TryOpenCarbonateLk(ProgrammerModule carbonate)
     {
         if (carbonate is not CarbonateProgrammer) return false;
         int timeout = port.ReadTimeout;
@@ -600,6 +602,25 @@ public sealed class WaterDeviceProtocol : IDisposable
         bufferWriteBytes = (ushort)Math.Min((int)bufferWriteBytes, GbcProgramLimit);
         return Bus.TryProgramGbcRom(byteAddress, bytes, bufferWriteBytes, timeoutMs);
     }
+
+    internal bool SupportsFlashGbxProtocol => Bus.SupportsFlashGbxProtocol;
+    internal bool SupportsFlashGbxAudioWritePin => Bus.SupportsFlashGbxAudioWritePin;
+    internal int FlashGbxMaxReadChunkBytes => Bus.FlashGbxMaxReadChunkBytes;
+
+    internal void ConfigureFlashGbxBus(bool isDmg, double voltageVolts, string writePin) =>
+        Bus.ConfigureFlashGbxBus(isDmg, voltageVolts, writePin);
+
+    internal void WriteFlashGbxBusCommands(bool isDmg, ReadOnlySpan<(uint Address, ushort Value)> commands, bool useFlashChannel) =>
+        Bus.WriteFlashGbxBusCommands(isDmg, commands, useFlashChannel);
+
+    internal bool TryProgramFlashGbxChunk(bool isDmg, FlashGbxConfig config, uint startAddress, byte[] data, int bufferSize, bool useBufferWrite, CancellationToken cancellationToken)
+    {
+        MarkWriteActivity();
+        return Bus.TryProgramFlashGbxChunk(isDmg, config, startAddress, data, bufferSize, useBufferWrite, cancellationToken);
+    }
+
+    internal void PowerCycleFlashGbxCart(bool isDmg, double voltageVolts) =>
+        Bus.PowerCycleFlashGbxCart(isDmg, voltageVolts);
 
     public string DescribeLastAckFailure() => Bus.DescribeLastAckFailure();
 }

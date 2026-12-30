@@ -11,14 +11,12 @@ public static class GbcRtcRomValidator
 
     public static GbcRtcRomInspection Inspect(ReadOnlySpan<byte> data)
     {
-        if (data.Length < 0x8000 || data.Length > MaximumGameBytes)
+        if (data.Length < 0x150)
+            throw new InvalidDataException("RTC_ROM_HEADER");
+        if (data.Length > MaximumGameBytes)
             throw new InvalidDataException("RTC_ROM_SIZE");
-        if (data[0x148] is not (<= 8 or 0x52 or 0x53 or 0x54))
-            throw new InvalidDataException("RTC_ROM_HEADER");
         var metadata = GameBoyRomHeaderService.Read("rtc.gb", data);
-        if (!metadata.HasValidNintendoLogo)
-            throw new InvalidDataException("RTC_ROM_HEADER");
-        if (metadata.EffectiveRomSizeBytes > MaximumGameBytes)
+        if (metadata.DeclaredRomSizeBytes > MaximumGameBytes || metadata.EffectiveRomSizeBytes > MaximumGameBytes)
             throw new InvalidDataException("RTC_ROM_SIZE");
         byte cartridgeType = data[0x147];
         bool isMbc30 = data.Length > 0x200000 ||

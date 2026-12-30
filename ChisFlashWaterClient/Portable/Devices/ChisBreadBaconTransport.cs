@@ -41,6 +41,8 @@ internal sealed class ChisBreadBaconTransport(
     public bool SupportsGbcMbc6FlashWrite => false;
     public bool SupportsCameraLiveView => false;
     public bool SupportsWaterLinkCommands => false;
+    public bool SupportsFlashGbxProtocol => true;
+    public bool SupportsFlashGbxAudioWritePin => false;
     public bool FramUsesRam => true;
 
     public IDisposable BeginCleanupScope()
@@ -515,6 +517,53 @@ internal sealed class ChisBreadBaconTransport(
     public void BeginGbaDacsWrite() { }
     public void ProgramGbaDacs(uint address, byte[] data) => Saves.ProgramGbaDacs(address, data);
     public void EndGbaDacsWrite() { }
+
+    public void ConfigureFlashGbxBus(bool isDmg, double voltageVolts, string writePin)
+    {
+        if (isDmg || voltageVolts >= 4.0)
+            throw GbcUnsupported();
+        FlashGbxBusPrimitives.ValidateWritePin(writePin, FlashGbxWritePinSupport.WrOnly, Programmer?.DisplayName(null) ?? "ChisBread Bacon");
+        WritePowerMode(v33: true, v50: false);
+    }
+
+    public void WriteFlashGbxBusCommands(bool isDmg, ReadOnlySpan<(uint Address, ushort Value)> commands, bool useFlashChannel)
+    {
+        if (isDmg) throw GbcUnsupported();
+        FlashGbxBusPrimitives.WriteStandardBusCommands(this, false, commands);
+    }
+
+    public bool TryProgramFlashGbxChunk(
+        bool isDmg,
+        FlashGbxConfig config,
+        uint startAddress,
+        byte[] data,
+        int bufferSize,
+        bool useBufferWrite,
+        CancellationToken cancellationToken)
+    {
+        if (isDmg) throw GbcUnsupported();
+        var profile = FlashGbxProgrammerProfile.ChisBreadBacon;
+        return FlashGbxBusPrimitives.TryProgramStandardAmdChunked(
+            this,
+            false,
+            config,
+            startAddress,
+            data,
+            bufferSize,
+            useBufferWrite,
+            profile.MaxProgramChunkBytes,
+            profile.MaxGbaFastBufferBytes,
+            cancellationToken);
+    }
+
+    public void PowerCycleFlashGbxCart(bool isDmg, double voltageVolts)
+    {
+        if (isDmg) throw GbcUnsupported();
+        WritePowerMode(v33: false, v50: false);
+        delayAction(150);
+        WritePowerMode(v33: true, v50: false);
+        delayAction(100);
+    }
 
     private void WriteRomWithAddress(ReadOnlySpan<(uint WordAddress, ushort Value)> commands, bool reset)
     {

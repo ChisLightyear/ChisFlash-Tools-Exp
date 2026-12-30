@@ -160,7 +160,8 @@ internal sealed class DefaultSaveIoStrategy(CartridgeCatalog.Entry entry) : ICar
     public int? DefaultSaveLengthBytes => entry.SaveIoStrategy switch
     {
         CartridgeSaveIoStrategy.DirectChipFlash => 0x20000,
-        CartridgeSaveIoStrategy.DirectChipFram or CartridgeSaveIoStrategy.DirectChipRam => 0x8000,
+        CartridgeSaveIoStrategy.DirectChipFram or CartridgeSaveIoStrategy.DirectChipRam =>
+            entry.SaveIsVirtual == true ? 0x20000 : 0x8000,
         CartridgeSaveIoStrategy.GbaEeprom => 0x2000,
         CartridgeSaveIoStrategy.GbaDacs8M => 0x100000,
         CartridgeSaveIoStrategy.GbcMbc2Ram => 0x200,
