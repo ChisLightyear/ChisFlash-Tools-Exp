@@ -30,6 +30,7 @@
     <Content Include="../../Languages/*.ini" Link="Languages/%(Filename)%(Extension)" CopyToOutputDirectory="Always" CopyToPublishDirectory="Always" />
     <InternalsVisibleTo Include="ChisFlashWaterClient" />
     <InternalsVisibleTo Include="ChisFlash.Devices" />
+    <InternalsVisibleTo Include="ChisFlash.Session" />
     <InternalsVisibleTo Include="ChisFlash.Desktop" />
     <InternalsVisibleTo Include="ChisFlash.Android" />
     <InternalsVisibleTo Include="ChisFlash.DesktopChecks" />

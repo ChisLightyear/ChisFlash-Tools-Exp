@@ -1,5 +1,7 @@
+#if !CHIS_PORTABLE
 using System.Drawing;
 using System.Drawing.Text;
+#endif
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -23,7 +25,7 @@ internal sealed record GbcFontGlyphCacheResult(
     GbcFontBitmapFormat Format,
     ushort[] MissingCodepoints);
 
-internal static class GbcFontService
+internal static partial class GbcFontService
 {
     public const int GlyphBytes = 8;
     public const int CanvasWidth = 8;
@@ -32,7 +34,9 @@ internal static class GbcFontService
     public const int LargeGlyphBytes = 24;
 
     private const int LegacyGlyphSize = 8;
+#if !CHIS_PORTABLE
     private const string BuiltInFontsRelativeDirectory = "Assets\\Fonts";
+#endif
     private const string DefaultBuiltInFontFileName = "mplus_hzk_12.ttf";
     private const byte GbdkFontCompressedFlag = 0x04;
     private const int GbdkFontHeaderLength = 32;
@@ -135,6 +139,7 @@ internal static class GbcFontService
         return fallback;
     }
 
+#if !CHIS_PORTABLE
     private static string ExternalFontBaseDirectory =>
 #if CLIENT_SINGLE_EXE || BUILDER_SINGLE_EXE
         Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
@@ -148,6 +153,7 @@ internal static class GbcFontService
         Directory.CreateDirectory(directory);
         return directory;
     }
+#endif
 
     public static string GetDefaultBuiltInFontFileName() => DefaultBuiltInFontFileName;
 
@@ -233,6 +239,7 @@ internal static class GbcFontService
     public static Dictionary<int, byte[]> BuildGlyphCache(IEnumerable<int> codepoints, string fontPath) =>
         BuildGlyphCacheDetailed(codepoints, fontPath).Glyphs;
 
+#if !CHIS_PORTABLE
     public static GbcFontGlyphCacheResult BuildGlyphCacheDetailed(IEnumerable<int> codepoints, string fontPath)
     {
         var orderedCodes = codepoints.OrderBy(static code => code).ToArray();
@@ -311,6 +318,7 @@ internal static class GbcFontService
 
         return new GbcFontGlyphCacheResult(cache, format, missingCodepoints.ToArray());
     }
+#endif
 
     public static byte[] CreateFallbackGbcGlyphBitmap() =>
         CreateFallbackGbcGlyphBitmap(LegacyGlyphSize);
@@ -339,6 +347,7 @@ internal static class GbcFontService
         return glyph;
     }
 
+#if !CHIS_PORTABLE
     private static IEnumerable<string> EnumerateBuiltInFontDirectories()
     {
         yield return GetBuiltInFontsDirectory();
@@ -347,6 +356,7 @@ internal static class GbcFontService
             Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), StringComparison.OrdinalIgnoreCase))
             yield return Path.Combine(AppContext.BaseDirectory, BuiltInFontsRelativeDirectory);
     }
+#endif
 
     private static IEnumerable<string> EnumerateSearchBasePaths()
     {
@@ -568,6 +578,7 @@ internal static class GbcFontService
             : new GbcFontBitmapFormat(LegacyGlyphSize, GlyphBytes);
     }
 
+#if !CHIS_PORTABLE
     private static byte[] RenderTtfGlyph(ushort codepoint, FontFamily fontFamily, GbcFontBitmapFormat format)
     {
         if (codepoint == 0x20)
@@ -693,6 +704,7 @@ internal static class GbcFontService
 
         return glyph;
     }
+#endif
 
     private static float[] GetCandidateRenderSizes(int glyphSizePx) =>
         glyphSizePx > LegacyGlyphSize

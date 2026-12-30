@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
+#if !CHIS_PORTABLE
 using System.Drawing.Drawing2D;
+#endif
 
 namespace ChisFlashWaterClient;
 
@@ -12,7 +14,7 @@ public sealed class GbaMenuCoverPackBuildResult
     public Dictionary<int, byte[]> CoverPixelsByIndex { get; init; } = [];
 }
 
-public static class GbaMenuCoverPackBuilder
+public static partial class GbaMenuCoverPackBuilder
 {
     public const int CoverWidth = 56;
     public const int CoverHeight = 56;
@@ -91,6 +93,7 @@ public static class GbaMenuCoverPackBuilder
         };
     }
 
+#if !CHIS_PORTABLE
     public static Bitmap FitCover(Image source)
     {
         Bitmap output = new(CoverWidth, CoverHeight);
@@ -107,6 +110,7 @@ public static class GbaMenuCoverPackBuilder
         graphics.DrawImage(source, new Rectangle(x, y, width, height));
         return output;
     }
+#endif
 
     private static byte[] Quantize(Image source)
     {

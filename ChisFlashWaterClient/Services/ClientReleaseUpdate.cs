@@ -26,9 +26,6 @@ internal sealed record ClientReleaseUpdate(Version Version, string Tag, bool IsP
 
     internal static string GetCurrentAssetSuffix()
     {
-#if CHIS_ANDROID
-        return "-android-arm64.apk";
-#else
         if (OperatingSystem.IsAndroid()) return "-android-arm64.apk";
         var arch = RuntimeInformation.ProcessArchitecture;
         if (OperatingSystem.IsWindows())
@@ -45,7 +42,6 @@ internal sealed record ClientReleaseUpdate(Version Version, string Tag, bool IsP
             };
         }
         return "-win-x64.zip";
-#endif
     }
 
     internal Task DownloadPackageAsync(Stream destination, CancellationToken cancellationToken) =>

@@ -1,5 +1,7 @@
+#if !CHIS_PORTABLE
 using System.Drawing;
 using System.Drawing.Text;
+#endif
 using System.Runtime.InteropServices;
 using System.Text;
 using GbaMultiMenuBuilder.Services;
@@ -9,7 +11,7 @@ namespace GbaMultiMenuBuilder.Fc;
 public sealed record FcTitleBitmap(byte[] List, byte[] Detail, string MissingCharacters, byte[] Scroll, int ScrollWidth, string Name);
 
 // Final row-major 1bpp strips, rendered with the same 12px font as GBC.
-public static class FcTitleRenderer
+public static partial class FcTitleRenderer
 {
     public const int GlyphPixels=12, RowBytes=32, ListWidth=208, DetailWidth=224;
     public const int ListBytes=512, DetailBytes=1024;
@@ -19,10 +21,12 @@ public static class FcTitleRenderer
     private static readonly Dictionary<int,byte[]> Glyphs=[];
     private static readonly HashSet<int> Missing=[];
     private static readonly Dictionary<string,FcTitleBitmap> Titles=[];
+#if !CHIS_PORTABLE
     [DllImport("gdi32.dll",CharSet=CharSet.Unicode)]
     private static extern uint GetGlyphIndicesW(IntPtr dc,string text,int count,[Out] ushort[] indices,uint flags);
     [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr dc,IntPtr value);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr value);
+#endif
 
     public static FcTitleBitmap Render(string name)
     {
@@ -132,6 +136,7 @@ public static class FcTitleRenderer
         }
     }
 
+#if !CHIS_PORTABLE
     private static void CacheOutlineGlyphs(string path, int[] needed, GbcFontGlyphCacheResult rendered)
     {
         using var fonts = new PrivateFontCollection();
@@ -169,4 +174,5 @@ public static class FcTitleRenderer
             if((pixels[y*stride+(x>>3)]&(0x80>>(x&7)))!=0)g.FillRectangle(ink,x*scale,y*scale,scale,scale);
         return image;
     }
+#endif
 }

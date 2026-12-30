@@ -11,6 +11,7 @@
     <EmbeddedResource Include="../../Assets/gba-cart-dumper_mb.gba;../../Assets/gba-switch-to-gbc_mb.gba;../../Assets/gbc-agent.bin"
                       LogicalName="ChisFlashWaterClient.%(Filename)%(Extension)" />
     <InternalsVisibleTo Include="ChisFlashWaterClient" />
+    <InternalsVisibleTo Include="ChisFlash.Session" />
     <InternalsVisibleTo Include="ChisFlash.Desktop" />
     <InternalsVisibleTo Include="ChisFlash.Android" />
     <InternalsVisibleTo Include="ChisFlash.DesktopChecks" />

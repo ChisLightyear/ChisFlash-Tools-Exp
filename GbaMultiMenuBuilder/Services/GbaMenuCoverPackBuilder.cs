@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
+#if !CHIS_PORTABLE
 using System.Drawing.Drawing2D;
+#endif
 
 namespace GbaMultiMenuBuilder.Services;
 
@@ -7,7 +9,7 @@ public sealed record GbaMenuCoverSource(string GameCode, Bitmap? Image);
 
 public sealed record GbaMenuCoverPackBuildResult(byte[] PackData);
 
-public static class GbaMenuCoverPackBuilder
+public static partial class GbaMenuCoverPackBuilder
 {
     public const int CoverWidth = 56;
     public const int CoverHeight = 56;
@@ -110,6 +112,7 @@ public static class GbaMenuCoverPackBuilder
         return output;
     }
 
+#if !CHIS_PORTABLE
     public static Bitmap FitCover(Image source)
     {
         var output = new Bitmap(CoverWidth, CoverHeight);
@@ -124,6 +127,7 @@ public static class GbaMenuCoverPackBuilder
         graphics.DrawImage(source, new Rectangle((CoverWidth - width) / 2, (CoverHeight - height) / 2, width, height));
         return output;
     }
+#endif
 
     public static byte[] BuildPaletteData()
     {

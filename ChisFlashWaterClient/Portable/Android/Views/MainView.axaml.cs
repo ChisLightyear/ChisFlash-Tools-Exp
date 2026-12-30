@@ -1256,7 +1256,7 @@ public sealed partial class MainView : UserControl
         return Dispatcher.UIThread.InvokeAsync(() =>
         {
             var tcs = new TaskCompletionSource<RomHeaderRepairChoice>();
-            CheckBox? applyBatchBox = null;
+            Avalonia.Controls.CheckBox? applyBatchBox = null;
             ShowModalWithCancel(TM("rom_hdr_prompt_title", "ROM Header / Size Warning"), body =>
             {
                 body.Children.Add(new TextBlock
@@ -1268,13 +1268,14 @@ public sealed partial class MainView : UserControl
                 });
                 if (isMultiFileBatch)
                 {
-                    applyBatchBox = new CheckBox
+                    var box = new Avalonia.Controls.CheckBox
                     {
                         Content = TM("rom_hdr_apply_batch", "Apply to remaining warnings in this batch"),
                         IsChecked = true,
                         Margin = new Thickness(0, 8, 0, 0),
                     };
-                    body.Children.Add(applyBatchBox);
+                    applyBatchBox = box;
+                    body.Children.Add(box);
                 }
             },
             () => tcs.TrySetResult(RomHeaderRepairChoice.SkipOnce),
