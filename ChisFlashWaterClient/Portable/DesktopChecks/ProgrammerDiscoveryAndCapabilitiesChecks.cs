@@ -10,6 +10,7 @@ internal static class ProgrammerDiscoveryAndCapabilitiesChecks
         CheckDiscovery(check);
         CheckCapabilities(check);
         CheckSession(check);
+        CheckGbLinkScan(check);
         CheckProtocol(check);
     }
 
@@ -131,6 +132,46 @@ internal static class ProgrammerDiscoveryAndCapabilitiesChecks
                 caps.SupportsCameraLiveView == camera, $"PCB {pcb}");
             check(GbXCartV14.DescribeCapabilities(new(PcbBoard: pcb)).SupportsCameraLiveView == camera, $"PCB {pcb} candidate");
         }
+    }
+
+    private static void CheckGbLinkScan(Action<bool, string> check)
+    {
+        using var session = new Form1 { Confirm = _ => true };
+        const string legacy = @"USB\VID_2FE3&PID_000A\offline";
+        check(Resolve(legacy, "") is null && Resolve(legacy, "Other") is null &&
+              Resolve(legacy, "GBLink USB") == GbLink, "旧版共享 USB 标识必须结合产品名");
+        var device = new DeviceChoice("USB:20", @"USB\VID_1209&PID_B011\offline", GbLink, "GB-Link");
+        session.SelectDevice(device);
+
+        string Run(bool? send, bool inserted, bool failBoot = false)
+        {
+            var events = new List<string>();
+            try
+            {
+                session.PrepareGbLinkGbcScanAsync(
+                    () => { events.Add("choose"); return Task.FromResult(send); },
+                    () => { events.Add("boot"); return failBoot ? Task.FromException(new IOException("boot")) : Task.CompletedTask; },
+                    () => { events.Add("insert"); return Task.FromResult(inserted); }).GetAwaiter().GetResult();
+                events.Add("scan");
+            }
+            catch (OperationCanceledException) { events.Add("cancel"); }
+            catch (IOException ex) when (ex.Message == "boot") { events.Add("failed"); }
+            return string.Join(",", events);
+        }
+
+        check(Run(true, true) == "scan", "GBA 模式不得发送 GBC 引导");
+        session.SetMode(true);
+        check(Run(true, true) == "choose,boot,insert,scan", "新引导应先发菜单，再确认插卡");
+        check(Run(false, true) == "choose,insert,scan", "复用菜单不应重复发送引导");
+        check(Run(null, true) == "choose,cancel", "取消选择不得引导或扫描");
+        check(Run(true, false) == "choose,boot,insert,cancel", "取消插卡不得继续扫描");
+        check(Run(true, true, true) == "choose,boot,failed", "引导失败不得提示插卡或继续扫描");
+        session.SelectDevice(device with { Module = null }, GbLink);
+        check(Run(false, true) == "choose,insert,scan", "手选 GB-Link 应允许复用菜单");
+        session.SelectDevice(device with { Module = Beggar });
+        check(Run(true, true) == "scan", "普通 GB 烧录器不得进入 GB-Link 引导");
+        foreach (string name in new[] { "gba-cart-dumper_mb.gba", "gba-switch-to-gbc_mb.gba", "gbc-agent.bin" })
+            check(GbLinkSession.LoadPayload(name).Length > 0, $"缺少 GB-Link 资源 {name}");
     }
 
     private static void CheckSession(Action<bool, string> check)

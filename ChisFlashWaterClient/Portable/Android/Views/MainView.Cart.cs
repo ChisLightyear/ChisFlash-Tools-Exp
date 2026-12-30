@@ -114,7 +114,8 @@ public sealed partial class MainView
     {
         if (busy) return;
         string? prevPort = session.PortName;
-        bool prevHasPerm = HasActiveUsbPermission;
+        // 权限回调到达时系统状态已经改变，必须与上一次枚举快照比较。
+        bool prevHasPerm = activeUsb?.HasPermission ?? HasActiveUsbPermission;
         usbEntries = AndroidUsbSerialManager.RefreshDevices();
         AndroidUsbCh347Manager.RefreshDevices();
         AndroidUsbMtpManager.RefreshMtpDevices();
@@ -136,7 +137,8 @@ public sealed partial class MainView
                 {
                     DevicePicker.SelectedIndex = targetIdx;
                     SyncActiveUsbHandle(chosen);
-                    if (HasActiveUsbPermission != prevHasPerm)
+                    if (HasActiveUsbPermission != prevHasPerm ||
+                        (manualProgrammer is null && chosen.Module is GbLinkProgrammer && session.Module != chosen.Module))
                     {
                         manualProgrammer = ResolveCompatibleManualProgrammer(chosen, manualProgrammer);
                         session.SelectDevice(chosen, manualProgrammer);
@@ -256,7 +258,7 @@ public sealed partial class MainView
 
     private void UpdateGbLinkBootButtonVisibility()
     {
-        BtnBootGbLink.IsVisible = session.Module is GbLinkProgrammer && session.IsGb;
+        BtnBootGbLink.IsVisible = session.UsesGbLinkGbcMenu;
         UpdatePortPanelVisibility();
     }
 
@@ -273,8 +275,37 @@ public sealed partial class MainView
     private async Task BootGbLinkAsync()
     {
         await EnsureReadyForHardwareAsync();
-        await Task.Run(() => session.BootGbLink());
+        await SendGbLinkBootAsync();
+        ShowNoticeModal("GB-Link", TM("gblink_manual_next",
+            "Wait for the Cart Doctor GBC menu. Keep the GBA on, insert the cartridge, then tap Analyze Cart and choose Reuse menu."));
+    }
+
+    private async Task SendGbLinkBootAsync()
+    {
+        await Task.Run(session.BootGbLink);
         AddLog(TM("gblink_booted", "Sent GB-Link GBC boot command."));
+    }
+
+    private Task<bool?> ChooseGbLinkBootAsync()
+    {
+        var result = new TaskCompletionSource<bool?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void Finish(bool? send)
+        {
+            CloseModal();
+            result.TrySetResult(send);
+        }
+        ShowModalWithCancel("GB-Link", body =>
+        {
+            body.Children.Add(new TextBlock
+            {
+                Text = TC("desk_gblink_prompt", "Start the GBA with the slot empty. If the Cart Doctor GBC menu is running, reuse it."),
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }, () => result.TrySetResult(null),
+            (TM("btn_cancel", "Cancel"), "", () => Finish(null)),
+            (TC("desk_gblink_reuse", "Reuse menu"), "subtle", () => Finish(false)),
+            (TC("desk_gblink_boot", "Multiboot"), "primary", () => Finish(true)));
+        return result.Task;
     }
 
     private void RefreshThemePickerItems()
@@ -434,6 +465,13 @@ public sealed partial class MainView
             : "";
 
         DeviceTitle.Text = displayProduct;
+        if (session.Module is GbLinkProgrammer && hasPerm)
+        {
+            DeviceHint.Text = session.IsGb
+                ? TM("gblink_gbc_hint", "GB-Link: Tap Analyze Cart to start or reuse the Cart Doctor GBC menu.")
+                : TM("gblink_gba_hint", "GB-Link: Start the GBA with the slot empty. Tap Analyze Cart, then insert the cartridge when prompted.");
+            return;
+        }
         DeviceHint.Text = session.IsMtpSession
             ? $"{moduleName}{fwSuffix} · {TM("cap_mtp_hint", "USB MTP mode: file-level CHDR v2 management.")}"
             : $"{moduleName}{fwSuffix} · {portLabel}";
@@ -690,6 +728,7 @@ public sealed partial class MainView
             }
             session.ManualProfile = false;
             session.SetMode(gb);
+            UpdateUsbHeaderTexts();
             InvalidateWorkspaceMutation();
             selectedRowIndex = -1;
             RefreshProfiles();
@@ -858,6 +897,9 @@ public sealed partial class MainView
     private async Task AnalyzeCartAsync()
     {
         await EnsureReadyForHardwareAsync();
+        await session.PrepareGbLinkGbcScanAsync(ChooseGbLinkBootAsync, SendGbLinkBootAsync,
+            () => ShowConfirmAsync("GB-Link", TC("desk_gblink_insert",
+                "Wait for the GBC menu, keep the GBA on and insert the cartridge.")));
         CartInfoText.Text = TM("analyze_reading", "Reading cartridge chip, layout and menu directory…");
         await session.AnalyzeAsync(configuration: true);
         InvalidateWorkspaceMutation();

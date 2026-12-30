@@ -1161,15 +1161,14 @@ public sealed partial class MainWindow : Window
 
     private async Task Scan()
     {
-        if (session.IsGb && session.Module is GbLinkProgrammer)
+        await session.PrepareGbLinkGbcScanAsync(async () =>
         {
             int choice = await Ask("GB-Link",
                 TClient("desk_gblink_prompt", "Start the GBA with the slot empty. If the Cart Doctor GBC menu is running, reuse it."),
                 false, TClient("desk_gblink_boot", "Multiboot"), TClient("desk_gblink_reuse", "Reuse menu"), TClient("desk_cancel", "Cancel"));
-            if (choice is not (1 or 2)) throw new OperationCanceledException();
-            if (choice == 1) await Task.Run(session.BootGbLink);
-            if (!await Confirm(TClient("desk_gblink_insert", "Wait for the GBC menu, keep the GBA on and insert the cartridge."))) throw new OperationCanceledException();
-        }
+            return choice switch { 1 => true, 2 => false, _ => (bool?)null };
+        }, () => Task.Run(session.BootGbLink),
+            () => Confirm(TClient("desk_gblink_insert", "Wait for the GBC menu, keep the GBA on and insert the cartridge.")));
         AddLog(TClient("desk_analyze", "Analyze cart"));
         ClearCachedSensorSamples();
         await session.AnalyzeAsync(true);

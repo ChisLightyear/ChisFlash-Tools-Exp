@@ -144,6 +144,19 @@ internal sealed partial class Form1 : IDisposable
         AppConfigService.SaveLastProgrammerPort(port.PortName);
     }
 
+    internal bool UsesGbLinkGbcMenu => IsGb && Module is GbLinkProgrammer;
+
+    // 只在用户发起的 GB/GBC 分析中引导。烧录、自动重扫和 GBA 自有的握手路径不进入这里。
+    internal async Task PrepareGbLinkGbcScanAsync(Func<Task<bool?>> chooseBoot,
+        Func<Task> boot, Func<Task<bool>> confirmInsertion)
+    {
+        if (!UsesGbLinkGbcMenu) return;
+        bool? send = await chooseBoot();
+        if (!send.HasValue) throw new OperationCanceledException();
+        if (send.Value) await boot();
+        if (!await confirmInsertion()) throw new OperationCanceledException();
+    }
+
     internal void BootGbLink()
     {
         using var protocol = new WaterDeviceProtocol(PortName!);
