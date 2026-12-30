@@ -178,7 +178,7 @@
                 "BeggarCompatible",
                 "Dmg02"
             ],
-            "notes": "512 KiB (4 Mbit) SRAM 电池存档，支持 3.3V/5V；MBCX 与 MAX 脚位兼容，可通刷固件。普通不读回规则的明确例外：完整镜像写入保留逐 bank 读回校验，SRAM 不擦除。",
+            "notes": "512 KiB (4 Mbit) SRAM 电池存档，支持 3.3V/5V；MBCX 与 MAX 脚位兼容，可通刷固件。完整镜像要求逐 bank 读回校验。当前 GbcNorImageWriter 未执行逐 bank 比对，SRAM 不擦除。",
             "hasHardwareId": false,
             "detectionMarkers": [],
             "displayFallbackEn": "32M · MBC5 MAX · 16-in-1",

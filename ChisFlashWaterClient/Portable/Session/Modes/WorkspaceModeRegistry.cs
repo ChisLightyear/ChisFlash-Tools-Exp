@@ -8,6 +8,22 @@ internal sealed partial class Form1
 
     internal IWorkspaceMode ActiveWorkspace => WorkspaceModes.Resolve();
 
+    // 沿用已有会话优先级。未选 GB 卡型仍可浏览工作区，但没有烧录策略。
+    internal BurnPolicy? ActiveBurnPolicy
+    {
+        get
+        {
+            var policies = BurnPolicyCatalog.Current;
+            if (IsFlashGbxSession) return policies.ForSession(BurnEngine.FlashGbx);
+            bool superChis = IsSuperChisSession;
+            if (!superChis && IsMtpSession) return policies.ForSession(BurnEngine.Mtp);
+            var mode = superChis ? BurnProfileMode.SuperChis : Profile;
+            if (mode == BurnProfileMode.GbcUnselected) return null;
+            var card = FindCartridge(mode) ?? throw new InvalidDataException($"Unknown cartridge: {mode}");
+            return policies.ForCard(card);
+        }
+    }
+
     internal sealed class WorkspaceModeRegistry
     {
         private readonly Form1 s;
@@ -56,20 +72,22 @@ internal sealed partial class Form1
             ];
         }
 
-        internal IWorkspaceMode Resolve()
+        internal IWorkspaceMode Resolve() => s.ActiveBurnPolicy?.Engine switch
         {
-            if (s.IsFlashGbxSession) return FlashGbx;
-            if (s.IsSuperChisSession) return SuperChis;
-            if (s.IsMtpSession) return Mtp;
-            if (s.IsMix) return Mix;
-            if (s.IsFixed) return Mbc5Fixed;
-            if (s.IsRtc) return GbcRtcSingle;
-            if (s.IsGb && s.Profile == BurnProfileMode.Vfhram) return Vfhram;
-            if (s.IsGb) return GbcFree;
-            if (s.Profile == BurnProfileMode.WaterLinkChdr) return Chdr;
-            if (s.IsSingle) return GbaSingle;
-            return GbaMulticart;
-        }
+            BurnEngine.FlashGbx => FlashGbx,
+            BurnEngine.SuperChis => SuperChis,
+            BurnEngine.Mtp => Mtp,
+            BurnEngine.Mix => Mix,
+            BurnEngine.GbcFixed => Mbc5Fixed,
+            BurnEngine.GbcRtc => GbcRtcSingle,
+            BurnEngine.Vfhram => Vfhram,
+            BurnEngine.GbcFree or null => GbcFree,
+            BurnEngine.ReadOnly when s.IsGb => GbcFree,
+            BurnEngine.ReadOnly or BurnEngine.GbaSingle or BurnEngine.LegacyGba => GbaSingle,
+            BurnEngine.Chdr => Chdr,
+            BurnEngine.GbaMulticart => GbaMulticart,
+            _ => throw new InvalidOperationException("Unsupported burn engine."),
+        };
 
         internal IWorkspaceMode Get(WorkspaceModeKind kind) =>
             All.FirstOrDefault(mode => mode.Kind == kind) ?? throw new ArgumentOutOfRangeException(nameof(kind));

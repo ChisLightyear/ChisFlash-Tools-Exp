@@ -16,6 +16,9 @@ AppBuilder.Configure<DesktopApp>().UseSkia().WithInterFont()
     .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
 var temp = Directory.CreateTempSubdirectory("chisflash-desktop-check-");
 string FileAt(string name) => Path.Combine(temp.FullName, name);
+// 语言文件位于构建输出中。源码检查从验证工程所在目录定位，避免迁移后静默跳过。
+static string PortableSource([System.Runtime.CompilerServices.CallerFilePath] string source = "") =>
+    Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, ".."));
 int checks = 0;
 void Check(bool ok, string message)
 {
@@ -648,7 +651,8 @@ CheckOnlineCoverCatalog(window, args);
 CheckCapacityOverflowDetection(window, args);
     CheckGbaMenuSyncAndLanguage(window);
 
-    // 全部 34 条卡带的 NOR / 存档 IO / 配置 / 供电 策略仿真、CHDR v2 与正版卡协议校验
+    // 逐卡核对产品、烧录策略、CHDR v2 与正版卡协议。
+    BurnPolicyChecks.Run(Check);
     CheckCartridgeStrategySimulation();
     CheckChdrDirectoryCodec();
     ChdrCartridgeChecks.Run(Check, themePath);
@@ -1035,15 +1039,13 @@ void CheckGbaMenuSyncAndLanguage(MainWindow mainWindow)
           nsLiteAscii.Contains("ADD GAMES VIA USB", StringComparison.Ordinal),
         $"menu_NSLite.gba 异常：title='{nsLiteTitle}'");
 
-    string repoRoot = Path.GetFullPath(Path.Combine(LanguageService.LanguagesDirectory, "..", ".."));
+    string repoRoot = Path.GetFullPath(Path.Combine(PortableSource(), "..", ".."));
     string builderAssets = Path.Combine(repoRoot, "GbaMultiMenuBuilder", "Assets");
-    if (Directory.Exists(builderAssets))
-    {
-        Check(nsBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(builderAssets, "menu_NS.gba"))),
-            "GbaMultiMenuBuilder/Assets/menu_NS.gba 与客户端不一致");
-        Check(nsLiteBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(builderAssets, "menu_NSLite.gba"))),
-            "GbaMultiMenuBuilder/Assets/menu_NSLite.gba 与客户端不一致");
-    }
+    Check(Directory.Exists(builderAssets), $"缺少合卡器菜单资源目录 {builderAssets}");
+    Check(nsBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(builderAssets, "menu_NS.gba"))),
+        "GbaMultiMenuBuilder/Assets/menu_NS.gba 与客户端不一致");
+    Check(nsLiteBytes.SequenceEqual(File.ReadAllBytes(Path.Combine(builderAssets, "menu_NSLite.gba"))),
+        "GbaMultiMenuBuilder/Assets/menu_NSLite.gba 与客户端不一致");
 
     // 2. GbaMenuSync 动态多菜单离线模拟测试（多 Release 按文件取最新、自动新增主题菜单、热修增量、损坏自愈、别名去重）
     string tempCache = Path.Combine(Path.GetTempPath(), "chis-menu-sync-check-" + Guid.NewGuid().ToString("N"));
@@ -1210,11 +1212,11 @@ void CheckGbaMenuSyncAndLanguage(MainWindow mainWindow)
     Check(allMenuHeaders.Any(h => h.Contains(autoSyncText, StringComparison.Ordinal)),
         $"桌面端菜单缺少自动同步开关：{autoSyncText}");
 
-    string portableRoot = Path.GetFullPath(Path.Combine(LanguageService.LanguagesDirectory, "..", "Portable"));
+    string portableRoot = PortableSource();
     foreach (string sub in new[] { "Desktop", "Android" })
     {
         string dir = Path.Combine(portableRoot, sub);
-        if (!Directory.Exists(dir)) continue;
+        Check(Directory.Exists(dir), $"缺少 {sub} 源码目录 {dir}");
         string combined = string.Join("\n", Directory.EnumerateFiles(dir, "*.cs", SearchOption.AllDirectories)
             .Where(f => !f.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase) &&
                         !f.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
@@ -1311,8 +1313,8 @@ void CheckExternalLocalization(MainWindow mainWindow, string[] checkArgs)
     var badEnMobile = mobileEn.Where(kv => HasCjk(kv.Value)).Select(kv => kv.Key).ToArray();
     Check(badEnMobile.Length == 0, $"en_US.ini [mobile] 包含中文：{string.Join(",", badEnMobile)}");
 
-    string androidDir = Path.GetFullPath(Path.Combine(LanguageService.LanguagesDirectory, "..", "Portable", "Android"));
-    if (Directory.Exists(androidDir))
+    string androidDir = Path.Combine(PortableSource(), "Android");
+    Check(Directory.Exists(androidDir), $"缺少 Android 源码目录 {androidDir}");
     {
         var offending = new List<string>();
         foreach (string file in Directory.EnumerateFiles(androidDir, "*.*", SearchOption.AllDirectories))
@@ -1344,7 +1346,7 @@ void CheckExternalLocalization(MainWindow mainWindow, string[] checkArgs)
         string allAndroid = string.Join("\n", androidFiles);
         string[] requiredTokens =
         [
-            "CartridgeModuleResolver",
+            "session.ActiveCartridge",
             "CartridgeHardwareInfoBuilder",
             "CartridgePowerFormatter",
             "CartridgeConfigSummaryFormatter",
@@ -1364,13 +1366,11 @@ void CheckExternalLocalization(MainWindow mainWindow, string[] checkArgs)
         new CartridgeIdentity(CartridgeCategory.None, CartridgePlatform.GBA, CartridgeConfidence.Unknown, false, null, null, null, "—", null, GbcMapperSubtype.Unknown, null, null, null, null),
         isOnline: false, hasCartResponse: false);
     Check(!offlineModel.IsReadOnly && !offlineModel.IsMtp && offlineModel.Field1Label == "NOR ID", "CartridgeHardwareInfoBuilder 离线模型异常");
-    var vclockBundle = CartridgeModuleResolver.ResolveById("virtual-dual-rtc-1.1v");
-    if (vclockBundle is not null)
-    {
-        string pSummary = CartridgePowerFormatter.FormatSummary(vclockBundle.Power);
-        string cSummary = CartridgeConfigSummaryFormatter.FormatSummary(vclockBundle, null);
-        Check(!string.IsNullOrWhiteSpace(pSummary) && !string.IsNullOrWhiteSpace(cSummary), "CartridgePowerFormatter / CartridgeConfigSummaryFormatter 输出为空");
-    }
+    var vclockBundle = CartridgeModuleResolver.ResolveById("chisflash.1.1v.virtual-clock")
+        ?? throw new InvalidOperationException("缺少 1.1V 虚拟时钟配置");
+    string pSummary = CartridgePowerFormatter.FormatSummary(vclockBundle.Power);
+    string cSummary = CartridgeConfigSummaryFormatter.FormatSummary(vclockBundle, null);
+    Check(!string.IsNullOrWhiteSpace(pSummary) && !string.IsNullOrWhiteSpace(cSummary), "CartridgePowerFormatter / CartridgeConfigSummaryFormatter 输出为空");
     var camSummary = CartridgeGpioSummaryBuilder.Build(null, isPocketCamera: true);
     Check(camSummary.IsVisible && camSummary.IsPocketCamera, "CartridgeGpioSummaryBuilder PocketCamera 摘要异常");
 

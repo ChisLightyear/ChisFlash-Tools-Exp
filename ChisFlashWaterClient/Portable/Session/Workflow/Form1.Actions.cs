@@ -2732,7 +2732,7 @@ internal sealed partial class Form1
             (long)sectorSize * sectorCount,
             sectorCount);
         ProgramNorSegments(protocol, programmerKind, scanResult.Geometry, [segment],
-            directLegacyAddress: RomRangeReader.UsesDirectLinearGbaAddressing(scanResult, IsGbaSingleProfile(GetSelectedBurnProfileMode())));
+            imageRoute: ResolveSectorRoute(programmerKind, scanResult));
         CompleteGbaRomProgress(protocol);
     }
 
@@ -3614,6 +3614,11 @@ internal sealed partial class Form1
             entryCount));
     }
 
+    private GbaWriteRoute ResolveSectorRoute(ProgrammerKind kind, WaterCartScanResult? scan) =>
+        kind != ProgrammerKind.BeggarLegacy ? GbaWriteRoute.WaterLink :
+        RomRangeReader.UsesDirectLinearGbaAddressing(scan, IsGbaSingleProfile(GetSelectedBurnProfileMode()))
+            ? GbaWriteRoute.Direct : GbaWriteRoute.Bucket;
+
     private void RewriteNorSectorBatch(
         WaterDeviceProtocol protocol,
         IReadOnlyList<(uint Address, byte[] Data, string Label)> sectors,
@@ -3629,41 +3634,11 @@ internal sealed partial class Form1
             return;
         }
 
-        ushort bufferWriteBytes = GetEffectiveBufferWriteBytes(geometry);
-        bool directLinear = programmerKind == ProgrammerKind.BeggarLegacy &&
-            RomRangeReader.UsesDirectLinearGbaAddressing(currentScanResult, IsGbaSingleProfile(GetSelectedBurnProfileMode()));
-        var backend = GbaNorBackends.Create(
-            protocol,
-            geometry,
-            isWaterLink: programmerKind != ProgrammerKind.BeggarLegacy,
-            directLinear: directLinear,
-            bufferWriteBytes: bufferWriteBytes,
-            originalBeggarWindow: false,
-            initialSelectedBucket: selectedBucket);
-
         var patches = sectors
             .Select(s => new NorWritePatch(s.Address, s.Data, s.Label))
             .ToArray();
-        var plan = new NorWritePlan(
-            [new NorWriteStage(sectors[0].Label, patches)],
-            new NorWriteOptions(
-                SmartDiff: SmartDiffWriteEnabled,
-                VerifyAfterWrite: VerifyAfterWriteEnabled,
-                SkipBlankProgram: true));
-        var callbacks = NorWriteCallbacks.Create(
-            emitVerboseSectorLogs: emitLogs,
-            beginPhase: (units, erasing, detail, totalBytes) =>
-                BeginMeasuredProgressPhase(units, erasing, detail, totalBytes),
-            advance: (bytesDelta, unitsDelta, detail) =>
-                AdvanceMeasuredProgress(bytesDelta, unitsDelta, detail),
-            startEraseTimer: StartLandscapeErase,
-            finishEraseSector: FinishLandscapeErase,
-            romTiming: protocol.RomTiming,
-            log: AppendLog,
-            logProgress: AppendProgressLog,
-            formatPhaseDetail: BuildProgressDetailText);
-
-        NorFlashWriteEngine.Execute(backend, plan, callbacks, cancellationToken, restoreBankOnExit: true);
+        ExecuteNorStages(protocol, ResolveSectorRoute(programmerKind, currentScanResult), geometry,
+            [new NorWriteStage(sectors[0].Label, patches)], false, selectedBucket, emitLogs, cancellationToken);
     }
 
     private void RewriteNorSector(

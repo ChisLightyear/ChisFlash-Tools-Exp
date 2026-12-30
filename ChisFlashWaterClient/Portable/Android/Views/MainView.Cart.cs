@@ -1734,7 +1734,7 @@ public sealed partial class MainView
     private void OpenGbcPreviewSettingsModal()
     {
         var fonts = session.ListAvailableGbcFonts();
-        var langPicker = new ComboBox { ItemsSource = new[] { "English", "中文" }, SelectedIndex = session.PreferredGbcMenuChoiceIndex, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var langPicker = new ComboBox { ItemsSource = new[] { TM("menu_gbc_en", "English menu"), TM("menu_gbc_zh", "Chinese menu") }, SelectedIndex = session.PreferredGbcMenuChoiceIndex, HorizontalAlignment = HorizontalAlignment.Stretch };
         var fontPicker = new ComboBox { ItemsSource = fonts.Select(f => f.DisplayName).ToArray(), HorizontalAlignment = HorizontalAlignment.Stretch };
         string curFont = session.FontPath ?? "";
         int fIdx = -1;

@@ -130,7 +130,7 @@ internal sealed partial class Form1
                     "VFHRAM reserves a system area and cannot be written using fixed-slot or full-image modes."));
 
             byte[] image = s.BuildGbcImage();
-            s.WriteGbcImageOnDevice(name, scan, image, token, isRtcSingleGame: true, sourceRomBytes: s.gbcImageData?.Length);
+            s.WriteGbcImageOnDevice(name, scan, image, token, s.ActiveBurnPolicy!, sourceRomBytes: s.gbcImageData?.Length);
             s.CompleteRtcBurnPostState();
             s.changed = false;
         }

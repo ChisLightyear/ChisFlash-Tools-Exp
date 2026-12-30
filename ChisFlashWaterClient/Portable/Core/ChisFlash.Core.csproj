@@ -17,6 +17,7 @@
                       LogicalName="ChisFlashWaterClient.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../Assets/flash_sram_serial_patch.bin;../../Assets/flash_sram_tracker64_patch.bin;../../Assets/flash_sram_m4g_patch.bin"
                       LogicalName="ChisFlashWaterClient.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../../data/burn/policies.json" LogicalName="ChisFlashWaterClient.burn.policies.json" />
     <EmbeddedResource Include="../../data/nor/*.json"
                       LogicalName="ChisFlashWaterClient.nor.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../data/cartridge/*.json"

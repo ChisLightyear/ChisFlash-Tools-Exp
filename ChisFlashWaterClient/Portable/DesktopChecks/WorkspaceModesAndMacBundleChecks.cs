@@ -120,7 +120,7 @@ internal static class WorkspaceModesAndMacBundleChecks
         """;
         var dmgCfg = FlashGbxConfigParser.Parse("fc_DMG_ModeBlock.txt", sampleDmg, FlashGbxConfigSource.UserCustom);
         s.ApplyFlashGbxConfig(dmgCfg, recordRecent: false);
-        check(s.ActiveWorkspace.Kind == WorkspaceModeKind.FlashGbx && s.ImageExtension == "gbc" && !s.CanReorder,
+        check(s.ActiveWorkspace.Kind == WorkspaceModeKind.FlashGbx && s.ActiveBurnPolicy?.Engine == BurnEngine.FlashGbx && s.ImageExtension == "gbc" && !s.CanReorder,
             "启用 FlashGBX 后应最高优先级路由至 FlashGbxWorkspaceMode");
 
         string workDir = Path.Combine(tempRoot, "mode_blocks_fgbx");

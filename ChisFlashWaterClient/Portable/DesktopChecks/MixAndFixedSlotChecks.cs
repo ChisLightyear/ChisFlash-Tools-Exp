@@ -225,6 +225,9 @@ internal static class MixAndFixedSlotChecks
             LastPortField.SetValue(s, "COM21");
             s.ChooseMenu(0, menuPath);
             var pre32 = s.PrepareBurnPreflight();
+            string gapNotice = ChisFlashWaterClient.Services.LocalizedText.T("client", "burn_bank_readback_gap", "");
+            check(gapNotice.Length > 0 && pre32.ConfirmMessage.Contains(gapNotice) && !pre8.ConfirmMessage.Contains(gapNotice),
+                "仅完整镜像校验声明与实际不符的卡型需展示差异");
             check(pre32.CanProceed && pre32.ConfirmMessage.Contains("16in1"),
                 "M39: MBC5 MAX 32M 烧录确认必须提醒匹配 16in1 固件。");
 

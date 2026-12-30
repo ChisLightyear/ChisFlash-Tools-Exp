@@ -303,7 +303,7 @@ internal static class NorWriteEngineChecks
             var bus = new ScriptedBusTransport(call => call == 1 ? false : true, throwOnRestore: true);
             using var protocol = new WaterDeviceProtocol(bus);
             var geo = new NorGeometryInfo { DeviceSizeBytes = 0x08000000, SectorSizeBytes = SectorSize, BufferWriteBytes = 512 };
-            var backend = GbaNorBackends.Create(protocol, geo, isWaterLink: false, directLinear: false, bufferWriteBytes: 512);
+            var backend = GbaNorBackends.Create(protocol, geo, GbaWriteRoute.Bucket, bufferWriteBytes: 512);
             bool mainFailed = false;
             try { backend.EraseSector(0x400000, SectorSize); }
             catch (IOException ex) when (ex.Message.Contains("bucket 1", StringComparison.OrdinalIgnoreCase)) { mainFailed = true; }

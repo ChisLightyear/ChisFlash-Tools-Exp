@@ -41,7 +41,7 @@ internal sealed partial class Form1
         WaterCartScanResult after = plan.Operation switch
         {
             WorkspaceWriteOperation.Clear => ClearOnDevice(plan.Layout, kind, token),
-            WorkspaceWriteOperation.Image => ProgramImage(plan.Layout, kind, token),
+            WorkspaceWriteOperation.Image => ProgramImage(plan, kind, token),
             _ => ImportRomFilesOnDevice(name, kind, plan.Layout, plan.Rows, plan.Profile, false,
                 plan.Font, null, plan.GbcLanguage, plan.GbaMenu, token, plan.AllowEmptyDirectory,
                 plan.EraseMenu, plan.SingleGame),
@@ -56,7 +56,7 @@ internal sealed partial class Form1
 
     // 规划保留手选卡型和菜单，容量补全只作用于本次写入布局。
     private sealed record WorkspaceWritePlan(
-        WorkspaceWriteOperation Operation, WaterCartScanResult Layout, BurnProfileMode Profile,
+        WorkspaceWriteOperation Operation, WaterCartScanResult Layout, BurnProfileMode Profile, BurnPolicy Policy, bool HasMenu,
         IReadOnlyList<WorkspaceListRow> Rows, string? Font, GbcMenuLanguageMode GbcLanguage,
         GbaMenuSelection GbaMenu, bool AllowEmptyDirectory, bool EraseMenu, PendingRomImportItem? SingleGame);
 
@@ -75,7 +75,7 @@ internal sealed partial class Form1
         if (freeGbc && !HasMenu && !eraseMenu)
             single = rows.SingleOrDefault()?.PendingItem ?? throw new InvalidOperationException(
                 ShellText("请添加待写入的游戏。", "Add a game to write."));
-        return new(operation, IsGb ? hardware : ResolveWriteLayout(hardware), Profile, rows,
+        return new(operation, IsGb ? hardware : ResolveWriteLayout(hardware), Profile, ActiveBurnPolicy!, HasMenu, rows,
             FontPath, GetSelectedGbcMenuLanguageMode(), menuSelection,
             freeGbc && HasMenu && rows.Count == 0, eraseMenu, single);
     }
@@ -106,32 +106,29 @@ internal sealed partial class Form1
         return clear ? GbaWorkspaceClearPlan.BuildClearedScanResult(scan) : GbaWorkspaceClearPlan.BuildHeadRemovedScan(scan);
     }
 
-    private WaterCartScanResult ProgramImage(WaterCartScanResult scan, ProgrammerKind kind, CancellationToken token)
+    private WaterCartScanResult ProgramImage(WorkspaceWritePlan plan, ProgrammerKind kind, CancellationToken token)
     {
-        if (HasMenu && HeadAtRisk) throw new InvalidOperationException(ShellText("请先确认原游戏的导出选择。", "Resolve the installed game export first."));
+        var scan = plan.Layout;
+        bool hasMenu = plan.HasMenu;
+        if (hasMenu && HeadAtRisk) throw new InvalidOperationException(ShellText("请先确认原游戏的导出选择。", "Resolve the installed game export first."));
         byte[] image = BuildImage(scan, token);
         int sector = scan.Geometry.SectorSizeBytes;
-        if (image.Length > scan.Geometry.DeviceSizeBytes || !HasMenu && image.Length > ChisFlash10Image.CapacityBytes)
+        if (image.Length > scan.Geometry.DeviceSizeBytes || !hasMenu && image.Length > ChisFlash10Image.CapacityBytes)
             throw new InvalidDataException(T("client", "image_exceeds_nor", "Image exceeds NOR capacity."));
         token.ThrowIfCancellationRequested();
         var after = GbaScanAfterWrite(image, scan);
-        if (Profile == BurnProfileMode.ChisFlash10 && kind != ProgrammerKind.BeggarLegacy)
-            throw new InvalidOperationException("ChisFlash 1.0V · Beggar");
+        var route = GbaNorBackends.ResolveImageRoute(plan.Policy, scan,
+            isBeggar: kind == ProgrammerKind.BeggarLegacy, hasMenu: hasMenu);
         using var protocol = new WaterDeviceProtocol(RequirePort(), ReportTransferredBytes) { TransferCancellation = token };
         OpenProgrammerProtocol(protocol, kind);
-        bool canUseEngineForLegacySingle =
-            Profile != BurnProfileMode.ChisFlash10 &&
-            !scan.Geometry.IsCfiWindowBlank &&
-            scan.Geometry.BufferWriteBytes > 0 &&
-            RomRangeReader.UsesDirectLinearGbaAddressing(scan, true);
-        if (!HasMenu && kind == ProgrammerKind.BeggarLegacy && !canUseEngineForLegacySingle)
+        if (route == GbaWriteRoute.Legacy)
         {
-            WriteLegacyImage(protocol, image, scan, token);
+            WriteLegacyImage(protocol, image, scan, plan.Policy, token);
             return after;
         }
 
         IReadOnlyList<WaterNorWriteSegment> segments;
-        if (HasMenu)
+        if (hasMenu)
             segments = GbaCardWritePlan.Multicart(image, scan.Geometry.DeviceSizeBytes, sector);
         else
         {
@@ -142,28 +139,56 @@ internal sealed partial class Form1
             aligned.AsSpan(image.Length).Fill(0xff);
             segments = [new() { StartAddress = 0, Data = aligned, Label = "GBA ROM" }];
         }
-        bool directLinearSingle = !HasMenu && RomRangeReader.UsesDirectLinearGbaAddressing(scan, true);
         var clear = PendingGbaWorkspaceEraseSectors(scan, segments);
-        if (!HasMenu && kind == ProgrammerKind.BeggarLegacy)
+        if (!hasMenu && kind == ProgrammerKind.BeggarLegacy)
         {
             BeginMeasuredProgress(segments[0].Label,
                 CountSegmentProgressWorkBytes(segments[0], scan.Geometry) + (long)clear.Length * sector,
                 CountSegmentProgressUnits(segments[0], scan.Geometry) + clear.Length);
         }
-        EraseGbaWorkspaceSectors(protocol, kind, scan, clear, UseDirectGbaWorkspaceErase(scan, Profile), token);
-        ProgramNorSegments(protocol, kind, scan.Geometry, segments, token, HasMenu ? Profile : null, directLinearSingle);
+        EraseGbaWorkspaceSectors(protocol, kind, scan, clear, UseDirectGbaWorkspaceErase(scan, plan.Profile), token);
+        ProgramNorSegments(protocol, kind, scan.Geometry, segments, token, hasMenu ? plan.Policy : null, route);
         CompleteGbaRomProgress(protocol);
         return after;
     }
 
-    private void WriteLegacyImage(WaterDeviceProtocol protocol, byte[] image, WaterCartScanResult scan, CancellationToken token)
+    // 分段写入保持每段一个阶段，批量扇区重写仍在同一阶段合并补丁。
+    private void ExecuteNorStages(WaterDeviceProtocol protocol, GbaWriteRoute route, NorGeometryInfo geometry,
+        IReadOnlyList<NorWriteStage> stages, bool originalBeggarWindow,
+        int selectedBucket, bool emitLogs, CancellationToken cancellationToken)
+    {
+        var backend = GbaNorBackends.Create(protocol, geometry, route, GetEffectiveBufferWriteBytes(geometry),
+            originalBeggarWindow: originalBeggarWindow, initialSelectedBucket: selectedBucket);
+        var plan = new NorWritePlan(
+            stages,
+            new NorWriteOptions(
+                SmartDiff: SmartDiffWriteEnabled,
+                VerifyAfterWrite: VerifyAfterWriteEnabled,
+                SkipBlankProgram: true));
+        var callbacks = NorWriteCallbacks.Create(
+            emitVerboseSectorLogs: emitLogs,
+            beginPhase: (units, erasing, detail, totalBytes) =>
+                BeginMeasuredProgressPhase(units, erasing, detail, totalBytes),
+            advance: (bytesDelta, unitsDelta, detail) =>
+                AdvanceMeasuredProgress(bytesDelta, unitsDelta, detail),
+            startEraseTimer: StartLandscapeErase,
+            finishEraseSector: FinishLandscapeErase,
+            romTiming: protocol.RomTiming,
+            log: AppendLog,
+            logProgress: AppendProgressLog,
+            formatPhaseDetail: BuildProgressDetailText);
+
+        NorFlashWriteEngine.Execute(backend, plan, callbacks, cancellationToken, restoreBankOnExit: true);
+    }
+
+    private void WriteLegacyImage(WaterDeviceProtocol protocol, byte[] image, WaterCartScanResult scan, BurnPolicy policy, CancellationToken token)
     {
         var clear = PendingGbaWorkspaceEraseSectors(scan, [new WaterNorWriteSegment { Data = image }]);
         int sectorSize = ResolveGbaPpbSectorSizeBytes(scan);
         string label = workspaceRows.Count == 1 ? GetWorkspaceRowDisplayTitle(workspaceRows[0]) : "GBA ROM";
         void WriteWord(uint address, ushort word)
         {
-            bool ok = Profile == BurnProfileMode.ChisFlash10
+            bool ok = policy.Engine == BurnEngine.LegacyGba
                 ? protocol.TryWriteRom(address, BitConverter.GetBytes(word))
                 : protocol.TryWriteGbaNorCommands([(address, word)], Timeout.Infinite);
             if (!ok) throw new IOException(protocol.DescribeLastAckFailure());

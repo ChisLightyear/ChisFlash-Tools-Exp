@@ -614,6 +614,7 @@ internal sealed partial class Form1
         CancellationToken cancellationToken = default, int selectedBucket = -1)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var segmentPolicy = plannedImports.Count == 0 ? null : BurnPolicyCatalog.Current.ForCard(FindCartridge(burnProfileMode)!);
         PrepareWorkspaceImportWriteSegments(plannedImports, pendingPreparations, scanResult.Geometry, cancellationToken);
         uint[] clearSectors = PendingGbaWorkspaceEraseSectors(scanResult, plannedImports.SelectMany(import => import.WriteSegments));
         if (scanResult.MenuConfig.IsDetected && HasPendingGbaWorkspaceClear() && metadataPlan.StatusSector is { } updatedStatus && headAreaRewritePlan is null)
@@ -657,7 +658,7 @@ internal sealed partial class Form1
                              ? 1
                              : 0))
         {
-            ProgramNorSegments(protocol, programmerKind, scanResult.Geometry, import.WriteSegments, cancellationToken, burnProfileMode);
+            ProgramNorSegments(protocol, programmerKind, scanResult.Geometry, import.WriteSegments, cancellationToken, segmentPolicy);
         }
 
         if (headAreaRewritePlan is not null)
@@ -1429,8 +1430,8 @@ internal sealed partial class Form1
         NorGeometryInfo geometry,
         IReadOnlyList<WaterNorWriteSegment> segments,
         CancellationToken cancellationToken = default,
-        BurnProfileMode? burnProfileMode = null,
-        bool directLegacyAddress = false)
+        BurnPolicy? policy = null,
+        GbaWriteRoute? imageRoute = null)
     {
         if (segments.Count == 0) return;
         var sectorMap = NorSectorMap.FromGeometry(geometry, WaterWlMappingCodec.SectorSize);
@@ -1446,18 +1447,10 @@ internal sealed partial class Form1
             }
         }
 
-        bool originalBeggarWindow =
-            burnProfileMode is (BurnProfileMode.BeggarNoBattery or BurnProfileMode.BeggarFram or BurnProfileMode.BeggarWithBattery) &&
-            serialPorts.TryGetValue(protocol.PortName, out var entry) && entry.Module is Programmers.BeggarProgrammer;
-        ushort bufferWriteBytes = GetEffectiveBufferWriteBytes(geometry);
-        var backend = GbaNorBackends.Create(
-            protocol,
-            geometry,
-            isWaterLink: programmerKind != ProgrammerKind.BeggarLegacy,
-            directLinear: directLegacyAddress,
-            bufferWriteBytes: bufferWriteBytes,
-            originalBeggarWindow: originalBeggarWindow,
-            initialSelectedBucket: -1);
+        var route = imageRoute ?? (programmerKind == ProgrammerKind.BeggarLegacy
+            ? GbaWriteRoute.Bucket : GbaWriteRoute.WaterLink);
+        bool originalBeggarWindow = policy?.UsesOriginalWindow(
+            serialPorts.TryGetValue(protocol.PortName, out var entry) && entry.Module is Programmers.BeggarProgrammer) == true;
 
         var stages = segments
             .Select(seg => new NorWriteStage(
@@ -1465,25 +1458,7 @@ internal sealed partial class Form1
                 [new NorWritePatch(seg.StartAddress, seg.Data, seg.Label)],
                 EraseOnly: seg.EraseOnly))
             .ToArray();
-        var plan = new NorWritePlan(
-            stages,
-            new NorWriteOptions(
-                SmartDiff: SmartDiffWriteEnabled,
-                VerifyAfterWrite: VerifyAfterWriteEnabled,
-                SkipBlankProgram: true));
-        var callbacks = NorWriteCallbacks.Create(
-            emitVerboseSectorLogs: false,
-            beginPhase: (units, erasing, detail, totalBytes) =>
-                BeginMeasuredProgressPhase(units, erasing, detail, totalBytes),
-            advance: (bytesDelta, unitsDelta, detail) =>
-                AdvanceMeasuredProgress(bytesDelta, unitsDelta, detail),
-            startEraseTimer: StartLandscapeErase,
-            finishEraseSector: FinishLandscapeErase,
-            romTiming: protocol.RomTiming,
-            log: AppendLog,
-            logProgress: AppendProgressLog,
-            formatPhaseDetail: BuildProgressDetailText);
-
-        NorFlashWriteEngine.Execute(backend, plan, callbacks, cancellationToken, restoreBankOnExit: true);
+        ExecuteNorStages(protocol, route, geometry, stages,
+            originalBeggarWindow, -1, false, cancellationToken);
     }
 }

@@ -3,6 +3,8 @@ using ClientText = ChisFlashWaterClient.Services.LocalizedText;
 
 namespace ChisFlashWaterClient;
 
+internal enum GbaWriteRoute { Legacy, Direct, Bucket, WaterLink }
+
 /// <summary>
 /// 第 3 层 GBA NOR 后端集合与工厂：
 /// - BeggarDirectGbaBackend：盖中盖与 LK(FlashGBX/GBxCart/碳酸钙/Joey Jr) 0..32 MiB 直连线性单卡；
@@ -22,22 +24,34 @@ internal static class GbaNorBackends
     private const int EraseSectorTimeoutMs = 30_000;
     private const uint WaterLinkNorChipWords = 128u * 1024u * 1024u / 2u; // 0x0400_0000
 
-    internal static INorFlashBackend Create(
-        WaterDeviceProtocol protocol,
-        NorGeometryInfo geometry,
-        bool isWaterLink,
-        bool directLinear,
-        ushort bufferWriteBytes,
-        bool originalBeggarWindow = false,
-        int initialSelectedBucket = -1,
-        int defaultSectorSizeBytes = 0x20000)
+    // 只消费现有扫描结果。原版单卡在 CFI 或缓冲条件不足时仍走旧事务。
+    internal static GbaWriteRoute ResolveImageRoute(BurnPolicy policy, WaterCartScanResult scan, bool isBeggar, bool hasMenu)
     {
-        var sectorMap = NorSectorMap.FromGeometry(geometry, defaultSectorSizeBytes);
-        if (isWaterLink)
-            return new WaterLinkGbaBackend(protocol, geometry, sectorMap, bufferWriteBytes);
-        if (directLinear)
-            return new BeggarDirectGbaBackend(protocol, geometry, sectorMap, bufferWriteBytes);
-        return new BeggarBucketGbaBackend(protocol, geometry, sectorMap, bufferWriteBytes, originalBeggarWindow, initialSelectedBucket);
+        if (policy.Engine is not (BurnEngine.LegacyGba or BurnEngine.GbaSingle or BurnEngine.GbaMulticart))
+            throw new ArgumentException($"Not a GBA image strategy: {policy.Id}", nameof(policy));
+        if (policy.Engine == BurnEngine.LegacyGba && !isBeggar)
+            throw new InvalidOperationException("ChisFlash 1.0V · Beggar");
+        if (!isBeggar) return GbaWriteRoute.WaterLink;
+        if (hasMenu) return GbaWriteRoute.Bucket;
+        if (policy.Engine == BurnEngine.LegacyGba || scan.Geometry.IsCfiWindowBlank ||
+            scan.Geometry.BufferWriteBytes <= 0 || !RomRangeReader.UsesDirectLinearGbaAddressing(scan, true))
+            return GbaWriteRoute.Legacy;
+        return GbaWriteRoute.Direct;
+    }
+
+    internal static INorFlashBackend Create(
+        WaterDeviceProtocol protocol, NorGeometryInfo geometry, GbaWriteRoute route,
+        ushort bufferWriteBytes, bool originalBeggarWindow = false, int initialSelectedBucket = -1)
+    {
+        var sectorMap = NorSectorMap.FromGeometry(geometry, 0x20000);
+        return route switch
+        {
+            GbaWriteRoute.WaterLink => new WaterLinkGbaBackend(protocol, geometry, sectorMap, bufferWriteBytes),
+            GbaWriteRoute.Direct => new BeggarDirectGbaBackend(protocol, geometry, sectorMap, bufferWriteBytes),
+            GbaWriteRoute.Bucket => new BeggarBucketGbaBackend(protocol, geometry, sectorMap, bufferWriteBytes,
+                originalBeggarWindow, initialSelectedBucket),
+            _ => throw new ArgumentOutOfRangeException(nameof(route)),
+        };
     }
 
     private static string FormatProgramFailure(uint sectorAddress, int offset, WaterDeviceProtocol protocol) =>

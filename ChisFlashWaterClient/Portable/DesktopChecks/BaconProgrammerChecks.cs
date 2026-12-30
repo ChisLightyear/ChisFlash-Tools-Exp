@@ -136,7 +136,7 @@ internal static class BaconProgrammerChecks
             SectorSizeBytes = 0x20000,
             BufferWriteBytes = 64,
         };
-        var backend = GbaNorBackends.Create(protocol, geo, isWaterLink: false, directLinear: true, bufferWriteBytes: 64);
+        var backend = GbaNorBackends.Create(protocol, geo, GbaWriteRoute.Direct, bufferWriteBytes: 64);
         byte[] patch = Enumerable.Range(0, 0x20000).Select(i => (byte)(0x55 ^ (i * 29) ^ (i >> 8))).ToArray();
         var plan = new NorWritePlan(
             [new NorWriteStage("test", [new NorWritePatch(0x20000, patch)])],
@@ -217,7 +217,7 @@ internal static class BaconProgrammerChecks
             SectorSizeBytes = 0x20000,
             BufferWriteBytes = 64,
         };
-        var backend = GbaNorBackends.Create(protocol, geo, isWaterLink: false, directLinear: true, bufferWriteBytes: 64);
+        var backend = GbaNorBackends.Create(protocol, geo, GbaWriteRoute.Direct, bufferWriteBytes: 64);
         byte[] gbaPatch = Enumerable.Range(0, 0x20000).Select(i => (byte)(0x33 ^ (i * 17) ^ (i >> 9))).ToArray();
         var res = NorFlashWriteEngine.Execute(
             backend,

@@ -209,9 +209,10 @@ internal sealed partial class Form1
         WaterCartScanResult expected,
         byte[] image,
         CancellationToken cancellationToken,
-        bool isRtcSingleGame = false,
+        BurnPolicy policy,
         int? sourceRomBytes = null)
     {
+        bool isRtcSingleGame = policy.Engine == BurnEngine.GbcRtc;
         cancellationToken.ThrowIfCancellationRequested();
         using var protocol = new WaterDeviceProtocol(port, ReportTransferredBytes);
         protocol.GbcProgramLimit = expected.Geometry.ByteProgramLimit;
@@ -351,7 +352,7 @@ internal sealed partial class Form1
             };
             GbcNorImageWriter.WriteForSectorMap(writeImage, burn.DeviceSizeBytes, sectors,
                 eraseSector, programBank, restoreBank, progress, cancellationToken);
-            if (isRtcSingleGame && (sourceRomBytes ?? 0) > 0x200000 && protocol.GbLinkGbc is null)
+            if (policy.NeedsRtcSample(sourceRomBytes ?? 0, protocol.GbLinkGbc is not null))
             {
                 byte[] sample1 = new byte[16];
                 byte[] sample80 = new byte[16];

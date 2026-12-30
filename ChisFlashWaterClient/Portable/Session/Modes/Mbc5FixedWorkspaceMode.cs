@@ -219,6 +219,9 @@ internal sealed partial class Form1
             detail += s.ShellText("将完整擦写 NOR，覆盖卡内所有游戏。独立 SRAM 保留。",
                 "Erase the entire NOR and replace all games. Separate SRAM is preserved.");
             detail += "\n\n" + s.BuildMbc5FirmwareMatchNotice();
+            if (s.ActiveCartridge is { } card && card.Burn.HasVerificationGap(card.Nor.VerifyPolicy))
+                detail += "\n" + s.T("client", "burn_bank_readback_gap",
+                    "The profile calls for per-bank verification. This write path does not compare the programmed banks with the image.");
             var slotLines = Enumerable.Range(1, s.ActiveMbc5Layout.NumberOfSlots - 1)
                 .Select(slot => (Slot: slot, Content: s.ActiveMbc5Layout.GetContent(slot)))
                 .Where(x => x.Content is not null)
@@ -250,7 +253,7 @@ internal sealed partial class Form1
                     "VFHRAM reserves a system area and cannot be written using fixed-slot or full-image modes."));
 
             byte[] image = s.ActiveMbc5Layout.BuildImage();
-            s.WriteGbcImageOnDevice(name, scan, image, token, isRtcSingleGame: false, sourceRomBytes: null);
+            s.WriteGbcImageOnDevice(name, scan, image, token, s.ActiveBurnPolicy!, sourceRomBytes: null);
             scan.Mbc5FixedSlotRomImage = image;
             s.mbc5ScannedSaveLayout = s.ActiveMbc5AppliedLayout = s.ActiveMbc5Layout.Snapshot();
             if (s.ActiveMbc5Layout.GetContent(0) is { Data.Length: >= 0x4020 } menu &&

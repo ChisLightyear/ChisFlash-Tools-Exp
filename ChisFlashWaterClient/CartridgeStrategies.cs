@@ -63,6 +63,7 @@ internal sealed record CartridgeModuleBundle(
     ICartridgeSaveIoStrategy SaveIo,
     ICartridgeConfigStrategy Config)
 {
+    internal BurnPolicy Burn => BurnPolicyCatalog.Current.ForCard(Entry);
     internal CartridgePowerPolicy Power => Entry.Power;
     internal CartridgeGpioCapabilities Gpio => Entry.Gpio;
 }
