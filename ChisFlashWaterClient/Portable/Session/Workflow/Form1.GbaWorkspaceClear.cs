@@ -38,7 +38,7 @@ internal sealed partial class Form1
     private uint[] PendingGbaWorkspaceEraseSectors(WaterCartScanResult scan, IEnumerable<WaterNorWriteSegment>? replacements = null)
     {
         var writes = replacements?.ToArray() ?? [];
-        uint[] clear = HasPendingGbaWorkspaceClear() && ReferenceEquals(gbaWorkspaceClearSource, scan)
+        uint[] clear = HasPendingGbaWorkspaceClear() && ReferenceEquals(gbaWorkspaceClearSource, scan.SourceScan)
             ? GbaWorkspaceClearPlan.BuildEraseSectors(scan, writes, clearGbaGameArea) : [];
         var headers = GbaWorkspaceClearPlan.PlanMappedGameHeadErases(scan, removedGbaGames);
         return clear.Concat(headers.Where(address => !writes.Any(segment => segment.Data.Length > 0 &&

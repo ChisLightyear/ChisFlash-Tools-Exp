@@ -224,6 +224,40 @@ internal static class MtpCartridgeChecks
             string title = session.Scan!.Entries[2].Title;
             check(title.Length == 64 && title.EndsWith("[nopatch]") && session.ReadGame(2, default)[12292] == 4,
                 "MTP 关闭 WAITCNT 后未保留标记或原指令。");
+            check(session.HasInstalledCartCover(0), "已有 MTP 封面未显示");
+            session.SetCover(0, null);
+            check(session.IsCoverCleared(0) && !session.HasInstalledCartCover(0) &&
+                session.HasPendingWorkspaceChanges(), "MTP 清除封面未进入草稿");
+            check(session.HasOriginalInstalledCartCover(0), "清除草稿应保留卡内封面状态供撤销");
+            session.RevertCover(0);
+            check(session.HasInstalledCartCover(0) && !session.Changed, "撤销封面删除时不应有残留变更");
+            session.SetCover(0, null);
+            int beforeClear = fake.Changes.Count;
+            session.Burn(default);
+            check(fake.Changes.Skip(beforeClear).SequenceEqual(["-Renamed.png"]) &&
+                !session.Scan!.MtpCoverObjectMap.ContainsKey(0) && session.Scan.MtpCoverObjectMap.ContainsKey(1) &&
+                !session.Changed, "MTP 清除封面应只删除目标对象并同步视图");
+            session.SetCover(0, null);
+            check(!session.Changed, "无封面时清除应无变化");
+            using (var tight = new Form1 { Confirm = _ => true })
+            {
+                tight.SelectDevice(choice);
+                tight.ApplyScanForPreview(new WaterCartScanResult { IsMtpMode = true, MtpDeviceId = device.DeviceId,
+                    MtpStorageTotalBytes = 4UL << 20, MtpStorageFreeBytes = 4UL << 20 });
+                string otherPath = Path.Combine(Path.GetDirectoryName(path)!, "second.gba");
+                File.WriteAllBytes(otherPath, rom);
+                tight.Import([path, otherPath]);
+                check(tight.GetCapacitySummary() is { AllocatedTotalBytes: 8388608, PendingBytes: 8388608 } &&
+                    !tight.PrepareBurnPreflight().CanProceed && tight.Rows().Any(r => r.IsOverflowRow),
+                    "MTP 容量和预检都应逐游戏按 4 MiB 对齐");
+                tight.Remove(1);
+                check(tight.PrepareBurnPreflight().CanProceed, "恰好装满时不应拦截");
+                tight.Scan!.MtpStorageFreeBytes = 0;
+                check(!tight.PrepareBurnPreflight().CanProceed && tight.Rows().Any(r => r.IsOverflowRow),
+                    "设备报告无剩余空间时不可仅按列表计算");
+                tight.Remove(0);
+                check(!tight.Changed, "撤销新增 ROM 后应清除待提交状态");
+            }
             fake.FailSave = true;
             bool failed = false;
             try { session.ImportSave(1, sav, default); }

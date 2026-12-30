@@ -124,6 +124,7 @@ internal sealed partial class Form1
         }
 
         var mode = ActiveWorkspace;
+        mode.ValidateImportBatch(expanded.Length, sources.Count);
         var filteredSources = sources;
         if (replace is null)
         {
@@ -763,6 +764,10 @@ internal sealed partial class Form1
         ActiveWorkspace.ExportImage(path, token);
     }
 
+    internal WaterCartScanResult ResolveWriteLayout(WaterCartScanResult hardware) =>
+        hardware.Nor.Geometry is { IsCfiWindowBlank: false, DeviceSizeBytes: > 0, SectorSizeBytes: > 0 }
+            ? hardware : PlanningScan(hardware);
+
     private WaterCartScanResult PlanningScan(WaterCartScanResult? hardware)
     {
         int capacity = IsGb ? IsFixed ? ActiveMbc5Layout.ImageCapacityBytes : IsRtc ? SelectedGbcImageCapacity() : 32 << 20
@@ -779,7 +784,6 @@ internal sealed partial class Form1
 
     private byte[] BuildStandardRowListImage(WaterCartScanResult layout, CancellationToken token)
     {
-        if (IsVfhramWorkspace()) throw new InvalidOperationException(ShellText("VFHRAM 请使用按游戏导出。", "Export individual VFHRAM games."));
         if (!HasMenu)
         {
             if (workspaceRows.Count != 1) throw new InvalidOperationException(ShellText("请选择一个游戏。", "Select one game."));

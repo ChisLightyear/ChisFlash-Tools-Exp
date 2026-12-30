@@ -13,10 +13,10 @@ internal sealed partial class Form1
 
     private string? GetInstalledGbaMenuTitleDraft(WaterCartScanResult? scan) =>
         gbaDraftMenu is null && !gbaMenuRemoved && !HasPendingGbaWorkspaceClear() && scan?.IsBeggarMaxGbcMode == false
-            ? GetRomHeaderTitleDraft(scan) : null;
+            ? GetRomHeaderTitleDraft(scan.SourceScan) : null;
 
     private string? GetGbcFreeMenuTitleDraft(WaterCartScanResult scan) => gbcFreeMenuDraft.HasValue
-        ? GetRomHeaderTitleDraft(gbcFreeMenuDraftTitleKey) : gbcFreeMenuHidden ? null : GetRomHeaderTitleDraft(scan);
+        ? GetRomHeaderTitleDraft(gbcFreeMenuDraftTitleKey) : gbcFreeMenuHidden ? null : GetRomHeaderTitleDraft(scan.SourceScan);
 
     private byte[] ReadGbaRomTitleSector(WaterDeviceProtocol protocol, ProgrammerKind kind, uint address, int sectorSize, string title)
     {

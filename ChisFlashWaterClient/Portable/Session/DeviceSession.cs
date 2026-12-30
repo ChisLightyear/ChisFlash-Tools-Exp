@@ -42,25 +42,33 @@ internal sealed partial class Form1 : IDisposable
     internal Func<string, bool, RomHeaderRepairChoice>? ConfirmRomHeaderRepairBatch { get; init; }
     internal WaterCartScanResult? Scan => currentScanResult;
     internal BurnProfileMode Profile { get; private set; } = BurnProfileMode.BeggarFram;
-    internal bool IsMtpSession => Module?.Protocol == ProgrammerProtocol.Mtp ||
+    internal bool IsMtpSession => currentScanResult?.IsMtpMode == true || Module?.Protocol == ProgrammerProtocol.Mtp ||
         port?.PortName.StartsWith("MTP::", StringComparison.Ordinal) == true;
     internal bool IsGb => lastSelectedBeggarCartMode == BeggarCartMode.Gb;
     internal string? PortName => port?.PortName;
     internal ProgrammerModule? Module => port?.Module;
-    internal bool IsMix => Profile == BurnProfileMode.FcMbcx;
-    internal bool IsFixed => IsMbc5FixedSlotMode();
-    internal bool IsRtc => IsGbcRawImageMode();
+    // 自定义配置不继承后台普通卡型的 GPIO、震感库和供电策略。
+    internal CartridgeModuleBundle? ActiveCartridge => IsFlashGbxSession ? null :
+        CartridgeModuleResolver.ResolveByLegacyMode(Profile.ToString());
+    internal bool IsMix => !IsFlashGbxSession && Profile == BurnProfileMode.FcMbcx;
+    internal bool IsFixed => !IsFlashGbxSession && IsMbc5FixedSlotMode();
+    internal bool IsRtc => !IsFlashGbxSession && IsGbcRawImageMode();
     internal bool IsSingle => IsFlashGbxSession || (IsGb
-        ? CartridgeModuleResolver.ResolveByLegacyMode(Profile.ToString())?.Nor.IsSingleGame == true
+        ? ActiveCartridge?.Nor.IsSingleGame == true
         : IsGbaSingleProfileSelected());
-    internal bool CanHaveMenu => !IsFlashGbxSession && !IsSingle && !IsMix && Profile is not (BurnProfileMode.GbcUnselected or BurnProfileMode.Vfhram);
+    internal bool CanHaveMenu => ActiveWorkspace.CanChooseMenu;
+    internal bool CanEditWorkspaceGame => ActiveWorkspace.CanEditGame;
+    internal bool CanImportWorkspaceRom => ActiveWorkspace.CanImportRom;
+    internal bool CanExportWorkspaceImage => ActiveWorkspace.CanExportImage;
+    internal bool CanBurnWorkspace => !IsOfficialCartridgeSession && (IsFlashGbxSession ? Changed : HasContent || Changed);
+    internal bool CanChooseProfile => !IsMtpSession && !IsFlashGbxSession;
     internal string ProfileName(BurnProfileMode mode) => GetBurnProfileModeDisplayName(mode);
 
     private SerialPortEntry? GetSelectedSerialPort() => port;
     private BeggarCartMode GetSelectedBeggarCartMode() => lastSelectedBeggarCartMode;
     private BurnProfileMode GetSelectedBurnProfileMode() => Profile;
     private CartridgePowerPolicy? GetActivePowerPolicy() => FindCartridge(Profile)?.Power;
-    private ICartridgeSaveIoStrategy? GetActiveSaveIo() => CartridgeModuleResolver.ResolveByLegacyMode(Profile.ToString())?.SaveIo;
+    private ICartridgeSaveIoStrategy? GetActiveSaveIo() => ActiveCartridge?.SaveIo;
     private GbaMenuSelection GetSelectedGbaMenuSelection() => menuSelection;
     private GbcMenuLanguageMode GetSelectedGbcMenuLanguageMode() => gbcFreeMenuDraft ?? preferredGbcMenuLanguage;
     private bool TryGetSelectedEntry(out WaterCartEntry? entry) => (entry = selectedEntry) is not null;
@@ -94,6 +102,7 @@ internal sealed partial class Form1 : IDisposable
         }
         bool portChanged = !string.Equals(choice?.Port, port?.PortName, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(choice?.Id, port?.PnpDeviceId, StringComparison.OrdinalIgnoreCase);
+        if (choice?.Module?.Protocol == ProgrammerProtocol.Mtp) ExitFlashGbxMode();
         if (portChanged) ManualProfile = false;
         legacyCoverWindow.Invalidate();
         serialPorts.Clear();
@@ -111,10 +120,11 @@ internal sealed partial class Form1 : IDisposable
         var capabilities = ActiveCapabilities;
         if (!capabilities.SupportsGb && IsGb) SetMode(false);
         if (!capabilities.SupportsGba && !IsGb) SetMode(true);
-        if (portChanged && IsGb && Profile != BurnProfileMode.GbcUnselected)
+        if (portChanged && (platformBeforeFlashGbx ?? lastSelectedBeggarCartMode) == BeggarCartMode.Gb && Profile != BurnProfileMode.GbcUnselected)
         {
             ManualProfile = false;
             Profile = BurnProfileMode.GbcUnselected;
+            if (IsFlashGbxSession) profileBeforeFlashGbx = Profile;
         }
         if (Module == choice?.Module) runtimeInfo = choice?.RuntimeInfo;
     }
@@ -145,6 +155,7 @@ internal sealed partial class Form1 : IDisposable
         if (IsMtpSession) return;
         if (gb ? !ActiveCapabilities.SupportsGb : !ActiveCapabilities.SupportsGba)
             throw new InvalidOperationException(ShellText("烧录器不支持所选模式。", "The programmer does not support this mode."));
+        ExitFlashGbxMode();
         ForgetHardware(resetProgrammer: false);
         lastSelectedBeggarCartMode = gb ? BeggarCartMode.Gb : BeggarCartMode.Gba;
         SelectProfile(gb ? BurnProfileMode.GbcUnselected : port is null ? BurnProfileMode.BeggarFram : GetDefaultBurnProfileMode(port.Kind));
@@ -157,7 +168,7 @@ internal sealed partial class Form1 : IDisposable
     internal bool IsOfficialGba => !IsGb && IsOfficialCartridgeSession;
     internal bool IsOfficialGbc => IsGb && IsOfficialCartridgeSession;
     internal bool HasCartResponse => IsFlashGbxSession
-        ? currentScanResult is { HasNorId: true } or { IsOfficialMaskRomDetected: true } || lastFlashGbxObservedId is { Length: > 0 }
+        ? currentScanResult is { HasNorId: true } or { IsOfficialMaskRomDetected: true } || LastFlashGbxObservedId is { Length: > 0 }
         : currentScanResult is { IsMtpMode: true } or { HasNorId: true } or { IsOfficialMaskRomDetected: true };
     internal bool OfficialEeprom => IsOfficialGba && GetActiveSaveIo()?.UsesEepromProtocol == true;
     internal bool OfficialMbc7 => IsOfficialGbc && Profile == BurnProfileMode.OfficialGbcMbc7;
@@ -202,18 +213,26 @@ internal sealed partial class Form1 : IDisposable
 
     internal void ApplyScanForPreview(WaterCartScanResult scan)
     {
+        if (scan.IsMtpMode) ExitFlashGbxMode();
         currentScanResult = scan;
         if (scan.IsBeggarMaxGbcMode && !IsGb) SetMode(gb: true);
         else if (!scan.IsBeggarMaxGbcMode && IsGb) SetMode(gb: false);
         currentScanResult = scan;
-        if (scan.IsMtpMode) Profile = BurnProfileMode.WaterLinkChdr;
+        if (scan.IsMtpMode)
+        {
+            lastSelectedBeggarCartMode = BeggarCartMode.Gba;
+            Profile = BurnProfileMode.WaterLinkChdr;
+        }
         else if (!ApplySuperChisDetection(scan) && !ApplyChdrDetection(scan)) TryApplyOfficialDetection(scan);
         LoadInstalled(scan);
     }
 
     internal void EnsureWritableGbaRom()
     {
-        if (IsOfficialGba || IsOfficialGbc)
+        var nor = CartridgeModuleResolver.ResolveByLegacyMode(Profile.ToString())?.Nor;
+        if (nor is { IsReadOnly: true })
+            throw new InvalidOperationException(nor.ValidateRomCount(1).Error);
+        if (IsOfficialCartridgeSession)
             throw new InvalidOperationException(T("client", "strat_rom_readonly_generic",
                 "This official cartridge has a read-only Mask ROM (export ROM and transfer saves only)."));
     }
@@ -362,6 +381,19 @@ internal sealed partial class Form1 : IDisposable
         if (IsGb && HasActiveScanResult() && currentScanResult?.IsVfhram == true && profile != BurnProfileMode.Vfhram)
             throw new InvalidOperationException(ShellText("已检出 VFHRAM 卡带，已锁定为 VFHRAM 专用卡型以保护系统区。",
                 "VFHRAM cartridge detected. Profile is locked to VFHRAM to protect the system area."));
+        if (IsFlashGbxSession)
+        {
+            var targetPlatform = profile == BurnProfileMode.GbcUnselected ||
+                FindCartridge(profile)?.Platform is CartridgePlatform.GB_GBC or CartridgePlatform.MIX
+                ? BeggarCartMode.Gb : BeggarCartMode.Gba;
+            ExitFlashGbxMode();
+            if (lastSelectedBeggarCartMode != targetPlatform)
+            {
+                ForgetHardware(resetProgrammer: false);
+                lastSelectedBeggarCartMode = targetPlatform;
+            }
+        }
+        flashGbxProbe = null;
         // 先按旧 Profile 清理已安装视图，避免 ClearInstalled 作用于新固定槽布局。
         ClearInstalled();
         Profile = profile;
@@ -476,6 +508,7 @@ internal sealed partial class Form1 : IDisposable
 
     private void ForgetHardware(bool resetProgrammer = true)
     {
+        flashGbxProbe = null;
         var prevScan = currentScanResult;
         if (resetProgrammer) runtimeInfo = null;
         ClearMenuHeaderTitleDrafts(prevScan);
@@ -508,7 +541,7 @@ internal sealed partial class Form1 : IDisposable
         bool nextIsMtp = nextModule?.Protocol == ProgrammerProtocol.Mtp ||
                          choice?.Port.StartsWith("MTP::", StringComparison.Ordinal) == true;
         if (nextIsMtp)
-            return IsGb || Profile != BurnProfileMode.WaterLinkChdr;
+            return IsFlashGbxSession || IsGb || Profile != BurnProfileMode.WaterLinkChdr;
 
         bool portChanged = !string.Equals(choice?.Port, port?.PortName, StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(choice?.Id, port?.PnpDeviceId, StringComparison.OrdinalIgnoreCase);

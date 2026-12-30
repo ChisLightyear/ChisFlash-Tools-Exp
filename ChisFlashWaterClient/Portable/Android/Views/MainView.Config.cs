@@ -26,7 +26,7 @@ public sealed partial class MainView
 
     private void OpenCartridgeConfigModal()
     {
-        var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+        var bundle = session.ActiveCartridge;
         if (bundle is null || !bundle.Config.IsAvailable) return;
 
         string title = TMf("cfg_modal_title", "Cartridge Configuration · {0}", bundle.Entry.Revision);
@@ -373,7 +373,7 @@ public sealed partial class MainView
         selectedHapticBankName = name;
         activeWorkspacePaths.Add(cachedPath);
 
-        var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+        var bundle = session.ActiveCartridge;
         string? schemaFallback = bundle?.Config.Format;
         try
         {
@@ -429,7 +429,7 @@ public sealed partial class MainView
     private async Task TrySyncHapticAfterBurnAsync(CancellationToken ct)
     {
         if (!syncHapticOnBurn) return;
-        var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+        var bundle = session.ActiveCartridge;
         if (bundle?.Config is not HapticBankV2ConfigStrategy) return;
 
         if (selectedHapticBankParsed is not { } parsed)

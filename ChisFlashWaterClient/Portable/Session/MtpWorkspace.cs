@@ -64,7 +64,8 @@ internal sealed partial class Form1
             {
                 plan.Removed.Remove(entry.EntrySlot);
                 if (title != entry.Title) plan.Renamed.Add(entry.EntrySlot, title);
-                if (mtpCoverPaths.TryGetValue(entry, out var path)) plan.Covers.Add(entry.EntrySlot, PrepareCover(path));
+                if (row.CoverClearedOverride) plan.ClearedCovers.Add(entry.EntrySlot);
+                else if (row.CoverPathOverride is { } path) plan.Covers.Add(entry.EntrySlot, PrepareCover(path));
             }
         }
         token.ThrowIfCancellationRequested();

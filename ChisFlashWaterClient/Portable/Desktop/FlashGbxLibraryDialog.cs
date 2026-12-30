@@ -235,7 +235,7 @@ internal sealed class FlashGbxLibraryDialog : Window
         btnApply.Content = TClient("fgbx_btn_apply", "Apply Profile to Cartridge");
         btnApply.Classes.Add("guide");
         btnApply.Classes.Add("primary");
-        btnApply.IsEnabled = selectedConfig is not null;
+        btnApply.IsEnabled = session.CanApplyFlashGbxConfig && selectedConfig is not null;
         btnApply.Click += (_, _) =>
         {
             if (selectedConfig is null) return;
@@ -422,7 +422,6 @@ internal sealed class FlashGbxLibraryDialog : Window
             rowBorder.PointerPressed += (_, _) =>
             {
                 selectedConfig = cfg;
-                btnApply.IsEnabled = true;
                 RenderList();
                 RenderDetail();
             };
@@ -433,7 +432,7 @@ internal sealed class FlashGbxLibraryDialog : Window
     private void RenderDetail()
     {
         detailHost.Children.Clear();
-        btnApply.IsEnabled = selectedConfig is not null;
+        btnApply.IsEnabled = session.CanApplyFlashGbxConfig && selectedConfig is not null;
         if (selectedConfig is not { } cfg)
         {
             detailHost.Children.Add(new TextBlock

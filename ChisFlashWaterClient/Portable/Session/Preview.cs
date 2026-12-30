@@ -58,7 +58,7 @@ internal sealed partial class Form1
     {
         if (row.CoverClearedOverride || row.PendingItem?.CoverCleared == true)
             return null;
-        if ((row.CoverPathOverride ?? row.PendingItem?.CoverPath ?? (row.CartEntry is { } e ? mtpCoverPaths.GetValueOrDefault(e) : null)) is string path && File.Exists(path))
+        if ((row.CoverPathOverride ?? row.PendingItem?.CoverPath) is string path && File.Exists(path))
         {
             try
             {

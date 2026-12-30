@@ -7,6 +7,7 @@ internal sealed partial class Form1
     /// <summary>GB/GBC MBC3 / MBC30 RTC（8M / 32M）单游戏原始镜像工作区行为积木。</summary>
     internal sealed class GbcRtcSingleWorkspaceMode(Form1 session) : RowListWorkspaceModeBase(session)
     {
+        public override bool CanEditGame => false;
         public override WorkspaceModeKind Kind => WorkspaceModeKind.GbcRtcSingle;
         public override string ImageExtension => "gbc";
 
@@ -71,9 +72,7 @@ internal sealed partial class Form1
             if (!s.TryValidatePendingReplacementFits(out errorMessage))
                 return false;
 
-            var effectiveScan = (scan.Geometry.IsCfiWindowBlank || scan.Geometry.DeviceSizeBytes <= 0 || scan.Geometry.SectorSizeBytes <= 0)
-                ? s.PlanningScan(scan)
-                : scan;
+            var effectiveScan = s.ResolveWriteLayout(scan);
             int effectiveCapacity = effectiveScan.Geometry.DeviceSizeBytes;
 
             if (s.gbcImageData is null)

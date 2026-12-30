@@ -19,13 +19,6 @@ internal sealed partial class Form1
 
         public override bool HasPendingChanges()
         {
-            if (s.gbaDraftMenu is not null || s.gbcFreeMenuDraft.HasValue || s.gbcFontPreviewChanged ||
-                s.gbaMenuRemoved || s.gbcFreeMenuHidden || s.HasPendingGbaWorkspaceClear() ||
-                s.removedGbaGames.Count > 0 || s.gbaDeletedMappingOnly || s.gbaSingleGameRemoved ||
-                s.HasPendingMenuHeaderTitleDraft() || s.mtpCoverPaths.Count > 0)
-            {
-                return true;
-            }
             return s.mixSnapshot is null
                 ? s.mixGames.Count > 0
                 : s.mixGames.Count != s.mixSnapshot.Games.Count ||

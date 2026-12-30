@@ -1,4 +1,5 @@
 using ChisFlash.Preview;
+using GbaMultiMenuBuilder.Md;
 using GbaMultiMenuBuilder.Services;
 
 namespace ChisFlashWaterClient;
@@ -8,6 +9,8 @@ internal sealed partial class Form1
     /// <summary>FlashGBX 自定义配置库会话积木（支持 AGB / DMG 任意自定义 Flash 脚本配置）。</summary>
     internal sealed class FlashGbxWorkspaceMode(Form1 session) : WorkspaceModeBase(session)
     {
+        public override bool CanEditGame => false;
+        public override bool CanExportImage => s.flashGbxDraftRom is not null;
         public override WorkspaceModeKind Kind => WorkspaceModeKind.FlashGbx;
         public override bool HasContent => s.flashGbxDraftRom is not null || s.currentScanResult is not null;
         public override int GameCount => s.flashGbxDraftRom is not null || s.currentScanResult?.Games.Count > 0 ? 1 : 0;
@@ -38,6 +41,12 @@ internal sealed partial class Form1
 
         public override void Clear() => s.ClearFlashGbxDraft();
 
+        public override void ValidateImportBatch(int fileCount, int sourceCount)
+        {
+            if (fileCount > 1 || sourceCount > 1)
+                throw new InvalidOperationException(s.ShellText("FlashGBX 单卡模式仅容纳一个 ROM 文件。", "FlashGBX mode accepts one ROM file."));
+        }
+
         public override HashSet<string> GetExistingImportKeys()
         {
             var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -53,10 +62,12 @@ internal sealed partial class Form1
             List<string> addedNames,
             Action<string, Exception> recordFailure)
         {
-            if (filteredSources.Count > 1)
-                throw new InvalidOperationException(s.ShellText("FlashGBX 单卡模式仅容纳一个 ROM 文件。", "FlashGBX mode accepts one ROM file."));
-            var src = filteredSources[0];
+            var src = filteredSources.Single();
             var expected = s.activeFlashGbxConfig!.IsDmg ? RomPlatform.Gbc : RomPlatform.Gba;
+            // 通用导入器把无标识 BIN 送到 MD 检查。仅未识别出平台的裸 BIN 沿用用户选择的配置。
+            if (src.Platform == RomPlatform.Md && src.MdRom is { Encoding: MdRomEncoding.Unknown, Assessment.Kind: MdCartridgeKind.Invalid } &&
+                Path.GetExtension(src.EntryName).Equals(".bin", StringComparison.OrdinalIgnoreCase))
+                src = src with { Platform = expected, MdRom = null };
             if (src.Platform != expected)
             {
                 var ex = new InvalidDataException(s.ShellText("ROM 平台与当前 FlashGBX 配置不匹配。", "ROM platform does not match the active FlashGBX config."));
@@ -65,8 +76,9 @@ internal sealed partial class Form1
                 return 0;
             }
             string materialized = s.Materialize(src);
-            s.StageFlashGbxRom(materialized);
-            addedNames.Add(Path.GetFileName(src.EntryIndex.HasValue ? src.EntryName : src.SourcePath));
+            string name = Path.GetFileName(src.EntryIndex.HasValue ? src.EntryName : src.SourcePath);
+            s.StageFlashGbxRom(materialized, BuildSourceImportKey(src, stableSourceKeys), name);
+            addedNames.Add(name);
             return 1;
         }
 

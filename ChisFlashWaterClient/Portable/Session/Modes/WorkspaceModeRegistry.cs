@@ -18,6 +18,8 @@ internal sealed partial class Form1
         internal MixWorkspaceMode Mix { get; }
         internal Mbc5FixedWorkspaceMode Mbc5Fixed { get; }
         internal GbcRtcSingleWorkspaceMode GbcRtcSingle { get; }
+        internal VfhramWorkspaceMode Vfhram { get; }
+        internal ChdrWorkspaceMode Chdr { get; }
         internal GbcFreeWorkspaceMode GbcFree { get; }
         internal GbaSingleWorkspaceMode GbaSingle { get; }
         internal GbaMulticartWorkspaceMode GbaMulticart { get; }
@@ -33,6 +35,8 @@ internal sealed partial class Form1
             Mix = new MixWorkspaceMode(session);
             Mbc5Fixed = new Mbc5FixedWorkspaceMode(session);
             GbcRtcSingle = new GbcRtcSingleWorkspaceMode(session);
+            Vfhram = new VfhramWorkspaceMode(session);
+            Chdr = new ChdrWorkspaceMode(session);
             GbcFree = new GbcFreeWorkspaceMode(session);
             GbaSingle = new GbaSingleWorkspaceMode(session);
             GbaMulticart = new GbaMulticartWorkspaceMode(session);
@@ -44,6 +48,8 @@ internal sealed partial class Form1
                 Mix,
                 Mbc5Fixed,
                 GbcRtcSingle,
+                Vfhram,
+                Chdr,
                 GbcFree,
                 GbaSingle,
                 GbaMulticart,
@@ -58,22 +64,14 @@ internal sealed partial class Form1
             if (s.IsMix) return Mix;
             if (s.IsFixed) return Mbc5Fixed;
             if (s.IsRtc) return GbcRtcSingle;
+            if (s.IsGb && s.Profile == BurnProfileMode.Vfhram) return Vfhram;
             if (s.IsGb) return GbcFree;
+            if (s.Profile == BurnProfileMode.WaterLinkChdr) return Chdr;
             if (s.IsSingle) return GbaSingle;
             return GbaMulticart;
         }
 
-        internal IWorkspaceMode Get(WorkspaceModeKind kind) => kind switch
-        {
-            WorkspaceModeKind.FlashGbx => FlashGbx,
-            WorkspaceModeKind.SuperChis => SuperChis,
-            WorkspaceModeKind.Mtp => Mtp,
-            WorkspaceModeKind.Mix => Mix,
-            WorkspaceModeKind.Mbc5Fixed => Mbc5Fixed,
-            WorkspaceModeKind.GbcRtcSingle => GbcRtcSingle,
-            WorkspaceModeKind.GbcFree => GbcFree,
-            WorkspaceModeKind.GbaSingle => GbaSingle,
-            _ => GbaMulticart,
-        };
+        internal IWorkspaceMode Get(WorkspaceModeKind kind) =>
+            All.FirstOrDefault(mode => mode.Kind == kind) ?? throw new ArgumentOutOfRangeException(nameof(kind));
     }
 }

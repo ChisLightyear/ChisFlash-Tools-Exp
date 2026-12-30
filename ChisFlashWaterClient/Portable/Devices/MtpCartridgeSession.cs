@@ -12,6 +12,7 @@ internal sealed class MtpWorkspacePlan(WaterCartScanResult scan)
     public HashSet<int> Removed { get; } = [];
     public Dictionary<int, string> Renamed { get; } = [];
     public List<MtpNewRom> Added { get; } = [];
+    public HashSet<int> ClearedCovers { get; } = [];
     public Dictionary<int, MtpCover> Covers { get; } = [];
     public long Bytes => (Menu?.Length ?? 0) + Added.Sum(r => r.Data.LongLength + (r.Cover?.Data.Length ?? 0) +
         (r.Save?.Length ?? 0)) + Covers.Values.Sum(c => c.Data.LongLength);
@@ -22,7 +23,17 @@ internal static class MtpCartridgeSession
     internal static string Text(string key, params object[] args) => LocalizedText.Tf("client", key, key, args);
     private const string Marker = "[nopatch]";
     private const ulong Bucket = 4UL << 20;
-    private static ulong Allocated(ulong size) => (size + Bucket - 1) / Bucket * Bucket;
+    internal static ulong Allocated(ulong size) => (size + Bucket - 1) / Bucket * Bucket;
+
+    // 草稿、确认和提交均按设备空闲空间加上待删除对象释放的桶计算。
+    internal static long RemainingBytes(WaterCartScanResult scan, IEnumerable<WaterCartEntry> removed,
+        IEnumerable<long> addedLengths)
+    {
+        long free = checked((long)scan.Mtp.MtpStorageFreeBytes);
+        foreach (var entry in removed) free += (long)Allocated((ulong)entry.AllocatedSizeBytesOverride);
+        foreach (long length in addedLengths) free -= (long)Allocated((ulong)length);
+        return free;
+    }
 
     // 固件只折叠 ASCII，以免关联到另一个非 ASCII 同名游戏的存档。
     internal static string Fold(string name) => string.Create(name.Length, name, (span, s) =>
@@ -159,18 +170,15 @@ internal static class MtpCartridgeSession
         foreach (var cover in plan.Covers.Values.Concat(plan.Added.Select(r => r.Cover).OfType<MtpCover>()))
             if (cover.Data.Length == 0 || cover.Extension is not (".bmp" or ".jpg" or ".png"))
                 throw new InvalidDataException(Text("mtp_cover"));
+        if (plan.ClearedCovers.Any(k => !live.ContainsKey(k) || !scan.MtpCoverObjectMap.ContainsKey(k) || plan.Covers.ContainsKey(k)))
+            throw new InvalidOperationException(Text("desk_analyze_first"));
         if (plan.Covers.Keys.Any(k => !live.ContainsKey(k)) || plan.Removed.Any(k => !scan.MtpObjectMap.ContainsKey(k)))
             throw new InvalidOperationException(Text("desk_analyze_first"));
 
-        ulong free = scan.MtpStorageFreeBytes;
-        foreach (var e in scan.Entries.Where(e => plan.Removed.Contains(e.EntrySlot)))
-            free += Allocated((ulong)e.AllocatedSizeBytesOverride);
-        foreach (var (rom, _) in added)
-        {
-            ulong need = Allocated((ulong)rom.Data.Length);
-            if (need > free) throw new IOException(Text("mtp_full"));
-            free -= need;
-        }
+        long available = RemainingBytes(scan, scan.Entries.Where(e => plan.Removed.Contains(e.EntrySlot)),
+            added.Select(a => a.Rom.Data.LongLength));
+        if (available < 0) throw new IOException(Text("mtp_full"));
+        ulong free = (ulong)available;
 
         string Write(string file, byte[] data)
         {
@@ -210,8 +218,12 @@ internal static class MtpCartridgeSession
         {
             int slot = entry.EntrySlot;
             if (live.TryGetValue(slot, out string? title))
+            {
+                if (plan.ClearedCovers.Contains(slot)) Delete(scan.MtpCoverObjectMap[slot]);
                 AddEntry(next, title, scan.MtpObjectMap[slot], (ulong)entry.AllocatedSizeBytesOverride,
-                    scan.MtpSaveObjectMap.GetValueOrDefault(slot), entry.SaveLengthBytesOverride, scan.MtpCoverObjectMap.GetValueOrDefault(slot));
+                    scan.MtpSaveObjectMap.GetValueOrDefault(slot), entry.SaveLengthBytesOverride,
+                    plan.ClearedCovers.Contains(slot) ? null : scan.MtpCoverObjectMap.GetValueOrDefault(slot));
+            }
         }
         foreach (var (rom, name) in added)
         {

@@ -16,9 +16,9 @@ public sealed partial class MainWindow
         if (session.IsFlashGbxSession && session.ActiveFlashGbxConfig is { } fgCfg)
         {
             string[] fgbxExt = fgCfg.IsDmg ? ["gb", "gbc", "bin"] : ["gba", "agb", "bin"];
-            var fgbxPicked = await Pick(TClient("desk_add_rom_title", "Add ROM"), false, fgbxExt);
+            var fgbxPicked = await Pick(TClient("desk_add_rom_title", "Add ROM"), false, [.. fgbxExt, "zip"]);
             if (fgbxPicked.Length > 0)
-                await Task.Run(() => session.StageFlashGbxRom(fgbxPicked[0]));
+                await Task.Run(() => session.ImportWithReport(fgbxPicked, 0));
             return;
         }
         int? index = replace && Selected?.Empty != true ? SelectedGame().Index : null;
@@ -129,11 +129,6 @@ public sealed partial class MainWindow
 
     private Task RemoveSelected()
     {
-        if (session.IsFlashGbxSession)
-        {
-            session.ClearFlashGbxDraft();
-            return Task.CompletedTask;
-        }
         if (Selected is not { Empty: false } row) throw new InvalidOperationException(TClient("desk_select_remove", "Select an item to remove."));
         session.Remove(row.Index);
         return Task.CompletedTask;
@@ -179,11 +174,6 @@ public sealed partial class MainWindow
 
     private async Task ClearWorkspace()
     {
-        if (session.IsFlashGbxSession)
-        {
-            session.ClearFlashGbxDraft();
-            return;
-        }
         if (session.RequiresClearWorkspaceConfirm(out _, out string msg) && !await Confirm(msg, true))
             return;
         session.Clear();
@@ -322,8 +312,7 @@ public sealed partial class MainWindow
 
     private void StartAutoOnlineCoverFetchIfNeeded()
     {
-        if (SuppressSystemNotifications || session.IsGb || session.IsMix || session.IsSingle || session.IsSuperChisSession) return;
-        if (!session.CanBatchMatchCovers) return;
+        if (SuppressSystemNotifications || !session.CanBatchMatchCovers) return;
         var mode = Services.AppConfigService.LoadOnlineCoverSource();
         if (mode == Services.OnlineCoverSourceMode.Off) return;
 
@@ -572,10 +561,6 @@ public sealed partial class MainWindow
     private async Task ProgramCard()
     {
         session.EnsureWritableGbaRom();
-        var activeBundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
-        if (activeBundle is { Nor.IsReadOnly: true })
-            throw new InvalidOperationException(activeBundle.Nor.ValidateRomCount(1).Error
-                ?? TClient("strat_rom_readonly_generic", "This official cartridge has a read-only Mask ROM (export ROM and transfer saves only)."));
 
         if (session.HasMenu && session.HeadAtRisk)
         {
@@ -640,7 +625,7 @@ public sealed partial class MainWindow
         try
         {
             if (syncHapticOnBurn &&
-                CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString())?.Config is HapticBankV2ConfigStrategy)
+                session.ActiveCartridge?.Config is HapticBankV2ConfigStrategy)
             {
                 if (selectedHapticBankParsed is not { } bank)
                 {

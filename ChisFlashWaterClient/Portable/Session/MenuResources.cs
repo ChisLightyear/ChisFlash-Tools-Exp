@@ -430,9 +430,9 @@ internal sealed partial class Form1
     {
         if (index < 0 || index >= workspaceRows.Count) return false;
         var row = workspaceRows[index];
-        return row.PendingItem is null &&
-               row.CartEntry?.MenuItem is { } mi &&
-               (mi.CoverFlags & 1) != 0;
+        return row.PendingItem is null && row.CartEntry is { } entry &&
+            (IsMtpSession ? Scan?.Mtp.MtpCoverObjectMap.ContainsKey(entry.EntrySlot) == true
+                          : entry.MenuItem is { } mi && (mi.CoverFlags & 1) != 0);
     }
 
     internal string? GetInstalledMenuTitle(int index)
@@ -487,12 +487,6 @@ internal sealed partial class Form1
         if (index < 0 || index >= workspaceRows.Count)
             throw new InvalidOperationException(T("client", "desk_select_game_first", "Select a game first."));
         var row = workspaceRows[index];
-        if (IsMtpSession && row is { PendingItem: null, CartEntry: { } mtpEntry })
-        {
-            mtpCoverPaths.Remove(mtpEntry);
-            RecalculateChangedState();
-            return;
-        }
         if (row.PendingItem is { } pending)
         {
             pending.CoverPath = null;

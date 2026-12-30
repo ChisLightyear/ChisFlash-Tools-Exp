@@ -9,6 +9,7 @@ internal sealed partial class Form1
     /// <summary>MBC5 固定槽（8 MiB 五槽 / 32 MiB MAX 1+16 槽）工作区行为积木。</summary>
     internal sealed class Mbc5FixedWorkspaceMode(Form1 session) : WorkspaceModeBase(session)
     {
+        public override bool CanChooseMenu => true;
         public override WorkspaceModeKind Kind => WorkspaceModeKind.Mbc5Fixed;
         public override bool HasMenu => s.ActiveMbc5Layout.HasMenu;
         public override bool HasContent => s.ActiveMbc5Layout.HasContent;
@@ -179,9 +180,7 @@ internal sealed partial class Form1
             errorMessage = string.Empty;
             var scan = s.currentScanResult;
             if (scan is null) return true;
-            var effectiveScan = (scan.Geometry.IsCfiWindowBlank || scan.Geometry.DeviceSizeBytes <= 0 || scan.Geometry.SectorSizeBytes <= 0)
-                ? s.PlanningScan(scan)
-                : scan;
+            var effectiveScan = s.ResolveWriteLayout(scan);
             int effectiveCapacity = effectiveScan.Geometry.DeviceSizeBytes;
             int targetImageBytes = s.ActiveMbc5Layout.ImageCapacityBytes;
             if (effectiveCapacity > 0 && targetImageBytes > effectiveCapacity)

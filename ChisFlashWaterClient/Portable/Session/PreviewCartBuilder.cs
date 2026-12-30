@@ -48,7 +48,7 @@ internal sealed partial class Form1
     }
 
     internal bool CanLaunchEmulatorPreview(int selectedIndex, bool preferSelectedGame = false) =>
-        !IsVfhramWorkspace() && ActiveWorkspace.CanLaunchEmulatorPreview(selectedIndex, preferSelectedGame);
+        ActiveWorkspace.CanLaunchEmulatorPreview(selectedIndex, preferSelectedGame);
 
     /// <summary>
     /// 纯离线构建虚拟预览 ROM 镜像（零设备访问、零串口操作、不改写原始 ROM）。

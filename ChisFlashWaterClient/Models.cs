@@ -428,70 +428,180 @@ public sealed class WaterCartEntry
     }
 }
 
-public sealed class WaterCartScanResult
+internal sealed class NorScanInfo
 {
-    internal WaterCartScanResult WithWriteGeometry(int capacity, int sector)
-    {
-        var plan = (WaterCartScanResult)MemberwiseClone();
-        plan.Geometry = Geometry.CopyForWrite(capacity, sector);
-        return plan;
-    }
+    internal bool IsChipRecognized { get; set; } = true;
+    internal bool IsNorProbeOnly { get; set; }
+    internal bool IsWriteProtected { get; set; }
+    internal string WriteProtectionReason { get; set; } = string.Empty;
+    internal byte[] NorId { get; set; } = [];
+    internal byte[] GbcFlashId { get; set; } = [];
+    internal string RawNorIdHex { get; set; } = string.Empty;
+    internal string ChipName { get; set; } = string.Empty;
+    internal string CapacitySummary { get; set; } = string.Empty;
+    internal string SectorSummary { get; set; } = string.Empty;
+    internal NorGeometryInfo Geometry { get; set; } = new();
 
-    public bool IsNorProbeOnly { get; set; }
-    public bool HasGbaHeaderScan { get; set; }
-    internal bool Has01GSaveBackup { get; set; }
-    public bool IsChm1 { get; set; }
-    public string? StandardWaterLinkId { get; set; }
-    public bool IsChwq { get; set; }
-    public bool UsesChm1Layout => WlMapping.IsDetected &&
-        (WlMapping.Header.Flags & GbaMultiMenuBuilder.Services.Chm1Layout.LocalSaveFlag) != 0;
-    public bool NoCartridgeDetected { get; set; }
-    public bool IsBeggarMaxGbcMode { get; set; }
+    internal NorScanInfo CopyForWrite(int capacity, int sector)
+    {
+        var copy = (NorScanInfo)MemberwiseClone();
+        copy.Geometry = Geometry.CopyForWrite(capacity, sector);
+        return copy;
+    }
+}
+
+internal sealed record MtpStorageSnapshot
+{
+    internal bool IsMtpMode { get; set; }
+    internal string? MtpDeviceId { get; set; }
+    internal ulong MtpStorageTotalBytes { get; set; }
+    internal ulong MtpStorageFreeBytes { get; set; }
+    internal string? MtpMenuObjectId { get; set; }
+    internal string? MtpMenuFileName { get; set; }
+    internal ulong MtpMenuSizeBytes { get; set; }
+    internal Dictionary<int, string> MtpObjectMap { get; } = [];
+    internal Dictionary<int, string> MtpCoverObjectMap { get; } = [];
+    internal Dictionary<int, string> MtpSaveObjectMap { get; } = [];
+}
+
+internal sealed record CartridgeDirectories
+{
     internal bool IsVfhram { get; set; }
     internal VfhramDirectory? VfhramDirectory { get; set; }
-    public bool IsMtpMode { get; init; }
-    public string? MtpDeviceId { get; init; }
-    public ulong MtpStorageTotalBytes { get; init; }
-    public ulong MtpStorageFreeBytes { get; internal set; }
-    public string? MtpMenuObjectId { get; internal set; }
-    public string? MtpMenuFileName { get; internal set; }
-    public ulong MtpMenuSizeBytes { get; internal set; }
-    public Dictionary<int, string> MtpObjectMap { get; } = [];
-    public Dictionary<int, string> MtpCoverObjectMap { get; } = [];
-    public Dictionary<int, string> MtpSaveObjectMap { get; } = [];
     internal ChdrDirectory? ChdrDirectory { get; set; }
     internal int ChdrActiveCopyIndex { get; set; } = -1;
     internal bool IsChdrLegacyLocation { get; set; }
-    public bool IsChdrDetected => ChdrDirectory is not null;
-    public bool IsSuperChis { get; set; }
+    internal bool IsSuperChis { get; set; }
     internal SuperFwHeaderInfo? SuperChisFirmware { get; set; }
     internal SuperChisToc? SuperChisDirectory { get; set; }
     internal ushort SuperChisInitialStatus { get; set; }
-    public byte[]? Mbc5EightMiBRomImage { get; set; }
-    public byte[]? Mbc5FixedSlotRomImage { get; set; }
-    public bool IsFcMbcxContent { get; set; }
-    public bool IsMdMbcxContent { get; set; }
-    public bool HasBeggarMaxDirectoryHeaders { get; set; }
+    internal byte[]? Mbc5EightMiBRomImage { get; set; }
+    internal byte[]? Mbc5FixedSlotRomImage { get; set; }
+    internal bool IsFcMbcxContent { get; set; }
+    internal bool IsMdMbcxContent { get; set; }
+    internal bool HasBeggarMaxDirectoryHeaders { get; set; }
     internal string GameBoyMenuHeaderTitle { get; set; } = string.Empty;
     internal int GameBoyMenuTitleCapacity { get; set; } = 11;
-    public bool IsChipRecognized { get; set; } = true;
-    public byte? DetectedGbcCartridgeType { get; set; }
+    internal WaterMenuConfigInfo MenuConfig { get; set; } = new();
+    internal WaterWlMappingInfo WlMapping { get; set; } = new();
+    internal WaterMagicMetadataSyncInfo MagicMetadataSync { get; set; } = new();
+}
+
+internal sealed record CartridgeSaveStatus
+{
+    internal Dictionary<int, bool> WaterLinkSaveDataByEntrySlot { get; set; } = [];
+    internal Dictionary<int, string> WaterLinkSaveStatusTextByEntrySlot { get; set; } = [];
+    internal Dictionary<int, bool> LegacySaveDataByEntrySlot { get; set; } = [];
+    internal Dictionary<int, string> LegacySaveStatusTextByEntrySlot { get; set; } = [];
+    internal Dictionary<int, bool> BatterylessSaveDataByEntrySlot { get; set; } = [];
+    internal Dictionary<int, int> BatterylessSaveSizeByEntrySlot { get; set; } = [];
+    internal Dictionary<int, string> BatterylessSaveStatusTextByEntrySlot { get; set; } = [];
+    internal WaterSaveSlotSummaryInfo SaveSlotSummary { get; set; } = new();
+}
+
+internal sealed record CartridgeHardwareInfo
+{
+    internal bool HasGbaHeaderScan { get; set; }
+    internal bool Has01GSaveBackup { get; set; }
+    internal bool IsChm1 { get; set; }
+    internal string? StandardWaterLinkId { get; set; }
+    internal bool IsChwq { get; set; }
+    internal bool NoCartridgeDetected { get; set; }
+    internal bool IsBeggarMaxGbcMode { get; set; }
+    internal byte? DetectedGbcCartridgeType { get; set; }
     internal byte[]? OfficialGbcHeader { get; set; }
-    public ushort? DetectedGbaSaveFlashId { get; set; }
+    internal ushort? DetectedGbaSaveFlashId { get; set; }
     internal byte[]? OfficialGbaHeader { get; set; }
     internal int? DetectedGbaEepromBytes { get; set; }
-    public int? DetectedGbaSaveFlashBytes { get; set; }
-    public bool DetectedGbaHardwareRtc { get; set; }
-    public bool DetectedGbcHardwareRtc { get; set; }
+    internal int? DetectedGbaSaveFlashBytes { get; set; }
+    internal bool DetectedGbaHardwareRtc { get; set; }
+    internal bool DetectedGbcHardwareRtc { get; set; }
     internal Mbc3RtcFooter? DetectedGbcRtcFooter { get; set; }
-    public string? DetectedOfficialLegacyMode { get; set; }
-    public bool IsOfficialMaskRomDetected => !string.IsNullOrEmpty(DetectedOfficialLegacyMode);
+    internal string? DetectedOfficialLegacyMode { get; set; }
     internal CartridgeIdentity? Identity { get; set; }
-    public bool IsWriteProtected { get; set; }
-    public string WriteProtectionReason { get; set; } = string.Empty;
-    public byte[] NorId { get; set; } = [];
+    internal WaterRuntimeStatusInfo RuntimeStatus { get; set; } = new();
+}
+
+public sealed class WaterCartScanResult
+{
+    internal NorScanInfo Nor { get; private set; } = new();
+    internal MtpStorageSnapshot Mtp { get; private set; } = new();
+    internal CartridgeDirectories Directories { get; private set; } = new();
+    internal CartridgeSaveStatus Saves { get; private set; } = new();
+    internal CartridgeHardwareInfo Hardware { get; private set; } = new();
+
+    // 仅写入规划副本共享扫描身份。新扫描拥有自己的清空任务和标题草稿。
+    internal WaterCartScanResult SourceScan => sourceScan ?? this;
+    private WaterCartScanResult? sourceScan;
+
+    internal WaterCartScanResult WithWriteGeometry(int capacity, int sector)
+    {
+        var plan = (WaterCartScanResult)MemberwiseClone();
+        plan.sourceScan = SourceScan;
+        plan.Nor = Nor.CopyForWrite(capacity, sector);
+        // 保持各组属性独立，原有的目录条目和 ROM 缓冲区仍按引用只读复用。
+        plan.Hardware = Hardware with { };
+        plan.Directories = Directories with { };
+        plan.Saves = Saves with { };
+        plan.Mtp = Mtp with { };
+        return plan;
+    }
+
+    public bool IsNorProbeOnly { get => Nor.IsNorProbeOnly; set => Nor.IsNorProbeOnly = value; }
+    public bool HasGbaHeaderScan { get => Hardware.HasGbaHeaderScan; set => Hardware.HasGbaHeaderScan = value; }
+    internal bool Has01GSaveBackup { get => Hardware.Has01GSaveBackup; set => Hardware.Has01GSaveBackup = value; }
+    public bool IsChm1 { get => Hardware.IsChm1; set => Hardware.IsChm1 = value; }
+    public string? StandardWaterLinkId { get => Hardware.StandardWaterLinkId; set => Hardware.StandardWaterLinkId = value; }
+    public bool IsChwq { get => Hardware.IsChwq; set => Hardware.IsChwq = value; }
+    public bool UsesChm1Layout => WlMapping.IsDetected &&
+        (WlMapping.Header.Flags & GbaMultiMenuBuilder.Services.Chm1Layout.LocalSaveFlag) != 0;
+    public bool NoCartridgeDetected { get => Hardware.NoCartridgeDetected; set => Hardware.NoCartridgeDetected = value; }
+    public bool IsBeggarMaxGbcMode { get => Hardware.IsBeggarMaxGbcMode; set => Hardware.IsBeggarMaxGbcMode = value; }
+    internal bool IsVfhram { get => Directories.IsVfhram; set => Directories.IsVfhram = value; }
+    internal VfhramDirectory? VfhramDirectory { get => Directories.VfhramDirectory; set => Directories.VfhramDirectory = value; }
+    public bool IsMtpMode { get => Mtp.IsMtpMode; init => Mtp.IsMtpMode = value; }
+    public string? MtpDeviceId { get => Mtp.MtpDeviceId; init => Mtp.MtpDeviceId = value; }
+    public ulong MtpStorageTotalBytes { get => Mtp.MtpStorageTotalBytes; init => Mtp.MtpStorageTotalBytes = value; }
+    public ulong MtpStorageFreeBytes { get => Mtp.MtpStorageFreeBytes; internal set => Mtp.MtpStorageFreeBytes = value; }
+    public string? MtpMenuObjectId { get => Mtp.MtpMenuObjectId; internal set => Mtp.MtpMenuObjectId = value; }
+    public string? MtpMenuFileName { get => Mtp.MtpMenuFileName; internal set => Mtp.MtpMenuFileName = value; }
+    public ulong MtpMenuSizeBytes { get => Mtp.MtpMenuSizeBytes; internal set => Mtp.MtpMenuSizeBytes = value; }
+    public Dictionary<int, string> MtpObjectMap => Mtp.MtpObjectMap;
+    public Dictionary<int, string> MtpCoverObjectMap => Mtp.MtpCoverObjectMap;
+    public Dictionary<int, string> MtpSaveObjectMap => Mtp.MtpSaveObjectMap;
+    internal ChdrDirectory? ChdrDirectory { get => Directories.ChdrDirectory; set => Directories.ChdrDirectory = value; }
+    internal int ChdrActiveCopyIndex { get => Directories.ChdrActiveCopyIndex; set => Directories.ChdrActiveCopyIndex = value; }
+    internal bool IsChdrLegacyLocation { get => Directories.IsChdrLegacyLocation; set => Directories.IsChdrLegacyLocation = value; }
+    public bool IsChdrDetected => ChdrDirectory is not null;
+    public bool IsSuperChis { get => Directories.IsSuperChis; set => Directories.IsSuperChis = value; }
+    internal SuperFwHeaderInfo? SuperChisFirmware { get => Directories.SuperChisFirmware; set => Directories.SuperChisFirmware = value; }
+    internal SuperChisToc? SuperChisDirectory { get => Directories.SuperChisDirectory; set => Directories.SuperChisDirectory = value; }
+    internal ushort SuperChisInitialStatus { get => Directories.SuperChisInitialStatus; set => Directories.SuperChisInitialStatus = value; }
+    public byte[]? Mbc5EightMiBRomImage { get => Directories.Mbc5EightMiBRomImage; set => Directories.Mbc5EightMiBRomImage = value; }
+    public byte[]? Mbc5FixedSlotRomImage { get => Directories.Mbc5FixedSlotRomImage; set => Directories.Mbc5FixedSlotRomImage = value; }
+    public bool IsFcMbcxContent { get => Directories.IsFcMbcxContent; set => Directories.IsFcMbcxContent = value; }
+    public bool IsMdMbcxContent { get => Directories.IsMdMbcxContent; set => Directories.IsMdMbcxContent = value; }
+    public bool HasBeggarMaxDirectoryHeaders { get => Directories.HasBeggarMaxDirectoryHeaders; set => Directories.HasBeggarMaxDirectoryHeaders = value; }
+    internal string GameBoyMenuHeaderTitle { get => Directories.GameBoyMenuHeaderTitle; set => Directories.GameBoyMenuHeaderTitle = value; }
+    internal int GameBoyMenuTitleCapacity { get => Directories.GameBoyMenuTitleCapacity; set => Directories.GameBoyMenuTitleCapacity = value; }
+    public bool IsChipRecognized { get => Nor.IsChipRecognized; set => Nor.IsChipRecognized = value; }
+    public byte? DetectedGbcCartridgeType { get => Hardware.DetectedGbcCartridgeType; set => Hardware.DetectedGbcCartridgeType = value; }
+    internal byte[]? OfficialGbcHeader { get => Hardware.OfficialGbcHeader; set => Hardware.OfficialGbcHeader = value; }
+    public ushort? DetectedGbaSaveFlashId { get => Hardware.DetectedGbaSaveFlashId; set => Hardware.DetectedGbaSaveFlashId = value; }
+    internal byte[]? OfficialGbaHeader { get => Hardware.OfficialGbaHeader; set => Hardware.OfficialGbaHeader = value; }
+    internal int? DetectedGbaEepromBytes { get => Hardware.DetectedGbaEepromBytes; set => Hardware.DetectedGbaEepromBytes = value; }
+    public int? DetectedGbaSaveFlashBytes { get => Hardware.DetectedGbaSaveFlashBytes; set => Hardware.DetectedGbaSaveFlashBytes = value; }
+    public bool DetectedGbaHardwareRtc { get => Hardware.DetectedGbaHardwareRtc; set => Hardware.DetectedGbaHardwareRtc = value; }
+    public bool DetectedGbcHardwareRtc { get => Hardware.DetectedGbcHardwareRtc; set => Hardware.DetectedGbcHardwareRtc = value; }
+    internal Mbc3RtcFooter? DetectedGbcRtcFooter { get => Hardware.DetectedGbcRtcFooter; set => Hardware.DetectedGbcRtcFooter = value; }
+    public string? DetectedOfficialLegacyMode { get => Hardware.DetectedOfficialLegacyMode; set => Hardware.DetectedOfficialLegacyMode = value; }
+    public bool IsOfficialMaskRomDetected => !string.IsNullOrEmpty(DetectedOfficialLegacyMode);
+    internal CartridgeIdentity? Identity { get => Hardware.Identity; set => Hardware.Identity = value; }
+    public bool IsWriteProtected { get => Nor.IsWriteProtected; set => Nor.IsWriteProtected = value; }
+    public string WriteProtectionReason { get => Nor.WriteProtectionReason; set => Nor.WriteProtectionReason = value; }
+    public byte[] NorId { get => Nor.NorId; set => Nor.NorId = value; }
     /// <summary>GBC/MAX 侧 TryGbcReadFlashId 读到的原始 4 字节 byte 模式 ID，未做 8 字节桥接。</summary>
-    public byte[] GbcFlashId { get; set; } = [];
+    public byte[] GbcFlashId { get => Nor.GbcFlashId; set => Nor.GbcFlashId = value; }
     public bool HasNorId
     {
         get
@@ -500,24 +610,24 @@ public sealed class WaterCartScanResult
             return id.IndexOfAnyExcept((byte)0) >= 0 && id.IndexOfAnyExcept((byte)0xFF) >= 0;
         }
     }
-    public string RawNorIdHex { get; set; } = string.Empty;
-    public string ChipName { get; set; } = string.Empty;
-    public string CapacitySummary { get; set; } = string.Empty;
-    public string SectorSummary { get; set; } = string.Empty;
-    public NorGeometryInfo Geometry { get; set; } = new();
+    public string RawNorIdHex { get => Nor.RawNorIdHex; set => Nor.RawNorIdHex = value; }
+    public string ChipName { get => Nor.ChipName; set => Nor.ChipName = value; }
+    public string CapacitySummary { get => Nor.CapacitySummary; set => Nor.CapacitySummary = value; }
+    public string SectorSummary { get => Nor.SectorSummary; set => Nor.SectorSummary = value; }
+    public NorGeometryInfo Geometry { get => Nor.Geometry; set => Nor.Geometry = value; }
     public List<DetectedNorGameInfo> Games { get; set; } = [];
-    public WaterMenuConfigInfo MenuConfig { get; set; } = new();
-    public WaterWlMappingInfo WlMapping { get; set; } = new();
-    public WaterMagicMetadataSyncInfo MagicMetadataSync { get; set; } = new();
-    public WaterSaveSlotSummaryInfo SaveSlotSummary { get; set; } = new();
-    public WaterRuntimeStatusInfo RuntimeStatus { get; set; } = new();
-    public Dictionary<int, bool> WaterLinkSaveDataByEntrySlot { get; set; } = [];
-    public Dictionary<int, string> WaterLinkSaveStatusTextByEntrySlot { get; set; } = [];
-    public Dictionary<int, bool> LegacySaveDataByEntrySlot { get; set; } = [];
-    public Dictionary<int, string> LegacySaveStatusTextByEntrySlot { get; set; } = [];
-    public Dictionary<int, bool> BatterylessSaveDataByEntrySlot { get; set; } = [];
-    public Dictionary<int, int> BatterylessSaveSizeByEntrySlot { get; set; } = [];
-    public Dictionary<int, string> BatterylessSaveStatusTextByEntrySlot { get; set; } = [];
+    public WaterMenuConfigInfo MenuConfig { get => Directories.MenuConfig; set => Directories.MenuConfig = value; }
+    public WaterWlMappingInfo WlMapping { get => Directories.WlMapping; set => Directories.WlMapping = value; }
+    public WaterMagicMetadataSyncInfo MagicMetadataSync { get => Directories.MagicMetadataSync; set => Directories.MagicMetadataSync = value; }
+    public WaterSaveSlotSummaryInfo SaveSlotSummary { get => Saves.SaveSlotSummary; set => Saves.SaveSlotSummary = value; }
+    public WaterRuntimeStatusInfo RuntimeStatus { get => Hardware.RuntimeStatus; set => Hardware.RuntimeStatus = value; }
+    public Dictionary<int, bool> WaterLinkSaveDataByEntrySlot { get => Saves.WaterLinkSaveDataByEntrySlot; set => Saves.WaterLinkSaveDataByEntrySlot = value; }
+    public Dictionary<int, string> WaterLinkSaveStatusTextByEntrySlot { get => Saves.WaterLinkSaveStatusTextByEntrySlot; set => Saves.WaterLinkSaveStatusTextByEntrySlot = value; }
+    public Dictionary<int, bool> LegacySaveDataByEntrySlot { get => Saves.LegacySaveDataByEntrySlot; set => Saves.LegacySaveDataByEntrySlot = value; }
+    public Dictionary<int, string> LegacySaveStatusTextByEntrySlot { get => Saves.LegacySaveStatusTextByEntrySlot; set => Saves.LegacySaveStatusTextByEntrySlot = value; }
+    public Dictionary<int, bool> BatterylessSaveDataByEntrySlot { get => Saves.BatterylessSaveDataByEntrySlot; set => Saves.BatterylessSaveDataByEntrySlot = value; }
+    public Dictionary<int, int> BatterylessSaveSizeByEntrySlot { get => Saves.BatterylessSaveSizeByEntrySlot; set => Saves.BatterylessSaveSizeByEntrySlot = value; }
+    public Dictionary<int, string> BatterylessSaveStatusTextByEntrySlot { get => Saves.BatterylessSaveStatusTextByEntrySlot; set => Saves.BatterylessSaveStatusTextByEntrySlot = value; }
     public byte[] MenuBackgroundBitmapData { get; set; } = [];
     public byte[] MenuBackgroundPaletteData { get; set; } = [];
     public bool IsUniversalGbaMenuDetected { get; set; }

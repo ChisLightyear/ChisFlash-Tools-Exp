@@ -31,83 +31,53 @@ internal sealed partial class Form1
             workspaceRows.RemoveAll(r => r.PendingItem is null && r.CartEntry is not null);
             gbaIncludeCartGameInDraft = false;
         }
-        if (Profile == BurnProfileMode.WaterLinkChdr)
-        {
-            var draft = BuildChdrDirectoryDraft(scan);
-            if (kind != ProgrammerKind.WaterLink)
-                throw new NotSupportedException(LocalizedText.T("client", "chdr_write_requires",
-                    "CHDR writes require WaterLink sector passthrough and 128 KiB NOR sectors."));
-            using var protocol = new WaterDeviceProtocol(name, ReportTransferredBytes) { TransferCancellation = token };
-            OpenProgrammerProtocol(protocol, kind);
-            using var bus = new WaterChdrNorBus(protocol)
-            {
-                Geometry = scan.Geometry, EraseSector = TryEraseWaterLinkSectorPassthrough,
-            };
-            int active = ChdrCartridgeService.CommitDirectory(bus, draft, scan.ChdrActiveCopyIndex);
-            WaterCartScanner.ApplyChdrDirectory(scan, draft, active, legacy: false);
-            ResetWorkspace();
-            LoadInstalled(scan);
-            return;
-        }
         if (HasTitleOnlyChange())
         {
             WriteTitles(scan, kind, token);
             changed = false;
             return;
         }
-        var measured = scan.Geometry;
-        if (!IsGb && (measured.IsCfiWindowBlank || measured.SectorSizeBytes <= 0 || measured.DeviceSizeBytes <= 0))
-            scan.Geometry = PlanningScan(scan).Geometry;
-        WaterCartScanResult after;
-        try
+        var plan = PlanWorkspaceWrite(scan);
+        WaterCartScanResult after = plan.Operation switch
         {
-            if (!IsGb && !HasMenu && GameCount == 0)
-                after = ClearOnDevice(scan, kind, token);
-            else if (!IsGb && (!HasMenu || NeedsFullLayout() || (HasMenu && GameCount == 0 && IsGbaConversionDraft())))
-                after = ProgramImage(scan, kind, token);
-            else
-            {
-                var rows = CreateWorkspaceSnapshot();
-                bool eraseMenu = ShouldEraseGbcFreeMenu(rows);
-                PendingRomImportItem? single = null;
-                if (IsGbcFreeWorkspace() && !HasMenu && !eraseMenu)
-                    single = rows.SingleOrDefault()?.PendingItem ?? throw new InvalidOperationException(ShellText("请添加待写入的游戏。", "Add a game to write."));
-                after = ImportRomFilesOnDevice(name, kind, scan, rows, Profile, false, FontPath, null,
-                    GetSelectedGbcMenuLanguageMode(), menuSelection, token, IsGbcFreeWorkspace() && HasMenu && rows.Count == 0,
-                    eraseMenu, single);
-            }
-        }
-        finally { scan.Geometry = measured; }
-        if (!IsGb) after.Geometry = measured;
+            WorkspaceWriteOperation.Clear => ClearOnDevice(plan.Layout, kind, token),
+            WorkspaceWriteOperation.Image => ProgramImage(plan.Layout, kind, token),
+            _ => ImportRomFilesOnDevice(name, kind, plan.Layout, plan.Rows, plan.Profile, false,
+                plan.Font, null, plan.GbcLanguage, plan.GbaMenu, token, plan.AllowEmptyDirectory,
+                plan.EraseMenu, plan.SingleGame),
+        };
+        if (!IsGb && !ReferenceEquals(after, scan)) after.Geometry = scan.Geometry;
         currentScanResult = after;
         ResetWorkspace(clearFixedSlots: false);
         LoadInstalled(after);
     }
 
-    internal ChdrDirectory BuildChdrDirectoryDraft(WaterCartScanResult scan)
-    {
-        if (scan.ChdrDirectory is not { } source || gbaDraftMenu is not null || gbaMenuRemoved ||
-            workspaceRows.Any(row => row.PendingItem is not null || row.CartEntry is null))
-            throw new NotSupportedException(LocalizedText.T("client", "chdr_directory_only",
-                "CHDR supports renaming, reordering and removing existing games. Use MTP for ROM or menu changes."));
+    private enum WorkspaceWriteOperation { Clear, Image, UpdateRows }
 
-        // 草稿与活动目录分离。删除只释放条目，保留 SPI 归属；排序只改显示顺序。
-        var draft = new ChdrDirectory
-        {
-            Seq = source.Seq, NextOrder = source.NextOrder, MenuSize = source.MenuSize,
-            MenuFileName = source.MenuFileName, Reserved2Byte0 = source.Reserved2Byte0,
-        };
-        source.Owners.CopyTo(draft.Owners, 0);
-        var orders = workspaceRows.Select(row => source.Entries[row.CartEntry!.EntrySlot].Order).Order().ToArray();
-        for (int i = 0; i < workspaceRows.Count; i++)
-        {
-            var row = workspaceRows[i];
-            int slot = row.CartEntry!.EntrySlot;
-            draft.Entries[slot] = source.Entries[slot] with { Order = orders[i], Name = GetWorkspaceRowDisplayTitle(row) };
-        }
-        if (!ChdrDirectoryCodec.IsSane(draft))
-            throw new InvalidDataException(LocalizedText.T("client", "chdr_invalid", "Invalid CHDR directory or menu filename."));
-        return draft;
+    // 规划保留手选卡型和菜单，容量补全只作用于本次写入布局。
+    private sealed record WorkspaceWritePlan(
+        WorkspaceWriteOperation Operation, WaterCartScanResult Layout, BurnProfileMode Profile,
+        IReadOnlyList<WorkspaceListRow> Rows, string? Font, GbcMenuLanguageMode GbcLanguage,
+        GbaMenuSelection GbaMenu, bool AllowEmptyDirectory, bool EraseMenu, PendingRomImportItem? SingleGame);
+
+    private WorkspaceWritePlan PlanWorkspaceWrite(WaterCartScanResult hardware)
+    {
+        var rows = CreateWorkspaceSnapshot();
+        var operation = WorkspaceWriteOperation.UpdateRows;
+        if (!IsGb && !HasMenu && rows.Count == 0)
+            operation = WorkspaceWriteOperation.Clear;
+        else if (!IsGb && (!HasMenu || NeedsFullLayout() || (rows.Count == 0 && IsGbaConversionDraft())))
+            operation = WorkspaceWriteOperation.Image;
+
+        bool freeGbc = IsGbcFreeWorkspace();
+        bool eraseMenu = ShouldEraseGbcFreeMenu(rows);
+        PendingRomImportItem? single = null;
+        if (freeGbc && !HasMenu && !eraseMenu)
+            single = rows.SingleOrDefault()?.PendingItem ?? throw new InvalidOperationException(
+                ShellText("请添加待写入的游戏。", "Add a game to write."));
+        return new(operation, IsGb ? hardware : ResolveWriteLayout(hardware), Profile, rows,
+            FontPath, GetSelectedGbcMenuLanguageMode(), menuSelection,
+            freeGbc && HasMenu && rows.Count == 0, eraseMenu, single);
     }
 
     internal void InvalidateAfterFailedWrite()

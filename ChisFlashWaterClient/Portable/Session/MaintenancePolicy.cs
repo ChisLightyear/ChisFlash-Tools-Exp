@@ -31,7 +31,7 @@ internal sealed partial class Form1
 
     internal string? BuildDelayedPowerOffBurnNotice()
     {
-        var power = CartridgeModuleResolver.ResolveByLegacyMode(Profile.ToString())?.Power;
+        var power = ActiveCartridge?.Power;
         if (power is not { Mode: CartridgePowerMode.DelayedPowerOff, SaveCommitHoldMs: int holdMs } || holdMs <= 0)
             return null;
 
@@ -86,7 +86,7 @@ internal sealed partial class Form1
             case Maintenance.EraseConfiguration:
                 if (IsSuperChisSession)
                 {
-                    if (!HasVerifiedSuperChisHardware)
+                    if (!ActiveWorkspace.SupportsConfigurationErase)
                     {
                         reason = ShellText(
                             "当前卡带未通过 SuperChis 硬件识别，无法清空目录。",
@@ -95,16 +95,8 @@ internal sealed partial class Form1
                     }
                     return EnsureCurrentScanIsWritable(out reason);
                 }
-                if (IsSingle ||
-                    Profile == BurnProfileMode.ChisFlash10 ||
-                    IsFixed ||
-                    IsRtc ||
-                    IsMix ||
-                    IsVfhramWorkspace() ||
-                    currentScanResult?.IsVfhram == true ||
-                    currentScanResult?.IsChdrDetected == true ||
-                    Profile == BurnProfileMode.GbcUnselected ||
-                    Profile == BurnProfileMode.WaterLinkChdr)
+                if (!ActiveWorkspace.SupportsConfigurationErase ||
+                    currentScanResult is { IsVfhram: true } or { IsChdrDetected: true })
                 {
                     reason = T("client", "maint_erase_cfg_unsupported",
                         "Erasing menu configuration is not supported for this cartridge profile to protect game ROMs and system areas.");

@@ -97,12 +97,8 @@ internal sealed partial class Form1
 
         var snapshot = CreateWorkspaceSnapshot();
         // P1-06: 与 Programming.Burn 使用同一有效规划几何，避免 CFI 空白绕过容量检查。
-        var effectiveScan = (scan.Geometry.IsCfiWindowBlank || scan.Geometry.DeviceSizeBytes <= 0 || scan.Geometry.SectorSizeBytes <= 0)
-            ? PlanningScan(scan)
-            : scan;
+        var effectiveScan = ResolveWriteLayout(scan);
         int effectiveCapacity = effectiveScan.Geometry.DeviceSizeBytes;
-
-        if (scan.IsVfhram) return true;
 
         if (!IsGb && !HasMenu)
         {
@@ -172,9 +168,6 @@ internal sealed partial class Form1
                 return false;
             }
         }
-
-        if (Profile == BurnProfileMode.WaterLinkChdr)
-            return true;
 
         if (NeedsFullLayout())
         {
@@ -313,25 +306,10 @@ internal sealed partial class Form1
         bool updatesGbaMenu = !IsGb && HasGbaMenuSelectionChanges(scan);
         bool metadataOnly = pendingRows.Length == 0 && !HasPendingGbaWorkspaceClear() && !eraseGbcMenu && !emptyGbcDirectory;
 
-        if (Profile == BurnProfileMode.WaterLinkChdr)
-        {
-            BuildChdrDirectoryDraft(scan);
-            detail += LocalizedText.T("client", "chdr_confirm",
-                "Commit the CHDR directory changes. Removed entries will disappear from the menu. ROM data and save slots are retained.");
-            return NormalizeDialogText(detail + ShellText($"\n工作区共 {GameCount} 个游戏。继续将把变更写入卡带。",
-                $"\n{GameCount} games in the workspace. Apply changes to this cartridge?"));
-        }
         if (HasTitleOnlyChange())
             return BuildTitleOnlyBurnConfirmation(scan, detail);
 
-        if (scan.IsVfhram)
-        {
-            detail += ShellText("将当前游戏列表写入 VFHRAM？本次只写映射分区中的新游戏和 A/B 目录，保留现有菜单、救援和存档。",
-                "Write this VFHRAM game list? Only the mapped space for new games and the A/B directory are written. The menu, rescue image and saves are preserved.");
-            if (pendingRows.Length > 0)
-                detail += "\n" + FormatPendingBurnItemsList(pendingRows, includeGbaPatch: false);
-        }
-        else if (eraseGbcMenu)
+        if (eraseGbcMenu)
         {
             detail += ShellText("将擦除 GB 菜单和目录区的前 1 MiB。", "Erase the first 1 MiB containing the GB menu and directory.");
         }
@@ -480,12 +458,25 @@ internal sealed partial class Form1
         if (!changed)
             throw new InvalidOperationException(T("log", "workspace_no_changes", "No pending changes."));
 
+        bool ValidateBurnLayout(bool keep, out string error)
+        {
+            int count = !keep && IsGbaConversionDraft() ? workspaceRows.Count(r => r.IsPending) : mode.GameCount;
+            // 空目录、菜单单独写入和清空任务仍按各自工作流执行。
+            if (count > 0 && ActiveCartridge?.Nor is { } nor &&
+                nor.ValidateRomCount(count) is { IsValid: false, Error: { } reason })
+            {
+                error = reason;
+                return false;
+            }
+            return mode.TryValidateCapacityForBurn(keep, out error);
+        }
+
         var conversionOption = keepCurrentGbaGame is null ? BuildGbaConversionChoiceOption(scan) : null;
         bool effectiveKeep = keepCurrentGbaGame ?? true;
-        if (!mode.TryValidateCapacityForBurn(effectiveKeep, out string capacityError))
+        if (!ValidateBurnLayout(effectiveKeep, out string capacityError))
         {
             // 若仅因保留原单卡导致超容，仍允许弹出 M30 选择框让用户决定是否放弃旧游戏。
-            bool canRetryWithoutOld = conversionOption is not null && mode.TryValidateCapacityForBurn(false, out _);
+            bool canRetryWithoutOld = conversionOption is not null && ValidateBurnLayout(false, out _);
             if (!canRetryWithoutOld)
             {
                 AppendLog(Tf("log", "workspace_capacity_exceeded_detail",

@@ -335,6 +335,11 @@ internal static class BurnConsistencyChecks
                 blankCfiScan.Geometry = new NorGeometryInfo { IsCfiWindowBlank = true, DeviceSizeBytes = 0, SectorSizeBytes = 0 };
                 Bind(s, Mode.BeggarFram, blankCfiScan, ProgrammerModules.Beggar);
                 s.CapacityMiB = 8;
+                var planScan = s.ResolveWriteLayout(blankCfiScan);
+                check(planScan.Geometry.DeviceSizeBytes == 8 << 20 && blankCfiScan.Geometry.DeviceSizeBytes == 0 &&
+                    !ReferenceEquals(planScan.Nor, blankCfiScan.Nor) && ReferenceEquals(planScan.SourceScan, blankCfiScan) &&
+                    !ReferenceEquals(planScan.SourceScan, new WaterCartScanResult().SourceScan),
+                    "写入规划不可修改实测几何或借用其他扫描的身份");
                 s.ChooseMenu(0);
                 s.Import([smallPath, bigPath]); // 4+4+8 = 16M > 8M
                 check(!s.PrepareBurnPreflight().CanProceed,
@@ -351,6 +356,13 @@ internal static class BurnConsistencyChecks
                 var clearThenAddScan = MakeGbaScan(capacityBytes: 32 << 20, withMenu: true);
                 Bind(s, Mode.BeggarFram, clearThenAddScan, ProgrammerModules.Beggar);
                 s.Clear();
+                var eraseSectors = typeof(Form1).GetMethod("PendingGbaWorkspaceEraseSectors", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                var planForClear = clearThenAddScan.WithWriteGeometry(32 << 20, 0x20000);
+                check(((uint[])eraseSectors.Invoke(s, [planForClear, null])!).Length > 0 &&
+                    ((uint[])eraseSectors.Invoke(s, [MakeGbaScan(withMenu: true), null])!).Length == 0,
+                    "清空任务必须跟随原扫描的规划副本，不能跨卡套用");
+                planForClear.MenuConfig = new();
+                check(clearThenAddScan.MenuConfig.IsDetected, "规划副本重新绑定目录时污染了实测数据");
                 s.ChooseMenu(0);
                 s.Import([smallPath]);
                 var clearAddPlan = s.PrepareBurnPreflight();

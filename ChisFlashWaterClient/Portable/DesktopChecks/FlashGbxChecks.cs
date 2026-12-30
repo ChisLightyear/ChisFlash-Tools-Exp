@@ -469,6 +469,9 @@ internal static class FlashGbxChecks
         check(bar.IsVisible && (btn.Content?.ToString()?.Contains("FlashGBX") == true),
             "启用 FlashGBX 后顶栏按钮应高亮且工作区横条应显示");
 
+        check(!window.FindControl<ComboBox>("Profiles")!.IsEnabled &&
+            !window.FindControl<ComboBox>("Modes")!.IsEnabled && !window.Session.CanEditWorkspaceGame,
+            "FlashGBX 会话不得同时修改普通卡型和平台");
         var autoChoices = window.Session.GetExportSaveLengthChoices(-1);
         check(autoChoices.Count == 6 && autoChoices[0].Bytes is null && autoChoices[^1].Bytes == 0x20000,
             "FlashGBX AGB Auto 模式应提供自动与 512 B..128 KiB 导出选项");

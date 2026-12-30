@@ -5,14 +5,20 @@ namespace ChisFlashWaterClient;
 internal sealed partial class Form1
 {
     /// <summary>GB/GBC 自由合卡（MAX / Legacy Free）及正版 GBC 单卡工作区行为积木。</summary>
-    internal sealed class GbcFreeWorkspaceMode(Form1 session) : RowListWorkspaceModeBase(session)
+    internal class GbcFreeWorkspaceMode(Form1 session) : RowListWorkspaceModeBase(session)
     {
+        public override bool SupportsConfigurationErase => CanChooseMenu && !s.IsOfficialCartridgeSession;
+        public override bool CanChooseMenu => !s.IsSingle && s.Profile != BurnProfileMode.GbcUnselected;
         public override WorkspaceModeKind Kind => WorkspaceModeKind.GbcFree;
         public override bool HasMenu => s.HasGbcFreeMenu();
         public override string MenuName =>
             s.GetSelectedGbcMenuLanguageMode() == GbcMenuLanguageMode.Chinese ? "MAX · 中文" : "MAX · English";
         public override string ImageExtension => "gbc";
         public override bool CanReorder => !s.IsSingle && !s.IsOfficialGbc;
+
+        public override bool CanDeleteMappingOnly(int index) =>
+            !s.IsSingle && !s.IsOfficialGbc && (uint)index < (uint)s.workspaceRows.Count &&
+            s.workspaceRows[index] is { PendingItem: null, CartEntry: { CanDelete: true } };
 
         public override bool HasPendingChanges() => s.HasStandardRowListPendingChanges();
 

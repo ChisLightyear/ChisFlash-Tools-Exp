@@ -443,23 +443,23 @@ public sealed partial class MainView
     {
         var caps = session.ActiveCapabilities;
         bool mtp = caps.UsesMtpObjectStorage || session.IsMtpSession;
-        var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+        var bundle = session.ActiveCartridge;
         bool isReadOnly = bundle?.Nor.IsReadOnly == true || session.IsOfficialGba || session.IsOfficialGbc;
 
         if (!busy)
         {
             ProgrammerPicker.IsEnabled = !mtp;
-            ModePicker.IsEnabled = !mtp && caps.SupportsGba && caps.SupportsGb;
-            ProfilePicker.IsEnabled = !mtp;
+            ModePicker.IsEnabled = session.CanChooseProfile && caps.SupportsGba && caps.SupportsGb;
+            ProfilePicker.IsEnabled = session.CanChooseProfile;
+            BtnChooseMenu.IsEnabled = session.CanHaveMenu;
             CapacityPicker.IsEnabled = !mtp && !session.IsGb && !session.IsSingle && !session.IsSuperChisSession;
             BtnChooseMenu.Content = session.IsSuperChisSession
                 ? LocalizedText.T("client", "superchis_btn_update_fw", "Update FW…")
                 : TM("btn_choose_menu", "Menu");
             BtnMaintain.IsEnabled = !mtp && !isReadOnly;
-            BtnStartBurn.IsEnabled = !isReadOnly && (session.HasContent || session.Changed);
-            BtnExportImage.IsEnabled = !isReadOnly && !session.IsSuperChisSession && session.HasContent;
-            BtnScanRomDir.IsEnabled = !isReadOnly;
-            BtnPickSingleRom.IsEnabled = !isReadOnly;
+            BtnStartBurn.IsEnabled = session.CanBurnWorkspace;
+            BtnExportImage.IsEnabled = session.CanExportWorkspaceImage;
+            BtnScanRomDir.IsEnabled = BtnPickSingleRom.IsEnabled = session.CanImportWorkspaceRom;
         }
         bool liveSupported = caps.SupportsCameraLiveView;
         CamLiveCapHint.IsVisible = !liveSupported;
@@ -890,7 +890,7 @@ public sealed partial class MainView
             CartConfigRow.IsVisible = false;
             return;
         }
-        var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+        var bundle = session.ActiveCartridge;
         if (session.Scan is null)
         {
             CartInfoText.Text = TM("cart_offline_info", "Cartridge info: Offline mode (queue ROMs and covers now, flash when connected)");
@@ -976,7 +976,7 @@ public sealed partial class MainView
     private void OpenQueueMoreModal()
     {
         if (busy) return;
-        bool canCovers = session.CanBatchMatchCovers && !session.IsGb && !session.IsMix && !session.IsSingle;
+        bool canCovers = session.CanBatchMatchCovers;
         ShowModal(TM("queue_more_title", "Workspace Tools"), body =>
         {
             if (session.CanReorder)
@@ -1843,11 +1843,11 @@ public sealed partial class MainView
     private void OpenGameActionModal(GameRow row)
     {
         int index = row.Index;
-        var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+        var bundle = session.ActiveCartridge;
         bool isReadOnly = bundle?.Nor.IsReadOnly == true || session.IsOfficialGba || session.IsOfficialGbc;
         bool canMove = !isReadOnly && session.CanReorder;
-        bool editable = !isReadOnly && !session.IsRtc && session.Profile != Form1.BurnProfileMode.Vfhram;
-        GameOptions? opts = isReadOnly || session.IsFixed || session.IsMix ? null : session.Options(index);
+        bool editable = session.CanEditWorkspaceGame;
+        GameOptions? opts = !editable || session.IsFixed || session.IsMix ? null : session.Options(index);
 
         TextBox titleBox = new() { Text = row.Title, Watermark = TM("edit_title_watermark", "Game title") };
         AvCheckBox chkWait = new() { Content = TM("edit_waitcnt", "Apply WAITCNT patch"), IsChecked = opts?.Waitcnt == true, IsVisible = opts is not null && !session.IsGb && !row.Installed };
@@ -1942,6 +1942,7 @@ public sealed partial class MainView
                     Grid.SetColumn(btnDown, 1); moveRow.Children.Add(btnDown);
                 }
                 var btnRep = new AvButton { Content = TM("edit_replace_rom", "Replace ROM"), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center };
+                btnRep.IsEnabled = session.CanImportWorkspaceRom;
                 btnRep.Click += (_, _) => { CloseModal(); if (busy) return; pendingReplaceIndex = index; App.Activity?.OpenSingleRomPicker(); };
                 Grid.SetColumn(btnRep, canMove ? 2 : 0); moveRow.Children.Add(btnRep);
                 body.Children.Add(moveRow);
@@ -2490,7 +2491,7 @@ public sealed partial class MainView
 
     private void StartAutoOnlineCoverFetchIfNeeded()
     {
-        if (session.IsGb || session.IsMix || session.IsSingle || !session.CanBatchMatchCovers) return;
+        if (!session.CanBatchMatchCovers) return;
         var mode = AppConfigService.LoadOnlineCoverSource();
         if (mode == OnlineCoverSourceMode.Off) return;
 
@@ -2554,15 +2555,8 @@ public sealed partial class MainView
         if (App.Activity is not { } act) return;
         string name = act.GetDisplayName(uri, "rom.gba");
         string path = await act.CopyUriToCacheAsync(uri, name, "roms");
-        if (session.IsFlashGbxSession)
-        {
-            await Task.Run(() => session.StageFlashGbxRom(path));
-            RenderQueue();
-            UpdateCartInfoText();
-            return;
-        }
         activeWorkspacePaths.Add(path);
-        int? replaceIdx = pendingReplaceIndex >= 0 ? pendingReplaceIndex : null;
+        int? replaceIdx = session.IsFlashGbxSession ? 0 : pendingReplaceIndex >= 0 ? pendingReplaceIndex : null;
         pendingReplaceIndex = -1;
         var stableKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -2709,7 +2703,7 @@ public sealed partial class MainView
                 var bTitle = new AvButton { Content = TM("cover_btn_title", "Title"), Padding = new Thickness(6, 3), FontSize = 11 };
                 var bPick = new AvButton { Content = TM("cover_btn_pick", "Pick"), Padding = new Thickness(6, 3), FontSize = 11, IsEnabled = session.CanEditCover(idx) };
                 var bClr = new AvButton { Content = TM("cover_btn_clear", "Clear"), Padding = new Thickness(6, 3), FontSize = 11, IsEnabled = session.CanEditCover(idx) };
-                var bExp = new AvButton { Content = TM("cover_btn_export", "PNG"), Padding = new Thickness(6, 3), FontSize = 11, IsEnabled = session.HasInstalledCartCover(idx) || !string.IsNullOrWhiteSpace(session.GetCurrentCoverFilePath(idx)) };
+                var bExp = new AvButton { Content = TM("cover_btn_export", "PNG"), Padding = new Thickness(6, 3), FontSize = 11, IsEnabled = (!session.IsMtpSession && session.HasInstalledCartCover(idx)) || !string.IsNullOrWhiteSpace(session.GetCurrentCoverFilePath(idx)) };
                 var bUndo = new AvButton { Content = TM("cover_btn_undo", "Undo"), Padding = new Thickness(6, 3), FontSize = 11, IsEnabled = !string.IsNullOrWhiteSpace(session.GetCurrentCoverFilePath(idx)) || session.IsCoverCleared(idx) };
                 bTitle.Click += (_, _) =>
                 {
@@ -2903,10 +2897,6 @@ public sealed partial class MainView
     {
         await EnsureReadyForHardwareAsync();
         session.EnsureWritableGbaRom();
-        var activeBundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
-        if (activeBundle is { Nor.IsReadOnly: true })
-            throw new InvalidOperationException(activeBundle.Nor.ValidateRomCount(1).Error
-                ?? TM("burn_readonly_blocked", "This official cartridge has a read-only Mask ROM (ROM export and save transfer only)."));
 
         if (ChkLowBatt.IsChecked == true && App.Activity is { } act)
         {
@@ -3064,7 +3054,7 @@ public sealed partial class MainView
                 TM("maint_mtp_blocked", "USB MTP mode does not support low-level NOR maintenance."));
             return;
         }
-        var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+        var bundle = session.ActiveCartridge;
         if (bundle?.Nor.IsReadOnly == true || session.IsOfficialGba || session.IsOfficialGbc)
         {
             ShowNoticeModal(TM("maint_title", "Cartridge Maintenance"),

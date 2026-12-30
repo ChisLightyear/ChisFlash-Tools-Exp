@@ -160,6 +160,10 @@ internal static class ChdrCartridgeChecks
             check(session.GameCount == 2 && !session.NeedsReadSize(0) &&
                 session.Rows().Any(r => r.Index == 0 && r.Title == "First" && r.Size == rom.Length),
                 "CHDR 工作区未按目录加载游戏。");
+            check(session.ActiveWorkspace.Kind == WorkspaceModeKind.Chdr && session.CanReorder &&
+                !session.CanBatchMatchCovers && !session.CanImportWorkspaceRom, "CHDR 只能编辑目录，不能混用 MTP 导入");
+            check(!window.FindControl<Button>("Add")!.IsEnabled && !window.FindControl<Button>("MenuButton")!.IsVisible &&
+                !session.CanDropToRow(null, out _), "CHDR 文件写入入口没有使用工作区能力");
             session.Move(0, 1);
             session.Edit(1, "Renamed", null);
             var draft = session.BuildChdrDirectoryDraft(scan);

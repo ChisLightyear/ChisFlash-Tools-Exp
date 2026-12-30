@@ -11,6 +11,7 @@ namespace ChisFlashWaterClient.Desktop;
 
 public sealed partial class MainWindow
 {
+    private readonly List<(MenuItem Item, Func<bool> Enabled)> workspaceActions = [];
     private MenuItem? menuDeleteMapping;
     private MenuItem? ctxDeleteMapping;
     private MenuItem? menuSortTitleAsc;
@@ -133,7 +134,13 @@ public sealed partial class MainWindow
             return item;
         }
         MenuItem Group(string name, params object[] items) => new() { Header = name, ItemsSource = items };
-        MenuItem Replace() => Command(TClient("desk_menu_replace_rom", "Replace ROM…"), () => AddGames(true));
+        workspaceActions.Clear();
+        MenuItem When(MenuItem item, Func<bool> enabled)
+        {
+            workspaceActions.Add((item, enabled));
+            return item;
+        }
+        MenuItem Replace() => When(Command(TClient("desk_menu_replace_rom", "Replace ROM…"), () => AddGames(true)), () => session.CanImportWorkspaceRom);
         MenuItem SaveOut() => Command(TClient("desk_menu_export_save", "Export save…"), ExportSave);
         MenuItem SaveIn() => Command(TClient("desk_menu_import_save", "Import save…"), ImportSave);
         MenuItem ClearSave() => Command(TClient("desk_menu_clear_save", "Clear selected save…"), () =>
@@ -237,23 +244,23 @@ public sealed partial class MainWindow
 
         Commands.ItemsSource = new[]
         {
-            Group("ROM", Command(TClient("desk_menu_add_rom", "Add ROM…"), () => AddGames(false)), Replace(), RomOut(),
+            Group("ROM", When(Command(TClient("desk_menu_add_rom", "Add ROM…"), () => AddGames(false)), () => session.CanImportWorkspaceRom), Replace(), RomOut(),
                 Command(TClient("desk_menu_nes_cfg", "NES configuration…"), ConfigureNes),
                 menuMixBatchNesCheck,
                 menuMixTitlePreview,
                 menuMixToggleEnable,
-                Command(TClient("desk_menu_edit_game", "Edit game…"), EditRow),
+                When(Command(TClient("desk_menu_edit_game", "Edit game…"), EditRow), () => session.CanEditWorkspaceGame),
                 menuSortTitleAsc,
                 menuSortTitleDesc,
                 new Separator(),
                 menuToggleWaitcnt,
                 menuDeleteMapping,
                 Command(TClient("desk_menu_remove_sel", "Remove selected"), RemoveSelected), Command(TClient("desk_menu_clear_ws", "Clear workspace"), ClearWorkspace),
-                new Separator(), Command(TClient("desk_menu_export_img", "Export image…"), ExportImage, true)),
+                new Separator(), When(Command(TClient("desk_menu_export_img", "Export image…"), ExportImage, true), () => session.CanExportWorkspaceImage)),
             Group(TClient("desk_menu_cartridge", "Cartridge"), Command(TClient("desk_menu_refresh", "Refresh devices"), () => RefreshDevices(true)),
                 Command(TClient("desk_analyze", "Analyze cart"), Scan),
                 Command(LocalizedText.T("client", "cfg_menu_item", "Cartridge Configuration…"), OpenCartridgeConfig),
-                Command(TClient("desk_menu_burn", "Start burn…"), ProgramCard, true), new Separator(),
+                When(Command(TClient("desk_menu_burn", "Start burn…"), ProgramCard, true), () => session.CanBurnWorkspace), new Separator(),
                 menuDetectMagic,
                 menuFragmentTest,
                 new Separator(),
@@ -294,7 +301,7 @@ public sealed partial class MainWindow
         };
         var gameContextItems = new object[]
         {
-            Command(TClient("desk_menu_edit_game", "Edit game…"), EditRow), ctxEditMenuTitle, Replace(), RomOut(),
+            When(Command(TClient("desk_menu_edit_game", "Edit game…"), EditRow), () => session.CanEditWorkspaceGame), ctxEditMenuTitle, Replace(), RomOut(),
             ctxMixToggleEnable, ctxMixTitlePreview,
             Command(TClient("preview_selected_game", "Preview Selected Game…"), () => OpenEmulatorPreviewAsync(true)),
             new Separator(),
@@ -357,7 +364,7 @@ public sealed partial class MainWindow
                 ctxEmptyAddRom.Header = session.IsFixed
                     ? TClient("desk_menu_add_rom", "Add ROM…")
                     : TClient("desk_menu_add_rom", "Add ROM…");
-                ctxEmptyAddRom.IsEnabled = !busy;
+                ctxEmptyAddRom.IsEnabled = !busy && session.CanImportWorkspaceRom;
                 contextMenu.ItemsSource = new object[] { ctxEmptyAddRom };
                 return;
             }
@@ -398,9 +405,10 @@ public sealed partial class MainWindow
                 ?? TClient("desk_select_programmer", "Select programmer")).ToArray();
             Modules.SelectedIndex = Math.Max(0, Array.IndexOf(modules, session.Module));
             Modules.IsEnabled = session.PortName is not null && !mtp;
-            Profiles.IsEnabled = Sizes.IsEnabled = !mtp;
+            Profiles.IsEnabled = session.CanChooseProfile;
+            Sizes.IsEnabled = !mtp;
             Modes.SelectedIndex = session.IsGb ? 1 : 0;
-            Modes.IsEnabled = capabilities.SupportsGba && capabilities.SupportsGb;
+            Modes.IsEnabled = session.CanChooseProfile && capabilities.SupportsGba && capabilities.SupportsGb;
             var profileItems = session.ProfileChoices(includeCameraTool: true, includeUnanalyzedPrompt: false)
                 .Select(BuildProfileComboItem).ToArray();
             Profiles.ItemsSource = profileItems;
@@ -417,7 +425,7 @@ public sealed partial class MainWindow
             }
             Sizes.SelectedIndex = Array.IndexOf(capacities, session.CapacityMiB);
             Sizes.IsVisible = !session.IsGb && !session.IsSingle && !session.IsSuperChisSession;
-            var moduleBundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+            var moduleBundle = session.ActiveCartridge;
             bool hasConfig = moduleBundle?.Config.IsAvailable == true;
             ConfigButton.IsVisible = hasConfig;
             ConfigSummary.IsVisible = hasConfig;
@@ -626,7 +634,9 @@ public sealed partial class MainWindow
         bool menuTitleEditable = Selected?.Index == -1 && session.CanEditMenuHeaderTitle(out _, out _, out _);
         RemoveButton.IsEnabled = Selected is { Empty: false } &&
             !(Selected.Index == -1 && session.IsSuperChisSession && !session.HasSuperChisFirmwareDraft);
-        EditButton.IsEnabled = (game && !session.IsRtc && session.Profile != Profile.Vfhram) || menuTitleEditable;
+        foreach (var (item, enabled) in workspaceActions) item.IsEnabled = enabled();
+        Add.IsEnabled = session.CanImportWorkspaceRom;
+        EditButton.IsEnabled = (game && session.CanEditWorkspaceGame) || menuTitleEditable;
         ExportGameButton.IsEnabled = game || fixedMenuSelected || superChisFwSelected;
         SaveButton.IsEnabled = game || session.IsMix || (session.IsSuperChisSession && session.HasVerifiedSuperChisHardware);
         bool canCovers = session.CanBatchMatchCovers;
@@ -653,9 +663,9 @@ public sealed partial class MainWindow
         if (menuSortTitleDesc is not null) menuSortTitleDesc.IsEnabled = canSort && !busy;
         if (ctxSortTitleAsc is not null) ctxSortTitleAsc.IsEnabled = canSort && !busy;
         if (ctxSortTitleDesc is not null) ctxSortTitleDesc.IsEnabled = canSort && !busy;
-        ExportButton.IsEnabled = session.HasContent && !session.IsSuperChisSession;
+        ExportButton.IsEnabled = session.CanExportWorkspaceImage;
         ClearButton.IsEnabled = session.HasContent;
-        BurnButton.IsEnabled = session.HasContent || session.Changed;
+        BurnButton.IsEnabled = session.CanBurnWorkspace;
         int selIdx = game ? Selected!.Index : -1;
         if (menuDetectMagic is not null) menuDetectMagic.IsEnabled = session.CanDetectMagicSupport(out _);
         if (menuFragmentTest is not null) menuFragmentTest.IsEnabled = session.CanRunFragmentedSaveSlotTest(out _);
@@ -718,7 +728,7 @@ public sealed partial class MainWindow
         if (ctxImportChipSave is not null) { ctxImportChipSave.IsVisible = showCtxChip; ctxImportChipSave.IsEnabled = chip.CanImport; }
         if (ctxClearChipSave is not null) { ctxClearChipSave.IsVisible = showCtxChip; ctxClearChipSave.IsEnabled = chip.CanClear; }
         UpdateActionHighlights();
-        var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+        var bundle = session.ActiveCartridge;
         if (UpdateGpioCard(bundle))
         {
             var prev = Preview.Source;
@@ -757,7 +767,7 @@ public sealed partial class MainWindow
         // 根据当前操作阶段提示下一步，按钮能否点击仍由工作区规则决定。
         bool offline = session.PortName is null;
         bool needsScan = session.Module is not null && !session.HasCartResponse;
-        bool readyToWrite = !session.IsOfficialGba && !session.IsOfficialGbc && session.HasCartResponse && session.Changed;
+        bool readyToWrite = session.CanBurnWorkspace && session.HasCartResponse && session.Changed;
         Refresh.Classes.Set("primary", offline);
         Analyze.Classes.Set("primary", needsScan);
         Add.Classes.Set("primary", !needsScan && !readyToWrite && session.GameCount == 0 &&
@@ -896,7 +906,7 @@ public sealed partial class MainWindow
     private void RefreshGpioClockTextOnly(CartridgeModuleBundle? bundle = null)
     {
         if (!GpioCard.IsVisible) return;
-        bundle ??= CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+        bundle ??= session.ActiveCartridge;
         if (bundle is null || bundle.Gpio.Clock is not (GbaClockKind.RealTime or GbaClockKind.Virtual)) return;
 
         bool isGb = bundle.Entry.Platform == CartridgePlatform.GB_GBC;

@@ -298,15 +298,18 @@ public sealed partial class MainView
             }));
         }
         actionsList.Add((TC("desk_cancel", "Cancel"), "subtle", CloseModal));
-        actionsList.Add((TC("fgbx_btn_apply", "Apply Profile to Cartridge"), "primary", () =>
+        if (session.CanApplyFlashGbxConfig)
         {
-            if (selected is null) return;
-            session.ApplyFlashGbxConfig(selected);
-            UpdateFlashGbxUi();
-            UpdateCartInfoText();
-            RenderQueue();
-            CloseModal();
-        }));
+            actionsList.Add((TC("fgbx_btn_apply", "Apply Profile to Cartridge"), "primary", () =>
+            {
+                if (selected is null) return;
+                session.ApplyFlashGbxConfig(selected);
+                UpdateFlashGbxUi();
+                UpdateCartInfoText();
+                RenderQueue();
+                CloseModal();
+            }));
+        }
 
         ShowModal(TC("fgbx_lib_title", "FlashGBX Config Library"), body =>
         {

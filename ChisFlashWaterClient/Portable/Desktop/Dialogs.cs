@@ -164,7 +164,7 @@ public sealed partial class MainWindow
     private async Task EditRow()
     {
         var row = SelectedGame();
-        if (session.IsRtc || session.Profile == Form1.BurnProfileMode.Vfhram)
+        if (!session.CanEditWorkspaceGame)
             throw new InvalidOperationException(TClient("desk_title_preserved", "This profile preserves the original title."));
         var panel = new StackPanel { Spacing = 12 };
         var dialog = Dialog(TClient("desk_edit_game_title", "Edit game"), panel);
@@ -558,7 +558,7 @@ public sealed partial class MainWindow
                 selPosText.Text = $"{selectedDraftIdx + 1:00}/{drafts.Count:00}";
                 selTitleBox.IsEnabled = true;
                 selTitleBox.Text = cur.DraftTitle;
-                selExportBtn.IsEnabled = cur.HasCover;
+                selExportBtn.IsEnabled = cur.HasCover && (!session.IsMtpSession || !string.IsNullOrWhiteSpace(cur.DraftPath));
                 selUndoBtn.IsEnabled = cur.HasAnyChange;
             }
             finally { syncingSel = false; }
@@ -1755,7 +1755,7 @@ public sealed partial class MainWindow
     }
 
     internal Window? BuildCurrentConfigDialog() =>
-        CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString()) is { Config.IsAvailable: true } bundle
+        session.ActiveCartridge is { Config.IsAvailable: true } bundle
             ? BuildCartridgeConfigDialog(bundle)
             : null;
 
@@ -1767,7 +1767,7 @@ public sealed partial class MainWindow
     }
 
     internal Window? BuildCurrentRtcDialog() =>
-        CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString()) is { } bundle &&
+        session.ActiveCartridge is { } bundle &&
         bundle.Gpio.Clock is GbaClockKind.RealTime or GbaClockKind.Virtual
             ? BuildGpioRtcDialog(bundle)
             : null;
@@ -1780,7 +1780,7 @@ public sealed partial class MainWindow
     }
 
     internal Window? BuildCurrentGyroDialog() =>
-        CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString()) is { Gpio.Gyro: CartridgeGyroKind.Present } bundle
+        session.ActiveCartridge is { Gpio.Gyro: CartridgeGyroKind.Present } bundle
             ? BuildGyroMonitorDialog(bundle)
             : null;
 
@@ -1791,7 +1791,7 @@ public sealed partial class MainWindow
             await new PocketCameraDialog(session, this).ShowDialog(this);
             return;
         }
-        var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+        var bundle = session.ActiveCartridge;
         if (bundle is null) return;
 
         if (bundle.Gpio.Clock is GbaClockKind.RealTime or GbaClockKind.Virtual)
@@ -3161,7 +3161,7 @@ public sealed partial class MainWindow
 
     private async Task OpenCartridgeConfig()
     {
-        var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+        var bundle = session.ActiveCartridge;
         if (bundle is null || !bundle.Config.IsAvailable)
             throw new InvalidOperationException(TClient("cfg_none_available", "This cartridge has no standalone configuration."));
         var dialog = BuildCartridgeConfigDialog(bundle);

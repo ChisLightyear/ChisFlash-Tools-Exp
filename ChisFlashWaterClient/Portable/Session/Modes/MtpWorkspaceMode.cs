@@ -2,9 +2,17 @@ namespace ChisFlashWaterClient;
 
 internal sealed partial class Form1
 {
+    private long MtpPreparedLength(WorkspaceListRow row) =>
+        row.PendingItem is { } item
+            ? GetEstimatedPreparedRomLengthBytes(item, item.FileSizeBytes, Profile)
+            : KnownGbaSourceLength(row.CartEntry);
+
+    private long MtpAllocation(WorkspaceListRow row) => (long)MtpCartridgeSession.Allocated((ulong)MtpPreparedLength(row));
+
     /// <summary>水线奇美拉 USB MTP 文件对象会话工作区行为积木。</summary>
     internal sealed class MtpWorkspaceMode(Form1 session) : RowListWorkspaceModeBase(session)
     {
+        public override bool CanChooseMenu => true;
         public override WorkspaceModeKind Kind => WorkspaceModeKind.Mtp;
         public override bool HasMenu => s.gbaDraftMenu is not null || s.Scan?.MtpMenuObjectId is not null;
         public override string MenuName => s.gbaDraftMenu is not null ? s.gbaDraftMenuName : (s.Scan?.MtpMenuFileName ?? string.Empty);
@@ -13,7 +21,7 @@ internal sealed partial class Form1
 
         public override bool HasPendingChanges()
         {
-            if (s.gbaDraftMenu is not null || s.HasPendingMenuHeaderTitleDraft() || s.mtpCoverPaths.Count > 0)
+            if (s.gbaDraftMenu is not null || s.HasPendingMenuHeaderTitleDraft())
                 return true;
             if (s.workspaceRows.Any(r => r.PendingItem is not null || r.DisplayTitleOverride.Length > 0 || r.HasCoverEdit))
                 return true;
@@ -42,9 +50,23 @@ internal sealed partial class Form1
         public override WorkspaceCapacitySummary GetCapacitySummary()
         {
             long raw = s.workspaceRows.Sum(r => r.PendingItem?.FileSizeBytes ?? (r.CartEntry is { } e ? KnownGbaSourceLength(e) : 0L));
-            long pending = s.workspaceRows.Where(r => r.PendingItem is not null && r.CartEntry is null).Sum(r => r.PendingItem!.FileSizeBytes);
+            long pending = s.workspaceRows.Where(r => r.IsPending).Sum(s.MtpAllocation);
+            long used = s.workspaceRows.Sum(s.MtpAllocation);
             long cap = (long)(s.Scan?.MtpStorageTotalBytes ?? 0UL);
-            return new(raw, raw, 0L, cap, UsesAlignmentBuckets: false, PendingBytes: pending);
+            if (s.Scan is { } scan)
+            {
+                long remaining = GetRemainingBytes(scan);
+                used = Math.Max(used, cap - remaining);
+            }
+            return new(raw, used, 0L, cap, UsesAlignmentBuckets: true, PendingBytes: pending);
+        }
+
+        private long GetRemainingBytes(WaterCartScanResult scan)
+        {
+            var kept = s.workspaceRows.Where(r => !r.IsPending && r.CartEntry is not null)
+                .Select(r => r.CartEntry!.EntrySlot).ToHashSet();
+            return MtpCartridgeSession.RemainingBytes(scan, scan.Entries.Where(e => !kept.Contains(e.EntrySlot)),
+                s.workspaceRows.Where(r => r.IsPending).Select(s.MtpPreparedLength));
         }
 
         public override void Edit(int index, string title, GameOptions? options)
@@ -55,7 +77,7 @@ internal sealed partial class Form1
                 throw new InvalidOperationException(s.T("client", "desk_select_game_first", "Select a game first."));
             var row = s.workspaceRows[index];
             if (title != s.GetWorkspaceRowDisplayTitle(row))
-                row.DisplayTitleOverride = title;
+                row.DisplayTitleOverride = title == (row.PendingItem?.DisplayTitle ?? row.CartEntry?.Title) ? string.Empty : title;
             if (options is { } edit && row.PendingItem is { } item)
                 s.ApplyGbaRowPatchOptions(item, edit);
             s.RecalculateChangedState();
@@ -68,23 +90,21 @@ internal sealed partial class Form1
                 if (s.gbaDraftMenu is null) throw new InvalidOperationException(MtpCartridgeSession.Text("mtp_keep_menu"));
                 s.gbaDraftMenu = null;
                 s.gbaDraftMenuName = string.Empty;
-                s.changed = true;
+                s.RecalculateChangedState();
                 return;
             }
             if ((uint)index >= (uint)s.workspaceRows.Count)
                 throw new InvalidOperationException(s.T("client", "desk_select_remove", "Select an item to remove."));
-            if (s.workspaceRows[index].CartEntry is { } entry)
-                s.mtpCoverPaths.Remove(entry);
             s.workspaceRows.RemoveAt(index);
-            s.changed = true;
+            s.RecalculateChangedState();
         }
 
         public override void Clear()
         {
-            s.mtpCoverPaths.Clear();
             s.workspaceRows.Clear();
             s.gbaDraftMenu = null;
-            s.changed = true;
+            s.gbaDraftMenuName = string.Empty;
+            s.RecalculateChangedState();
         }
 
         public override void ChooseMenu(int selection, string? file) =>
@@ -93,9 +113,14 @@ internal sealed partial class Form1
         public override bool TryValidateCapacityForBurn(bool keepCurrentGbaGame, out string errorMessage)
         {
             errorMessage = string.Empty;
-            if (GetCapacitySummary().IsOverCapacity)
+            if (s.workspaceRows.Any(r => r.IsPending && s.MtpPreparedLength(r) is <= 0 or > 32 * 1024 * 1024))
             {
-                errorMessage = s.T("client", "multicart_exceeds_nor", "The multicart list exceeds the detected NOR capacity.");
+                errorMessage = MtpCartridgeSession.Text("mtp_rom_size");
+                return false;
+            }
+            if (GameCount > ChdrDirectoryCodec.EntryCount || s.Scan is { } scan && GetRemainingBytes(scan) < 0)
+            {
+                errorMessage = MtpCartridgeSession.Text("mtp_full");
                 return false;
             }
             return true;
@@ -112,9 +137,15 @@ internal sealed partial class Form1
         public override string BuildBurnConfirmation(WaterCartScanResult scan, string headerPrefix, bool keepCurrentGbaGame) =>
             DescribeWrite();
 
-        public override BurnPreflightPlan PrepareBurnPreflight(bool? keepCurrentGbaGame) =>
-            new(true, "", "", s.T("dialog", "apply_workspace_confirm_title", "Apply Workspace Changes"),
-                DescribeWrite(), false, "", "", null);
+        public override BurnPreflightPlan PrepareBurnPreflight(bool? keepCurrentGbaGame)
+        {
+            string message = DescribeWrite();
+            if (!TryValidateCapacityForBurn(true, out var error))
+                return new(false, s.T("client", "workspace_capacity_exceeded_title", "Workspace Exceeds Capacity"),
+                    error, "", "", false, "", "", null);
+            return new(true, "", "", s.T("dialog", "apply_workspace_confirm_title", "Apply Workspace Changes"),
+                message, false, "", "", null);
+        }
 
         public override void Burn(CancellationToken token, bool? keepCurrentGbaGame) =>
             s.BurnMtp(token);

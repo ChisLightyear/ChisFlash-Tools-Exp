@@ -10,9 +10,17 @@ namespace ChisFlashWaterClient;
 internal sealed partial class Form1
 {
     private FlashGbxConfig? activeFlashGbxConfig;
-    private IReadOnlyList<FlashGbxConfig> lastFlashGbxMatches = [];
-    private byte[]? lastFlashGbxObservedId;
-    private FlashGbxCfiInfo? lastFlashGbxCfi;
+    private FlashGbxCatalogProbeResult? flashGbxProbe;
+    private bool flashGbxProbeIsDmg;
+    private BeggarCartMode? platformBeforeFlashGbx;
+    private BurnProfileMode profileBeforeFlashGbx;
+
+    internal void RememberFlashGbxProbe(FlashGbxCatalogProbeResult result, bool isDmg)
+    {
+        flashGbxProbe = result;
+        flashGbxProbeIsDmg = isDmg;
+    }
+
     private byte[]? flashGbxDraftRom;
     private string flashGbxDraftRomName = string.Empty;
     private string flashGbxDraftRomTitle = string.Empty;
@@ -23,9 +31,10 @@ internal sealed partial class Form1
     private FlashGbxSaveOverride flashGbxSaveMode = FlashGbxSaveOverride.Auto;
 
     internal FlashGbxConfig? ActiveFlashGbxConfig => activeFlashGbxConfig;
-    internal IReadOnlyList<FlashGbxConfig> LastFlashGbxMatches => lastFlashGbxMatches;
-    internal byte[]? LastFlashGbxObservedId => lastFlashGbxObservedId;
-    internal FlashGbxCfiInfo? LastFlashGbxCfi => lastFlashGbxCfi;
+    internal IReadOnlyList<FlashGbxConfig> LastFlashGbxMatches => flashGbxProbe?.Matches ?? [];
+    internal byte[]? LastFlashGbxObservedId => flashGbxProbe?.PrimaryObservedId;
+    internal FlashGbxCfiInfo? LastFlashGbxCfi => flashGbxProbe?.Cfi;
+    internal bool CanApplyFlashGbxConfig => !IsMtpSession;
     internal bool IsFlashGbxSession => activeFlashGbxConfig is not null;
 
     internal bool FlashGbxPreferChipErase
@@ -55,7 +64,18 @@ internal sealed partial class Form1
 
     internal void ApplyFlashGbxConfig(FlashGbxConfig config, bool recordRecent = true)
     {
-        activeFlashGbxConfig = config ?? throw new ArgumentNullException(nameof(config));
+        ArgumentNullException.ThrowIfNull(config);
+        if (!CanApplyFlashGbxConfig) throw new NotSupportedException(T("client", "fgbx_prog_unsupported",
+            "This programmer does not support FlashGBX custom config read/write."));
+        if (flashGbxProbe is { } probe && (flashGbxProbeIsDmg != config.IsDmg ||
+            !probe.Matches.Any(m => string.Equals(m.FileName, config.FileName, StringComparison.OrdinalIgnoreCase))))
+            flashGbxProbe = null;
+        if (!IsFlashGbxSession)
+        {
+            platformBeforeFlashGbx = lastSelectedBeggarCartMode;
+            profileBeforeFlashGbx = Profile;
+        }
+        activeFlashGbxConfig = config;
         if (recordRecent)
         {
             try { FlashGbxConfigCatalog.RecordRecent(config.FileName); } catch { }
@@ -75,6 +95,16 @@ internal sealed partial class Form1
     {
         if (activeFlashGbxConfig is null) return;
         activeFlashGbxConfig = null;
+        flashGbxProbe = null;
+        if (platformBeforeFlashGbx is { } previous)
+        {
+            if (previous != lastSelectedBeggarCartMode && currentScanResult is { } scan &&
+                scan.IsBeggarMaxGbcMode != (previous == BeggarCartMode.Gb))
+                ForgetHardware(resetProgrammer: false);
+            lastSelectedBeggarCartMode = previous;
+            Profile = profileBeforeFlashGbx;
+        }
+        platformBeforeFlashGbx = null;
         ClearFlashGbxDraft();
         RecalculateChangedState();
         AppendLog(T("client", "fgbx_mode_exited", "Exited FlashGBX mode."));
@@ -90,7 +120,7 @@ internal sealed partial class Form1
         changed = false;
     }
 
-    internal void StageFlashGbxRom(string path)
+    private void StageFlashGbxRom(string path, string sourceKey, string name)
     {
         if (activeFlashGbxConfig is not { } cfg)
             throw new InvalidOperationException(T("client", "fgbx_no_active_profile", "Select a FlashGBX config first."));
@@ -102,9 +132,10 @@ internal sealed partial class Form1
                 "ROM size ({0:0.##} MiB) exceeds cartridge capacity ({1:0.##} MiB).",
                 data.Length / 1048576d, maxCap / 1048576d));
 
+        if (data.Length == 0) throw new InvalidDataException(ShellText("ROM 文件为空。", "Empty ROM file."));
         flashGbxDraftRom = data;
-        flashGbxDraftRomPath = path;
-        flashGbxDraftRomName = Path.GetFileName(path);
+        flashGbxDraftRomPath = sourceKey;
+        flashGbxDraftRomName = name;
         ParseFlashGbxRomHeader(cfg.IsDmg, data, out flashGbxDraftRomTitle, out flashGbxDraftRomCode);
         changed = true;
         AppendLog(Tf("client", "fgbx_rom_staged", "Staged ROM for FlashGBX: {0} ({1:0.##} MiB)",
@@ -113,7 +144,7 @@ internal sealed partial class Form1
 
     private int GetEffectiveFlashGbxCapacityBytes(FlashGbxConfig cfg)
     {
-        if (lastFlashGbxCfi is { DeviceSizeBytes: > 0 } cfi)
+        if (LastFlashGbxCfi is { DeviceSizeBytes: > 0 } cfi)
             return cfi.DeviceSizeBytes;
         return cfg.FlashSizeBytes;
     }
@@ -186,6 +217,7 @@ internal sealed partial class Form1
 
     internal FlashGbxCatalogProbeResult ProbeFlashGbxCatalogOnDevice(CancellationToken ct = default)
     {
+        flashGbxProbe = null;
         var snapshot = FlashGbxConfigCatalog.LoadCatalog();
         if (snapshot.Configs.Count == 0)
             throw new InvalidOperationException(T("client", "fgbx_catalog_empty",
@@ -194,9 +226,7 @@ internal sealed partial class Form1
         using var protocol = OpenFlashGbxProtocol(ct, IsGb);
         var bus = new WaterFlashGbxBus(protocol, ReportTransferredBytes);
         var res = FlashGbxFlasherEngine.ProbeCatalog(bus, snapshot.Configs, IsGb, AppendLog, ct);
-        lastFlashGbxMatches = res.Matches;
-        lastFlashGbxObservedId = res.PrimaryObservedId;
-        lastFlashGbxCfi = res.Cfi;
+        RememberFlashGbxProbe(res, IsGb);
         if (res.Matches.Count == 1)
         {
             ApplyFlashGbxConfig(res.Matches[0]);
@@ -226,9 +256,7 @@ internal sealed partial class Form1
             if (!protocol.SupportsFlashGbxProtocol) return false;
             var bus = new WaterFlashGbxBus(protocol, ReportTransferredBytes);
             var res = FlashGbxFlasherEngine.ProbeCatalog(bus, snapshot.Configs, isDmg, AppendLog, default);
-            lastFlashGbxMatches = res.Matches;
-            lastFlashGbxObservedId = res.PrimaryObservedId;
-            lastFlashGbxCfi = res.Cfi;
+            RememberFlashGbxProbe(res, isDmg);
             if (res.Matches.Count == 1)
             {
                 ApplyFlashGbxConfig(res.Matches[0], recordRecent: false);
@@ -355,7 +383,7 @@ internal sealed partial class Form1
         var options = new FlashGbxWriteOptions(
             PreferChipErase: flashGbxPreferChipErase,
             VerifyAfterWrite: flashGbxVerifyAfterWrite,
-            KnownCfi: lastFlashGbxCfi);
+            KnownCfi: LastFlashGbxCfi);
         FlashGbxFlasherEngine.WriteRom(bus, cfg, rom, options, (stage, pct, bytes) =>
         {
             Progress(new TransferProgress(stage, pct, bytes, Metrics.Elapsed, null, OperationId));
@@ -696,7 +724,7 @@ internal sealed partial class Form1
             byte[] padded = Enumerable.Repeat((byte)0xFF, tailLen).ToArray();
             source.CopyTo(padded, 0);
             FlashGbxFlasherEngine.RewriteAgbRange(romBus, cfg, tailOff, padded,
-                new FlashGbxWriteOptions(PreferChipErase: false, VerifyAfterWrite: flashGbxVerifyAfterWrite, KnownCfi: lastFlashGbxCfi), token);
+                new FlashGbxWriteOptions(PreferChipErase: false, VerifyAfterWrite: flashGbxVerifyAfterWrite, KnownCfi: LastFlashGbxCfi), token);
             return;
         }
 
@@ -715,7 +743,7 @@ internal sealed partial class Form1
                 byte[] padded = Enumerable.Repeat((byte)0xFF, tailLen).ToArray();
                 source.CopyTo(padded, 0);
                 FlashGbxFlasherEngine.RewriteAgbRange(romBus, cfg, tailOff, padded,
-                    new FlashGbxWriteOptions(PreferChipErase: false, VerifyAfterWrite: flashGbxVerifyAfterWrite, KnownCfi: lastFlashGbxCfi), token);
+                    new FlashGbxWriteOptions(PreferChipErase: false, VerifyAfterWrite: flashGbxVerifyAfterWrite, KnownCfi: LastFlashGbxCfi), token);
                 return;
             }
             EnsureFlashGbxSaveBusSupported();
@@ -863,7 +891,7 @@ internal sealed partial class Form1
             byte[] padded = Enumerable.Repeat((byte)0xFF, autoTailLen).ToArray();
             gbaData.CopyTo(padded, 0);
             FlashGbxFlasherEngine.RewriteAgbRange(autoRomBus, cfg, autoTailOff, padded,
-                new FlashGbxWriteOptions(PreferChipErase: false, VerifyAfterWrite: flashGbxVerifyAfterWrite, KnownCfi: lastFlashGbxCfi), token);
+                new FlashGbxWriteOptions(PreferChipErase: false, VerifyAfterWrite: flashGbxVerifyAfterWrite, KnownCfi: LastFlashGbxCfi), token);
             return;
         }
         throw new InvalidOperationException(T("client", "fgbx_save_unrecognized",
@@ -895,7 +923,7 @@ internal sealed partial class Form1
                     "No batteryless (<3 from Maniac) save payload was found in this GBA ROM."));
             byte[] blankTail = Enumerable.Repeat((byte)0xFF, tailLen).ToArray();
             FlashGbxFlasherEngine.RewriteAgbRange(romBus, cfg, tailOff, blankTail,
-                new FlashGbxWriteOptions(PreferChipErase: false, VerifyAfterWrite: flashGbxVerifyAfterWrite, KnownCfi: lastFlashGbxCfi), token);
+                new FlashGbxWriteOptions(PreferChipErase: false, VerifyAfterWrite: flashGbxVerifyAfterWrite, KnownCfi: LastFlashGbxCfi), token);
             return;
         }
 

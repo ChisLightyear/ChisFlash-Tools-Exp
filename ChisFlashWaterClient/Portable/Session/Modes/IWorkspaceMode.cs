@@ -12,6 +12,8 @@ internal enum WorkspaceModeKind
     Mbc5Fixed,
     GbcRtcSingle,
     GbcFree,
+    Vfhram,
+    Chdr,
     GbaSingle,
     GbaMulticart,
 }
@@ -31,6 +33,11 @@ internal interface IWorkspaceMode
     string MenuName { get; }
     string ImageExtension { get; }
     bool CanReorder { get; }
+    bool CanEditGame { get; }
+    bool CanImportRom { get; }
+    bool CanExportImage { get; }
+    bool CanChooseMenu { get; }
+    bool SupportsConfigurationErase { get; }
     bool CanBatchMatchCovers { get; }
 
     // ── 状态查询、卡内加载与列表/容量构建 ─────────────────────────────
@@ -52,6 +59,7 @@ internal interface IWorkspaceMode
     void ChooseMenu(int selection, string? file);
 
     // ── ROM 导入与离线镜像导出 ────────────────────────────────────────
+    void ValidateImportBatch(int fileCount, int sourceCount);
     HashSet<string> GetExistingImportKeys();
     int ImportSources(
         IReadOnlyList<ArchiveRomSource> filteredSources,

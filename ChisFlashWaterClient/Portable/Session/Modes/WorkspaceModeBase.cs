@@ -18,6 +18,11 @@ internal sealed partial class Form1
         public virtual string MenuName => string.Empty;
         public virtual string ImageExtension => s.IsGb ? "gbc" : "gba";
         public virtual bool CanReorder => false;
+        public virtual bool CanEditGame => !s.IsOfficialCartridgeSession;
+        public virtual bool CanImportRom => !s.IsOfficialCartridgeSession;
+        public virtual bool CanExportImage => HasContent && !s.IsOfficialCartridgeSession;
+        public virtual bool CanChooseMenu => false;
+        public virtual bool SupportsConfigurationErase => false;
         public virtual bool CanBatchMatchCovers => false;
 
         public abstract bool HasPendingChanges();
@@ -60,6 +65,7 @@ internal sealed partial class Form1
         public virtual void ChooseMenu(int selection, string? file) =>
             throw new InvalidOperationException(s.ShellText("请先选择合卡卡型。", "Select a multicart profile."));
 
+        public virtual void ValidateImportBatch(int fileCount, int sourceCount) { }
         public abstract HashSet<string> GetExistingImportKeys();
 
         public abstract int ImportSources(
@@ -128,7 +134,7 @@ internal sealed partial class Form1
     }
 
     /// <summary>
-    /// 基于 <c>workspaceRows</c> 列表的六类工作区共享基类（SuperChis / MTP / GBC RTC / GBC Free / GBA Single / GBA Multicart）。
+    /// 基于 <c>workspaceRows</c> 列表的工作区共享基类。
     /// </summary>
     internal abstract class RowListWorkspaceModeBase(Form1 session) : WorkspaceModeBase(session)
     {

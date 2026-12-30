@@ -158,7 +158,7 @@ internal sealed partial class Form1
 
     private IEnumerable<WaterCartEntry> GetWorkspaceBaseEntries(WaterCartScanResult scanResult)
     {
-        if (HasPendingGbaWorkspaceClear() && ReferenceEquals(gbaWorkspaceClearSource, scanResult)) return [];
+        if (HasPendingGbaWorkspaceClear() && ReferenceEquals(gbaWorkspaceClearSource, scanResult.SourceScan)) return [];
         if (scanResult.IsSuperChis || GetSelectedBurnProfileMode() == BurnProfileMode.SuperChis)
             return scanResult.Entries.Where(entry => !entry.IsMenu);
         if (SupportsGbaCardMode() && !IsGbaMulticartUnavailable() && !HasGbaListMenu())

@@ -7,6 +7,9 @@ internal sealed partial class Form1
     /// <summary>SuperChis 128 MiB（块 0 SuperFW 固件 + 31 块追加 TOC 游戏目录 + FRAM）工作区行为积木。</summary>
     internal sealed class SuperChisWorkspaceMode(Form1 session) : RowListWorkspaceModeBase(session)
     {
+        public override bool SupportsConfigurationErase => s.HasVerifiedSuperChisHardware;
+        public override bool CanChooseMenu => true;
+        public override bool CanExportImage => false;
         public override WorkspaceModeKind Kind => WorkspaceModeKind.SuperChis;
         public override bool HasMenu => s.superChisDraftFirmware is not null || s.Scan?.SuperChisFirmware is not null;
         public override string MenuName => s.superChisDraftFirmwareInfo?.ShortSummary ?? s.Scan?.SuperChisFirmware?.ShortSummary ?? string.Empty;

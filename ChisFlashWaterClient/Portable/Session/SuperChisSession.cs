@@ -11,7 +11,7 @@ internal sealed partial class Form1
     private string superChisDraftFirmwareName = string.Empty;
 
     internal bool IsSuperChisSession =>
-        !IsGb && (Profile == BurnProfileMode.SuperChis || currentScanResult?.IsSuperChis == true);
+        !IsFlashGbxSession && !IsGb && (Profile == BurnProfileMode.SuperChis || currentScanResult?.IsSuperChis == true);
 
     internal bool HasVerifiedSuperChisHardware =>
         !IsGb && HasActiveScanResult() && currentScanResult?.IsSuperChis == true;

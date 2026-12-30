@@ -1,24 +1,23 @@
-using ChisFlashWaterClient.Services;
-
 namespace ChisFlashWaterClient;
 
 internal sealed partial class Form1
 {
-    /// <summary>GBA 多合一合卡（1.0G 分桶 / CHM1 碎片管理 / WaterLink / 五路奇美拉 / CHDR / VFHRAM）工作区行为积木。</summary>
-    internal sealed class GbaMulticartWorkspaceMode(Form1 session) : RowListWorkspaceModeBase(session)
+    /// <summary>GBA 多合一合卡（1.0G 分桶 / CHM1 碎片管理 / WaterLink / 五路奇美拉）工作区行为积木。</summary>
+    internal class GbaMulticartWorkspaceMode(Form1 session) : RowListWorkspaceModeBase(session)
     {
+        public override bool SupportsConfigurationErase => CanChooseMenu && !s.IsOfficialCartridgeSession;
+        public override bool CanChooseMenu => true;
         public override WorkspaceModeKind Kind => WorkspaceModeKind.GbaMulticart;
         public override bool HasMenu => s.HasGbaListMenu();
         public override string MenuName =>
             s.gbaDraftMenu is not null ? s.gbaDraftMenuName
-            : s.currentScanResult?.ChdrDirectory is { } chdr ? chdr.MenuFileName ?? LocalizedText.T("client", "chdr_label", "CHDR v2")
             : s.currentScanResult?.IsSimplifiedNsGbaMenuDetected == true ? "NS Lite"
             : s.currentScanResult?.IsUniversalGbaMenuDetected == true ? ResolveInstalledNsMenuName(s.currentScanResult)
             : "LK";
         public override string ImageExtension => "gba";
-        public override bool CanReorder => !s.IsOfficialGba && s.Profile != BurnProfileMode.Vfhram;
+        public override bool CanReorder => !s.IsOfficialGba;
         public override bool CanBatchMatchCovers =>
-            s.Profile != BurnProfileMode.WaterLinkChdr && s.menuSelection != GbaMenuSelection.Legacy;
+            s.menuSelection != GbaMenuSelection.Legacy;
 
         public override bool HasPendingChanges() => s.HasStandardRowListPendingChanges();
 
@@ -29,7 +28,7 @@ internal sealed partial class Form1
                     ? scan.IsSimplifiedNsGbaMenuDetected ? GbaMenuSelection.Simplified :
                       scan.IsUniversalGbaMenuDetected ? GbaMenuSelection.Universal : GbaMenuSelection.Legacy
                     : s.preferredGbaMenuSelection;
-            if (s.workspaceRows.Count != 0 && !HasMenu && !s.IsVfhramWorkspace())
+            if (s.workspaceRows.Count != 0 && !HasMenu)
                 return;
             IEnumerable<WaterCartEntry> installed = s.GetWorkspaceBaseEntries(scan);
             if (s.gbaDraftMenu is not null) installed = installed.Where(e => e.StartBucket != 0);

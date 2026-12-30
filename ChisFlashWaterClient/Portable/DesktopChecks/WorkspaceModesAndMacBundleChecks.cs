@@ -21,14 +21,40 @@ internal static class WorkspaceModesAndMacBundleChecks
     {
         using var s = new Form1 { Confirm = _ => true };
 
-        check(s.WorkspaceModes.All.Count == 9 &&
-              s.WorkspaceModes.All.Select(m => m.Kind).Distinct().Count() == 9,
-            "WorkspaceModeRegistry 必须完整注册 9 类互斥的工作区行为积木");
+        check(s.WorkspaceModes.All.Count == Enum.GetValues<WorkspaceModeKind>().Length &&
+              s.WorkspaceModes.All.Select(m => m.Kind).ToHashSet().SetEquals(Enum.GetValues<WorkspaceModeKind>()),
+            "WorkspaceModeRegistry 必须完整注册所有互斥的工作区行为积木");
 
         foreach (var mode in s.WorkspaceModes.All)
         {
             check(ReferenceEquals(s.WorkspaceModes.Get(mode.Kind), mode),
                 $"WorkspaceModes.Get({mode.Kind}) 必须返回对应的单例工作区积木");
+        }
+
+        // 每张目录卡都要能进入与写入策略对应的工作区。
+        foreach (var profile in Enum.GetValues<Mode>().Where(m => m != Mode.GbcUnselected))
+        {
+            var entry = CartridgeCatalog.FindByLegacyMode(profile.ToString()) ??
+                throw new InvalidOperationException($"卡型未登记：{profile}");
+            using var card = new Form1 { Confirm = _ => true };
+            if (entry.Platform != CartridgePlatform.GBA) card.SetMode(true);
+            card.SelectProfile(profile);
+            var expected = entry.WriteStrategy switch
+            {
+                CartridgeWriteStrategy.ChdrV2 => WorkspaceModeKind.Chdr,
+                CartridgeWriteStrategy.SuperChisNor => WorkspaceModeKind.SuperChis,
+                CartridgeWriteStrategy.CustomDevice when profile == Mode.Vfhram => WorkspaceModeKind.Vfhram,
+                CartridgeWriteStrategy.FixedSlots5 or CartridgeWriteStrategy.FixedSlots16 => WorkspaceModeKind.Mbc5Fixed,
+                CartridgeWriteStrategy.MixV2 => WorkspaceModeKind.Mix,
+                CartridgeWriteStrategy.SingleAtZero when card.IsGb => WorkspaceModeKind.GbcRtcSingle,
+                CartridgeWriteStrategy.ReadOnlyMaskRom or CartridgeWriteStrategy.MulticartMenu when card.IsGb => WorkspaceModeKind.GbcFree,
+                CartridgeWriteStrategy.ReadOnlyMaskRom or CartridgeWriteStrategy.SingleAtZero => WorkspaceModeKind.GbaSingle,
+                CartridgeWriteStrategy.Chm1Fragment or CartridgeWriteStrategy.LegacyBucket4M or CartridgeWriteStrategy.WlmiV2 => WorkspaceModeKind.GbaMulticart,
+                _ => throw new InvalidOperationException($"未覆盖的工作区策略：{entry.WriteStrategy}"),
+            };
+            check(card.ActiveWorkspace.Kind == expected && (entry.WriteStrategy != CartridgeWriteStrategy.ReadOnlyMaskRom ||
+                (!card.CanImportWorkspaceRom && !card.CanBurnWorkspace && !card.CanEditWorkspaceGame)),
+                $"{profile} 工作区路由或正版卡权限错误");
         }
 
         // 1. GBA 合卡积木 (默认)
@@ -123,7 +149,83 @@ internal static class WorkspaceModesAndMacBundleChecks
             "FlashGbxWorkspaceMode.Remove(0) 应清理暂存草稿并复位 Changed");
         s.ExitFlashGbxMode();
 
-        // 9. USB MTP 积木
+        // 直接切换设备、平台和配置，不能借用上一张卡的测量值。
+        using var transitions = new Form1 { Confirm = _ => true };
+        transitions.SelectDevice(new("offline-A", "A", ProgrammerModules.Beggar, "A"));
+        transitions.ApplyFlashGbxConfig(dmgCfg, false);
+        transitions.RememberFlashGbxProbe(new([dmgCfg], [1, 0xAD],
+            new(8 << 20, 32, [], 0, true, false, true, false, 2.7, 3.6)), true);
+        check(transitions.GetCapacitySummary().CapacityBytes == 8 << 20 && transitions.HasCartResponse,
+            "当前探测应优先使用实测 CFI");
+        transitions.SelectDevice(new("offline-B", "B", ProgrammerModules.Beggar, "B"));
+        check(transitions.LastFlashGbxCfi is null && transitions.LastFlashGbxObservedId is null &&
+              transitions.LastFlashGbxMatches.Count == 0 && !transitions.HasCartResponse &&
+              transitions.GetCapacitySummary().CapacityBytes == 1 << 20, "切换设备仍在使用旧卡探测结果");
+        transitions.ExitFlashGbxMode();
+        check(!transitions.IsGb && transitions.ActiveWorkspace.Kind == WorkspaceModeKind.GbaMulticart,
+            "临时使用 DMG 配置后应恢复原 GBA 平台和卡型");
+        transitions.SelectProfile(Mode.ChisFlash12L);
+        transitions.ApplyFlashGbxConfig(dmgCfg, false);
+        check(transitions.ActiveCartridge is null && transitions.BuildDelayedPowerOffBurnNotice() is null,
+            "FlashGBX 不应继承 1.2L 震感库、GPIO 或延迟断电提示");
+        transitions.Import([dmgRomPath]);
+        string other = Path.Combine(workDir, "other.gbc");
+        File.WriteAllBytes(other, repairedDmg);
+        foreach (var invalid in new string[][] { [Path.Combine(AppContext.BaseDirectory, "Assets", "menu_NS.gba")],
+                     [Path.Combine(workDir, "invalid.ico")], [other, dmgRomPath] })
+        {
+            bool rejected = false;
+            try { transitions.ImportWithReport(invalid); }
+            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException) { rejected = true; }
+            check(rejected && transitions.GameCount == 1 && transitions.Changed,
+                "错误平台、非 ROM 或多文件导入必须拒绝并保留旧草稿");
+        }
+        string rawPath = Path.Combine(workDir, "raw.bin");
+        File.WriteAllBytes(rawPath, new byte[0x8000]);
+        check(transitions.ImportWithReport([rawPath], 0).AddedCount == 1 &&
+            transitions.ReadGame(0, default).Length == 0x8000, "无头裸 BIN 应沿用手选 FlashGBX 配置");
+        string zipPath = Path.Combine(workDir, "single.zip");
+        using (var zip = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            using var output = zip.CreateEntry("sub/one.gbc").Open();
+            output.Write(repairedDmg);
+        }
+        check(transitions.ImportWithReport([zipPath], 0).AddedCount == 1 &&
+            transitions.ReadGame(0, default).SequenceEqual(repairedDmg), "FlashGBX 必须解包单 ROM ZIP");
+        using (var zip = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Update))
+        {
+            using var output = zip.CreateEntry("two.gbc").Open();
+            output.Write(repairedDmg);
+        }
+        bool multiRejected = false;
+        try { transitions.ImportWithReport([zipPath]); } catch (InvalidOperationException) { multiRejected = true; }
+        check(multiRejected && transitions.ReadGame(0, default).SequenceEqual(repairedDmg), "多 ROM ZIP 不能静默取第一项");
+        transitions.SelectDevice(new("MTP::fake", "fake", ProgrammerModules.WaterLinkMtp, "fake"));
+        check(!transitions.IsFlashGbxSession && transitions.ActiveWorkspace.Kind == WorkspaceModeKind.Mtp,
+            "切换 MTP 时不能遗留 FlashGBX 会话");
+        bool blocked = false;
+        try { transitions.ApplyFlashGbxConfig(dmgCfg, false); } catch (NotSupportedException) { blocked = true; }
+        check(blocked && !transitions.IsFlashGbxSession, "MTP 会话不能被 FlashGBX 配置覆盖");
+
+        foreach (var profile in new[] { Mode.Vfhram, Mode.BeggarMaxSram })
+        {
+            using var gb = new Form1 { Confirm = _ => true };
+            gb.SetMode(true);
+            gb.SelectProfile(profile);
+            var scan = new WaterCartScanResult { IsBeggarMaxGbcMode = true, IsVfhram = profile == Mode.Vfhram };
+            for (int i = 0; i < 2; i++)
+                scan.Entries.Add(new() { EntrySlotOverride = i, DirectoryTitleOverride = i == 0 ? "Z" : "A",
+                    RomOffsetBankOverride = (i + 1) * 64, RomBankCountOverride = 64 });
+            gb.ApplyScanForPreview(scan);
+            check(gb.CanDeleteMappingOnly(0) && gb.CanReorder == (profile != Mode.Vfhram), "GB 映射删除与重排权限错误");
+            if (profile == Mode.Vfhram)
+                check(gb.ActiveWorkspace.Kind == WorkspaceModeKind.Vfhram && !gb.MoveTo(0, 1) &&
+                    !gb.SortGamesByTitle(true).OrderChanged && !gb.CanExportWorkspaceImage, "VFHRAM 不支持重排和整卡导出");
+            gb.DeleteMappingOnly(0);
+            check(gb.GameCount == 1 && gb.Changed && scan.Entries.Count == 2, "映射删除只能修改草稿");
+        }
+
+        // USB MTP 积木
         s.SelectDevice(new DeviceChoice("MTP::usb-chimera-test", "usb-chimera-test", ProgrammerModules.WaterLinkMtp, "WaterLink MTP"));
         check(s.ActiveWorkspace.Kind == WorkspaceModeKind.Mtp &&
               !s.CanReorder && s.CanBatchMatchCovers && s.ImageExtension == "gba",

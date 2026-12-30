@@ -74,7 +74,6 @@ internal sealed partial class Form1
     }
     internal int CapacityMiB { get; set; } = 128;
     internal bool Changed => IsFixed ? changed || ActiveMbc5LayoutChanged : changed;
-    private readonly Dictionary<WaterCartEntry, string> mtpCoverPaths = [];
     internal bool HasMenu => ActiveWorkspace.HasMenu;
     internal bool HasContent => ActiveWorkspace.HasContent;
     internal bool HeadAtRisk => !IsMtpSession && !IsGb && GetSingleGameAtRisk() is not null && !overwriteConfirmed;
@@ -97,7 +96,6 @@ internal sealed partial class Form1
 
     private void ClearInstalled()
     {
-        mtpCoverPaths.Clear();
         workspaceRows.RemoveAll(r => r.PendingItem is null);
         foreach (var row in workspaceRows) row.CartEntry = null;
         mixGames.RemoveAll(g => g.OriginalOffset >= 0);
@@ -168,7 +166,7 @@ internal sealed partial class Form1
         if (gbaDraftMenu is not null || gbcFreeMenuDraft.HasValue || gbcFontPreviewChanged ||
             gbaMenuRemoved || gbcFreeMenuHidden || HasPendingGbaWorkspaceClear() ||
             removedGbaGames.Count > 0 || gbaDeletedMappingOnly || gbaSingleGameRemoved ||
-            HasPendingMenuHeaderTitleDraft() || mtpCoverPaths.Count > 0)
+            HasPendingMenuHeaderTitleDraft())
         {
             return true;
         }
@@ -194,12 +192,7 @@ internal sealed partial class Form1
 
     private void LoadInstalled(WaterCartScanResult scan)
     {
-        if (scan.IsMtpMode)
-        {
-            WorkspaceModes.Mtp.LoadInstalled(scan);
-            return;
-        }
-        RememberGbcProfileCapacity(scan);
+        if (!scan.IsMtpMode) RememberGbcProfileCapacity(scan);
         ActiveWorkspace.LoadInstalled(scan);
     }
 
@@ -231,7 +224,9 @@ internal sealed partial class Form1
         string installed = ShellText("卡内", "On cart");
         string platform = IsGb ? "GB/GBC" : "GBA";
         var capSummary = GetCapacitySummary();
-        long runningBytes = capSummary.MenuReservedBytes;
+        long runningBytes = IsMtpSession
+            ? Math.Max(0, capSummary.AllocatedTotalBytes - workspaceRows.Sum(MtpAllocation))
+            : capSummary.MenuReservedBytes;
         string overBadge = T("client", "desk_row_over_cap", " · Over");
         static string FmtMiB(long bytes) => $"{bytes / 1048576d:0.##}";
         for (int i = 0; i < workspaceRows.Count; i++)
@@ -251,13 +246,13 @@ internal sealed partial class Form1
             if (!IsMtpSession && item is null && entry is not null && !IsGb && FormatInstalledGbaAllocation(entry) is { Length: > 0 } slotText)
                 patches.Add(slotText);
             long size = item?.FileSizeBytes ?? (entry is null ? 0 : IsGb ? GetCartEntryAllocatedSizeBytes(entry) : KnownGbaSourceLength(entry));
-            long rowAlloc = (!IsMtpSession && !IsSingle && HasMenu)
+            long rowAlloc = IsMtpSession ? MtpAllocation(row) : (!IsSingle && HasMenu)
                 ? Math.Max(size, GetWorkspaceRowAllocatedSizeBytes(row))
                 : size;
-            long allocated = (!IsMtpSession && !IsSingle && !IsGb && HasMenu) ? rowAlloc : 0;
+            long allocated = IsMtpSession || (!IsSingle && !IsGb && HasMenu) ? rowAlloc : 0;
             runningBytes += rowAlloc;
             bool isOverflow = capSummary.CapacityBytes > 0 && runningBytes > capSummary.CapacityBytes;
-            bool isExpanded = !IsMtpSession && !IsSingle && !IsGb && HasMenu &&
+            bool isExpanded = (IsMtpSession || (!IsSingle && !IsGb && HasMenu)) &&
                 allocated > size && (allocated - size) >= 65536;
             bool patchCrossed = false;
             if (isExpanded)
@@ -287,7 +282,7 @@ internal sealed partial class Form1
                     FmtMiB(runningBytes), FmtMiB(capSummary.CapacityBytes)));
             }
             string sizeTooltip = tipLines.Count > 0 ? string.Join("\n", tipLines) : "";
-            string rowState = item is null && row.DisplayTitleOverride.Length == 0 && !row.HasCoverEdit && (entry == null || !mtpCoverPaths.ContainsKey(entry)) ? installed : pending;
+            string rowState = item is null && row.DisplayTitleOverride.Length == 0 && !row.HasCoverEdit ? installed : pending;
             string rowTitle = GetWorkspaceRowDisplayTitle(row);
             string rowHeader = item?.HeaderTitle ?? (IsMtpSession ? "" : entry?.HeaderGame?.Title ?? "");
             var saveInfo = FormatWorkspaceRowSaveInfo(item, entry);
@@ -378,8 +373,6 @@ internal sealed partial class Form1
     {
         title = title.Trim();
         if (title.Length == 0) throw new InvalidDataException(ShellText("标题不能为空。", "Enter a title."));
-        if (IsVfhramWorkspace())
-            throw new InvalidOperationException(ShellText("此卡型保留原游戏标题。", "This profile preserves the original title."));
         if ((uint)index >= (uint)workspaceRows.Count)
             throw new InvalidOperationException(T("client", "desk_select_game_first", "Select a game first."));
         var row = workspaceRows[index];
@@ -769,8 +762,6 @@ internal sealed partial class Form1
         var row = workspaceRows[index];
         if (row.PendingItem is { } pending)
             return pending.CoverCleared || string.IsNullOrWhiteSpace(pending.CoverPath) ? null : pending.CoverPath;
-        if (IsMtpSession && row.CartEntry is { } mtpEntry && mtpCoverPaths.TryGetValue(mtpEntry, out string? mtpPath))
-            return mtpPath;
         if (row.CoverClearedOverride || string.IsNullOrWhiteSpace(row.CoverPathOverride)) return null;
         return row.CoverPathOverride;
     }
@@ -779,8 +770,7 @@ internal sealed partial class Form1
     {
         if (index < 0 || index >= workspaceRows.Count) return false;
         var row = workspaceRows[index];
-        return row.PendingItem is null && !row.CoverClearedOverride &&
-            row.CartEntry?.MenuItem is { } mi && (mi.CoverFlags & 1) != 0;
+        return !row.CoverClearedOverride && HasOriginalInstalledCartCover(index);
     }
 
     internal bool IsCoverCleared(int index)
@@ -801,11 +791,10 @@ internal sealed partial class Form1
             if (!string.IsNullOrWhiteSpace(pending.CoverPath)) return false;
             return !pending.CoverCleared || includeCleared;
         }
-        if (row.CartEntry is not { } entry) return false;
+        if (row.CartEntry is null) return false;
         if (!string.IsNullOrWhiteSpace(row.CoverPathOverride)) return false;
-        if (IsMtpSession && mtpCoverPaths.ContainsKey(entry)) return false;
         if (row.CoverClearedOverride) return includeCleared;
-        return entry.MenuItem is not { } mi || (mi.CoverFlags & 1) == 0;
+        return !HasInstalledCartCover(index);
     }
 
     internal bool ApplyMatchedCoverIfEligible(int index, string localPath, bool includeCleared)
@@ -834,9 +823,8 @@ internal sealed partial class Form1
 
     internal bool CanEditCover(int index)
     {
-        if (IsGb || IsMix || IsSingle || IsSuperChisSession || index < 0 || index >= workspaceRows.Count) return false;
+        if (!CanBatchMatchCovers || index < 0 || index >= workspaceRows.Count) return false;
         if (IsMtpSession) return true;
-        if (Profile == BurnProfileMode.WaterLinkChdr) return false;
         var row = workspaceRows[index];
         if (row.PendingItem is not null) return menuSelection != GbaMenuSelection.Legacy;
         return row.CartEntry is not null && HasMenu && menuSelection != GbaMenuSelection.Legacy &&
@@ -876,11 +864,9 @@ internal sealed partial class Form1
             if (!string.IsNullOrWhiteSpace(pending.CoverPath)) return Path.GetFileName(pending.CoverPath);
             return T("client", "desk_cover_none", "No cover");
         }
-        if (IsMtpSession && row.CartEntry is { } mtpEntry && mtpCoverPaths.TryGetValue(mtpEntry, out string? mtpPath))
-            return Path.GetFileName(mtpPath);
         if (row.CoverClearedOverride) return T("client", "desk_cover_cleared", "Will clear cover");
         if (!string.IsNullOrWhiteSpace(row.CoverPathOverride)) return Path.GetFileName(row.CoverPathOverride);
-        if (row.CartEntry?.MenuItem is { } item && (item.CoverFlags & 1) != 0)
+        if (HasInstalledCartCover(index))
             return T("client", "desk_cover_installed", "Installed cover on cart");
         return T("client", "desk_cover_none", "No cover");
     }
@@ -889,17 +875,6 @@ internal sealed partial class Form1
     {
         EnsureCanEditCover(index);
         var row = workspaceRows[index];
-        if (IsMtpSession && row is { PendingItem: null, CartEntry: { } installed })
-        {
-            if (path == null) mtpCoverPaths.Remove(installed);
-            else
-            {
-                using var decoded = new Bitmap(path);
-                mtpCoverPaths[installed] = path;
-            }
-            changed = true;
-            return;
-        }
         if (path is not null) { using var decoded = new Bitmap(path); }
         if (row.PendingItem is { } item)
         {
@@ -909,7 +884,9 @@ internal sealed partial class Form1
         else if (row.CartEntry is not null)
         {
             row.CoverPathOverride = path;
-            row.CoverClearedOverride = path is null;
+            row.CoverClearedOverride = path is null && (!IsMtpSession ||
+                Scan?.MtpCoverObjectMap.ContainsKey(row.CartEntry.EntrySlot) == true);
+            if (IsMtpSession) { RecalculateChangedState(); return; }
         }
         else
         {

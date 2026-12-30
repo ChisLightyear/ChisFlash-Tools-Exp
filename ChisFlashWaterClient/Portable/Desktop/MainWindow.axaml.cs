@@ -543,7 +543,7 @@ public sealed partial class MainWindow : Window
             }
             if (paths.Length > 0 && session.IsFlashGbxSession)
             {
-                await Run(() => Task.Run(() => session.StageFlashGbxRom(paths[0])));
+                await Run(() => Task.Run(() => session.ImportWithReport(paths, 0)));
                 return;
             }
             if (paths.Length > 0)
@@ -686,7 +686,7 @@ public sealed partial class MainWindow : Window
         var cts = new CancellationTokenSource();
         previewGyroMonitorCts = cts;
         previewGyroMonitorActive = true;
-        UpdateGpioCard(CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString()));
+        UpdateGpioCard(session.ActiveCartridge);
 
         previewGyroMonitorTask = Task.Run(async () =>
         {
@@ -721,7 +721,7 @@ public sealed partial class MainWindow : Window
                                 if (!ReferenceEquals(previewGyroMonitorCts, cts)) return;
                                 previewGyroSensorLost = false;
                                 lastOfficialGyroSample = captured;
-                                UpdateGpioCard(CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString()));
+                                UpdateGpioCard(session.ActiveCartridge);
                             });
                         }
                         else if (reading.Kind == CartridgeSensorKind.ChisSramGyro && reading.ChisGyro is { } g)
@@ -731,7 +731,7 @@ public sealed partial class MainWindow : Window
                                 if (!ReferenceEquals(previewGyroMonitorCts, cts)) return;
                                 previewGyroSensorLost = false;
                                 lastGyroSample = g;
-                                UpdateGpioCard(CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString()));
+                                UpdateGpioCard(session.ActiveCartridge);
                             });
                         }
                         else if (reading.Kind == CartridgeSensorKind.ChisSramTilt && reading.ChisTilt is { } t)
@@ -741,7 +741,7 @@ public sealed partial class MainWindow : Window
                                 if (!ReferenceEquals(previewGyroMonitorCts, cts)) return;
                                 previewGyroSensorLost = false;
                                 lastTiltSample = t;
-                                UpdateGpioCard(CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString()));
+                                UpdateGpioCard(session.ActiveCartridge);
                             });
                         }
                     }
@@ -759,7 +759,7 @@ public sealed partial class MainWindow : Window
                                 lastGyroSample = null;
                                 lastTiltSample = null;
                                 officialGyroZeroCalibrated = false;
-                                UpdateGpioCard(CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString()));
+                                UpdateGpioCard(session.ActiveCartridge);
                             });
                         }
                     }
@@ -790,7 +790,7 @@ public sealed partial class MainWindow : Window
                     }
                     previewGyroMonitorCts = null;
                     previewGyroMonitorActive = false;
-                    UpdateGpioCard(CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString()));
+                    UpdateGpioCard(session.ActiveCartridge);
                 });
             }
         }, cts.Token);

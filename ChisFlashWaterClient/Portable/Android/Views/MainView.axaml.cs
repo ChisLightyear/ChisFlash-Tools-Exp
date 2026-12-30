@@ -134,7 +134,7 @@ public sealed partial class MainView : UserControl
         BtnCartConfig.Click += (_, _) => OpenCartridgeConfigModal();
         BtnGpioQuickAction.Click += (_, _) =>
         {
-            var bundle = CartridgeModuleResolver.ResolveByLegacyMode(session.Profile.ToString());
+            var bundle = session.ActiveCartridge;
             if (!session.IsPocketCamera && bundle?.Config.IsAvailable == true && bundle.Gpio.Gyro != CartridgeGyroKind.Present &&
                 bundle.Gpio.Clock is not (GbaClockKind.RealTime or GbaClockKind.Virtual))
                 OpenCartridgeConfigModal();
