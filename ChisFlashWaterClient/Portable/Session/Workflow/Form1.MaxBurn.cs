@@ -1393,6 +1393,7 @@ internal sealed partial class Form1
 
         string[] candidatePaths =
         [
+            Services.AppAssetPaths.ResolveBundledPath("Assets", preferredFileName),
             Path.Combine(AppContext.BaseDirectory, "Assets", preferredFileName),
             Path.Combine(AppContext.BaseDirectory, preferredFileName),
         ];

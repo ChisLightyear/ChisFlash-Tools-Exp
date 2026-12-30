@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Formats.Tar;
 using System.IO.Compression;
+using ChisFlashWaterClient.Services;
 
 namespace ChisFlashWaterClient.Desktop;
 
@@ -65,7 +66,7 @@ internal static class DesktopUpdateInstaller
                     (string.Equals(e.Name, exeName, StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(e.Name, "ChisFlash.Desktop.exe", StringComparison.OrdinalIgnoreCase)));
                 if (exeEntry is null || exeEntry.Length == 0)
-                    throw new InvalidDataException(Services.LocalizedText.T("updates", "missing_exe",
+                    throw new InvalidDataException(LocalizedText.T("updates", "missing_exe",
                         "The update package does not contain the client executable."));
 
                 string rootPrefix = exeEntry.FullName[..(exeEntry.FullName.Length - exeEntry.Name.Length)];
@@ -104,7 +105,9 @@ internal static class DesktopUpdateInstaller
         bool isMacBundle = OperatingSystem.IsMacOS() &&
             exeDir.Replace('\\', '/').EndsWith("/Contents/MacOS", StringComparison.OrdinalIgnoreCase);
 
-        string stage = Path.Combine(exeDir, Prefix + Guid.NewGuid().ToString("N"));
+        // macOS .app 包在系统临时目录暂存更新，避免在 Contents/MacOS 内写入临时目录破坏签名或受权限限制。
+        string stageBaseDir = isMacBundle ? Path.GetTempPath() : exeDir;
+        string stage = Path.Combine(stageBaseDir, Prefix + Guid.NewGuid().ToString("N"));
         string payload = Path.Combine(stage, PayloadDir);
         Directory.CreateDirectory(payload);
         try
@@ -204,7 +207,7 @@ internal static class DesktopUpdateInstaller
                 }
 
                 if (!foundExecutable)
-                    throw new InvalidDataException(Services.LocalizedText.T("updates", "missing_exe",
+                    throw new InvalidDataException(LocalizedText.T("updates", "missing_exe",
                         "The update package does not contain the client executable."));
             }
 
@@ -224,7 +227,7 @@ internal static class DesktopUpdateInstaller
     internal static void StartInstaller(string executable, string stage)
     {
         string helper = Path.Combine(stage, Path.GetFileName(executable));
-        Start(helper, ApplyArg, Environment.ProcessId.ToString());
+        Start(helper, ApplyArg, Environment.ProcessId.ToString(), executable);
     }
 
     internal static bool HandleStartup(string[] args)
@@ -237,16 +240,35 @@ internal static class DesktopUpdateInstaller
             Guid.TryParseExact(stageId, "N", out var id) &&
             int.TryParse(helper, out int helperPid))
         {
-            string stage = Path.Combine(directory, Prefix + id.ToString("N"));
-            if (Directory.Exists(stage))
+            foreach (string baseDir in new[] { directory, Path.GetTempPath() }.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                WaitForExit(helperPid, Path.Combine(stage, name));
-                TryDeleteDirectory(stage);
+                string stage = Path.Combine(baseDir, Prefix + id.ToString("N"));
+                if (Directory.Exists(stage))
+                {
+                    WaitForExit(helperPid, Path.Combine(stage, name));
+                    TryDeleteDirectory(stage);
+                }
             }
             return false;
         }
 
-        if (args is not [ApplyArg, var parent] || !int.TryParse(parent, out int parentPid))
+        string? explicitTargetExe = null;
+        string parentText;
+        if (args is [ApplyArg, var p2, var targetArg] && !string.IsNullOrWhiteSpace(targetArg))
+        {
+            parentText = p2;
+            explicitTargetExe = targetArg;
+        }
+        else if (args is [ApplyArg, var p1])
+        {
+            parentText = p1;
+        }
+        else
+        {
+            return false;
+        }
+
+        if (!int.TryParse(parentText, out int parentPid))
             return false;
 
         string folder = Path.GetFileName(directory);
@@ -254,8 +276,8 @@ internal static class DesktopUpdateInstaller
             !Guid.TryParseExact(folder[Prefix.Length..], "N", out var stageGuid))
             return true;
 
-        string exeDir = Path.GetDirectoryName(directory)!;
-        string targetExe = Path.Combine(exeDir, name);
+        string targetExe = explicitTargetExe ?? Path.Combine(Path.GetDirectoryName(directory)!, name);
+        string exeDir = Path.GetDirectoryName(targetExe)!;
         string payload = Path.Combine(directory, PayloadDir);
         bool isMacContentsPayload = Directory.Exists(Path.Combine(payload, "MacOS")) &&
             exeDir.Replace('\\', '/').EndsWith("/Contents/MacOS", StringComparison.OrdinalIgnoreCase);
@@ -275,6 +297,14 @@ internal static class DesktopUpdateInstaller
                 if (string.Equals(Path.GetFileName(dst), name, StringComparison.Ordinal))
                     TrySetExecutable(dst);
             }
+
+            if (isMacContentsPayload)
+            {
+                CleanupLegacyMacOsDataFiles(copyRoot, exeDir, name);
+                string? appBundle = Path.GetDirectoryName(copyRoot);
+                if (!string.IsNullOrWhiteSpace(appBundle))
+                    RepairMacAppBundleSignature(appBundle, name);
+            }
         }
         catch
         {
@@ -283,6 +313,70 @@ internal static class DesktopUpdateInstaller
 
         Start(targetExe, CleanupArg, stageGuid.ToString("N"), Environment.ProcessId.ToString());
         return true;
+    }
+
+    private static void CleanupLegacyMacOsDataFiles(string contentsDir, string macOsDir, string mainExecutableName)
+    {
+        // 若新包已按 TN2206 将只读资源放入 Contents/Resources，自动清理旧版残留在 Contents/MacOS 下的非代码文件，防止 codesign 失败。
+        if (!Directory.Exists(Path.Combine(contentsDir, "Resources", "Languages")))
+            return;
+
+        string saveTypesInMacOs = Path.Combine(macOsDir, "save_types.ini");
+        try { if (File.Exists(saveTypesInMacOs)) File.Delete(saveTypesInMacOs); } catch { }
+
+        foreach (string legacyDirName in new[] { "Languages", "Assets", "LICENSES" })
+        {
+            TryDeleteDirectory(Path.Combine(macOsDir, legacyDirName));
+        }
+
+        foreach (string mutableEmptyDir in new[] { "covers", "Cores" })
+        {
+            string candidate = Path.Combine(macOsDir, mutableEmptyDir);
+            try
+            {
+                if (Directory.Exists(candidate) && !Directory.EnumerateFileSystemEntries(candidate).Any())
+                    Directory.Delete(candidate, recursive: false);
+            }
+            catch { }
+        }
+    }
+
+    private static void RepairMacAppBundleSignature(string appBundleDirectory, string mainExecutableName)
+    {
+        if (!OperatingSystem.IsMacOS()) return;
+        RunQuietProcess("/usr/bin/xattr", "-dr", "com.apple.quarantine", appBundleDirectory);
+        if (!RunQuietProcess("/usr/bin/codesign", "--force", "--deep", "--sign", "-", appBundleDirectory))
+        {
+            try
+            {
+                MacBundleAdHocSigner.SignAppBundle(appBundleDirectory, "org.chisflash.water.desktop", mainExecutableName);
+            }
+            catch { }
+        }
+    }
+
+    private static bool RunQuietProcess(string fileName, params string[] arguments)
+    {
+        try
+        {
+            if (!File.Exists(fileName)) return false;
+            var info = new ProcessStartInfo(fileName)
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+            };
+            foreach (string arg in arguments) info.ArgumentList.Add(arg);
+            using var proc = Process.Start(info);
+            if (proc is null) return false;
+            proc.WaitForExit(15000);
+            return proc.ExitCode == 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static string EnsureSafeChildPath(string rootDir, string relativePath, string originalName)

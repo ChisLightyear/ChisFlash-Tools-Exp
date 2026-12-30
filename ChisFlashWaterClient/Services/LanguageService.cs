@@ -25,7 +25,7 @@ public static class LanguageService
     private static extern int GetUserDefaultGeoName([Out] StringBuilder geoName, int geoNameCount);
 
     public static string LanguagesDirectory =>
-        Path.Combine(AppContext.BaseDirectory, "Languages");
+        AppAssetPaths.ResolveBundledPath("Languages");
 
     public static IReadOnlyList<UiLanguage> LoadAvailableLanguages()
     {
@@ -50,7 +50,8 @@ public static class LanguageService
 
     public static UiLanguage Load(string? preferredCode = null)
     {
-        Directory.CreateDirectory(LanguagesDirectory);
+        if (!Directory.Exists(LanguagesDirectory))
+            Directory.CreateDirectory(LanguagesDirectory);
 
         var available = LoadAvailableLanguages();
         if (available.Count == 0)

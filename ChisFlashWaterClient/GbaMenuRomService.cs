@@ -157,7 +157,8 @@ public static class GbaMenuRomService
     {
         if (GbaMenuSync.TryGetSyncedMenuPath(UniversalMenuFileName) is string synced)
             yield return synced;
-        yield return Path.Combine(AppContext.BaseDirectory, "Assets", UniversalMenuFileName);
+        foreach (string p in Services.AppAssetPaths.EnumerateBundledCandidates("Assets", UniversalMenuFileName))
+            yield return p;
         yield return Path.Combine(AppContext.BaseDirectory, UniversalMenuFileName);
     }
 
@@ -165,7 +166,8 @@ public static class GbaMenuRomService
     {
         if (GbaMenuSync.TryGetSyncedMenuPath(SimplifiedNsMenuFileName) is string synced)
             yield return synced;
-        yield return Path.Combine(AppContext.BaseDirectory, "Assets", SimplifiedNsMenuFileName);
+        foreach (string p in Services.AppAssetPaths.EnumerateBundledCandidates("Assets", SimplifiedNsMenuFileName))
+            yield return p;
         yield return Path.Combine(AppContext.BaseDirectory, SimplifiedNsMenuFileName);
     }
 

@@ -82,7 +82,7 @@ internal sealed partial class Form1
         int? replace = null,
         IReadOnlyDictionary<string, string>? stableSourceKeys = null)
     {
-        if (Profile == BurnProfileMode.GbcUnselected)
+        if (!IsFlashGbxSession && Profile == BurnProfileMode.GbcUnselected)
             throw new InvalidOperationException(ShellText("请选择 GB/GBC 卡型。", "Choose a GB/GBC profile."));
 
         var expanded = RomArchiveImportService.ExpandPaths(paths).ToArray();
@@ -123,38 +123,11 @@ internal sealed partial class Form1
             }
         }
 
+        var mode = ActiveWorkspace;
         var filteredSources = sources;
         if (replace is null)
         {
-            HashSet<string> existingKeys;
-            if (IsMix)
-            {
-                existingKeys = mixGames
-                    .Select(g => importedObjectSourceKeys.TryGetValue(g, out var k) ? k : null)
-                    .Where(k => !string.IsNullOrWhiteSpace(k))
-                    .Select(k => NormalizeQueueImportKey(k!))
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            }
-            else if (IsFixed)
-            {
-                existingKeys = Enumerable.Range(1, ActiveMbc5Layout.NumberOfSlots - 1)
-                    .Select(slot => ActiveMbc5Layout.GetContent(slot))
-                    .Where(c => c is not null)
-                    .Select(c => importedObjectSourceKeys.TryGetValue(c!, out var k) ? k : null)
-                    .Where(k => !string.IsNullOrWhiteSpace(k))
-                    .Select(k => NormalizeQueueImportKey(k!))
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            }
-            else
-            {
-                existingKeys = workspaceRows
-                    .Where(r => r.PendingItem is not null)
-                    .Select(r => NormalizeQueueImportKey(
-                        string.IsNullOrWhiteSpace(r.PendingItem!.SourceImportKey)
-                            ? r.PendingItem.FilePath
-                            : r.PendingItem.SourceImportKey))
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            }
+            var existingKeys = mode.GetExistingImportKeys();
             filteredSources = [];
             foreach (var source in sources)
             {
@@ -175,78 +148,7 @@ internal sealed partial class Form1
             activeBatchHeaderRepairDecision = null;
             try
             {
-                if (IsMix)
-                {
-                    if (replace is int index)
-                    {
-                        var games = filteredSources.SelectMany(ImportMix).ToArray();
-                        if (games.Length != 1) throw new InvalidDataException("Select one game.");
-                        string key = BuildSourceImportKey(filteredSources[0], stableSourceKeys);
-                        importedObjectSourceKeys.AddOrUpdate(games[0], key);
-                        mixGames[index] = games[0];
-                        addedNames.Add(games[0].Name);
-                        addedCount = 1;
-                    }
-                    else
-                    {
-                        foreach (var source in filteredSources)
-                        {
-                            try
-                            {
-                                var imported = ImportMix(source).ToArray();
-                                string key = BuildSourceImportKey(source, stableSourceKeys);
-                                foreach (var g in imported)
-                                {
-                                    importedObjectSourceKeys.AddOrUpdate(g, key);
-                                    addedNames.Add(g.Name);
-                                }
-                                mixGames.AddRange(imported);
-                                addedCount += imported.Length;
-                            }
-                            catch (OperationCanceledException) { throw; }
-                            catch (Exception ex)
-                            {
-                                RecordFailure(Path.GetFileName(source.EntryIndex.HasValue ? source.EntryName : source.SourcePath), ex);
-                            }
-                        }
-                    }
-                }
-                else if (IsFixed)
-                {
-                    var compatible = new List<ArchiveRomSource>();
-                    foreach (var source in filteredSources)
-                    {
-                        if (source.Platform != (IsGb ? RomPlatform.Gbc : RomPlatform.Gba))
-                        {
-                            var ex = new InvalidDataException(ShellText("ROM 平台与当前卡型不匹配。", "ROM platform does not match the current cartridge."));
-                            if (replace is not null) throw ex;
-                            RecordFailure(Path.GetFileName(source.EntryIndex.HasValue ? source.EntryName : source.SourcePath), ex);
-                            continue;
-                        }
-                        compatible.Add(source);
-                    }
-                    activeImportIsMultiFileBatch = compatible.Count > 1;
-                    if (compatible.Count > 0)
-                        addedCount = ImportFixed(compatible.ToArray(), replace, stableSourceKeys, addedNames, RecordFailure);
-                }
-                else
-                {
-                    var compatible = new List<ArchiveRomSource>();
-                    foreach (var source in filteredSources)
-                    {
-                        if (source.Platform != (IsGb ? RomPlatform.Gbc : RomPlatform.Gba))
-                        {
-                            var ex = new InvalidDataException(ShellText("ROM 平台与当前卡型不匹配。", "ROM platform does not match the current cartridge."));
-                            if (replace is not null) throw ex;
-                            RecordFailure(Path.GetFileName(source.EntryIndex.HasValue ? source.EntryName : source.SourcePath), ex);
-                            continue;
-                        }
-                        compatible.Add(source);
-                    }
-                    activeImportIsMultiFileBatch = compatible.Count > 1;
-                    if (compatible.Count > 0)
-                        addedCount = ImportList(compatible.ToArray(), replace, stableSourceKeys, addedNames, RecordFailure);
-                }
+                addedCount = mode.ImportSources(filteredSources, replace, stableSourceKeys, addedNames, RecordFailure);
             }
             finally
             {
@@ -858,18 +760,7 @@ internal sealed partial class Form1
     internal void ExportImage(string path, CancellationToken token)
     {
         if (!HasContent) throw new InvalidOperationException(ShellText("工作区为空。", "Empty workspace."));
-        if (IsSuperChisSession)
-            throw new NotSupportedException(ShellText(
-                "SuperChis 采用 128 MiB 多块 NOR + SuperFW 结构，暂不支持导出单文件合卡镜像；请分别导出固件、游戏 ROM 或 FRAM 存档。",
-                "SuperChis uses a 128 MiB multi-block NOR + SuperFW layout and does not support single-file multicart image export. Export firmware, game ROMs, or FRAM saves individually."));
-        if (IsMix)
-        {
-            FcMbcxCodec.Export(path, LoadMix(mixGames.Where(g => g.Enabled).ToList(), token), token, MixProgress);
-            return;
-        }
-        byte[] bytes = BuildImage(PlanningScan(null), token);
-        token.ThrowIfCancellationRequested();
-        SaveFile(path, bytes);
+        ActiveWorkspace.ExportImage(path, token);
     }
 
     private WaterCartScanResult PlanningScan(WaterCartScanResult? hardware)
@@ -883,10 +774,11 @@ internal sealed partial class Form1
         return scan.WithWriteGeometry(capacity, sector);
     }
 
-    private byte[] BuildImage(WaterCartScanResult layout, CancellationToken token)
+    private byte[] BuildImage(WaterCartScanResult layout, CancellationToken token) =>
+        ActiveWorkspace.BuildImage(layout, token);
+
+    private byte[] BuildStandardRowListImage(WaterCartScanResult layout, CancellationToken token)
     {
-        if (IsFixed) return ActiveMbc5Layout.BuildImage();
-        if (IsRtc) return BuildGbcImage();
         if (IsVfhramWorkspace()) throw new InvalidOperationException(ShellText("VFHRAM 请使用按游戏导出。", "Export individual VFHRAM games."));
         if (!HasMenu)
         {

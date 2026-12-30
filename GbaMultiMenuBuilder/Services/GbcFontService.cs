@@ -71,6 +71,9 @@ internal static partial class GbcFontService
     {
         var candidates = new[]
         {
+#if CHIS_PORTABLE
+            ChisFlashWaterClient.Services.AppAssetPaths.ResolveBundledPath("Assets", "menu_en.gb"),
+#endif
             Path.Combine(AppContext.BaseDirectory, "Assets", "menu_en.gb"),
             Path.Combine(Directory.GetCurrentDirectory(), "Assets", "menu_en.gb"),
         };

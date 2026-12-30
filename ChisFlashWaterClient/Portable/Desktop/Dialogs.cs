@@ -3293,7 +3293,7 @@ public sealed partial class MainWindow
 
     private void OpenLicensesDirectory()
     {
-        string dir = Path.Combine(AppContext.BaseDirectory, "LICENSES");
+        string dir = AppAssetPaths.ResolveBundledPath("LICENSES");
         if (!Directory.Exists(dir))
         {
             ShowError(new DirectoryNotFoundException(

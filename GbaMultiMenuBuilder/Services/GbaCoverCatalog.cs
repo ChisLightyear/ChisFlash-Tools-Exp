@@ -18,6 +18,10 @@ public static class GbaCoverCatalog
 
     public static string GetLocalCatalogDirectory()
     {
+#if CHIS_PORTABLE
+        if (ChisFlashWaterClient.Services.AppAssetPaths.IsMacAppBundle)
+            return Directory.CreateDirectory(ChisFlashWaterClient.Services.AppAssetPaths.GetMutableSubdirectory("covers")).FullName;
+#endif
 #if CLIENT_SINGLE_EXE || BUILDER_SINGLE_EXE
         string baseDirectory = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
 #else

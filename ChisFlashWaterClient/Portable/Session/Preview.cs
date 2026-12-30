@@ -5,12 +5,10 @@ namespace ChisFlashWaterClient;
 
 internal sealed partial class Form1
 {
-    internal byte[]? PreviewPng(int selected)
+    internal byte[]? PreviewPng(int selected) => ActiveWorkspace.BuildPreviewPng(selected);
+
+    private byte[]? PreviewGbaMenuCore(int selected)
     {
-        if (IsSuperChisSession) return null;
-        if (IsFixed) return PreviewFixedCard(selected);
-        if (!HasMenu) return PreviewSingleCard(selected);
-        if (IsGb) return PreviewGameBoy();
         if (menuSelection != GbaMenuSelection.Legacy) return PreviewCovers(selected);
         ReadOnlySpan<byte> pixels = currentScanResult?.MenuBackgroundBitmapData;
         ReadOnlySpan<byte> palette = currentScanResult?.MenuBackgroundPaletteData;
@@ -78,7 +76,7 @@ internal sealed partial class Form1
         return null;
     }
 
-    private byte[]? PreviewGameBoy()
+    private byte[]? PreviewGameBoyCore()
     {
         var titles = workspaceRows.Select(GetWorkspaceRowDisplayTitle).ToArray();
         var argb = new uint[160 * 144];
@@ -120,7 +118,7 @@ internal sealed partial class Form1
         return SessionGraphics.RequireBackend().EncodePng(160, 144, argb);
     }
 
-    private byte[]? PreviewSingleCard(int selected)
+    private byte[]? PreviewSingleCardCore(int selected)
     {
         if (workspaceRows.Count == 0) return null;
         int idx = Math.Clamp(selected, 0, workspaceRows.Count - 1);
@@ -133,7 +131,7 @@ internal sealed partial class Form1
         return DrawInfoCard(IsGb ? 160 : 240, IsGb ? 144 : 160, badge, title, sub, "Click to launch emulator");
     }
 
-    private byte[]? PreviewFixedCard(int selected)
+    private byte[]? PreviewFixedCardCore(int selected)
     {
         var layout = ActiveMbc5Layout;
         int slot = selected >= 0 ? selected + 1 : 0;

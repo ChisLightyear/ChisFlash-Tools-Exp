@@ -75,24 +75,15 @@ internal sealed partial class Form1
     internal int CapacityMiB { get; set; } = 128;
     internal bool Changed => IsFixed ? changed || ActiveMbc5LayoutChanged : changed;
     private readonly Dictionary<WaterCartEntry, string> mtpCoverPaths = [];
-    internal bool HasMenu => IsFlashGbxSession ? false : IsSuperChisSession ? superChisDraftFirmware != null || Scan?.SuperChisFirmware != null : IsMtpSession ? gbaDraftMenu != null || Scan?.MtpMenuObjectId != null : IsFixed ? ActiveMbc5Layout.HasMenu : IsGb ? HasGbcFreeMenu() : HasGbaListMenu();
-    internal bool HasContent => IsFlashGbxSession ? flashGbxDraftRom is not null || currentScanResult is not null : IsFixed ? ActiveMbc5Layout.HasContent : IsMix ? mixGames.Count > 0 : workspaceRows.Count > 0 || HasMenu;
+    internal bool HasMenu => ActiveWorkspace.HasMenu;
+    internal bool HasContent => ActiveWorkspace.HasContent;
     internal bool HeadAtRisk => !IsMtpSession && !IsGb && GetSingleGameAtRisk() is not null && !overwriteConfirmed;
     internal string HeadName => GetSingleGameAtRisk()?.Title ?? "";
     private bool overwriteConfirmed;
     private bool gbaDeletedMappingOnly;
-    internal string ImageExtension => IsFlashGbxSession ? (activeFlashGbxConfig!.IsDmg ? "gbc" : "gba") : IsMix ? "bin" : IsGb ? "gbc" : "gba";
-    internal int GameCount => IsFlashGbxSession ? (flashGbxDraftRom is not null || currentScanResult?.Games.Count > 0 ? 1 : 0) : IsMix ? mixGames.Count : IsFixed
-        ? Enumerable.Range(1, ActiveMbc5Layout.NumberOfSlots - 1).Count(i => ActiveMbc5Layout.GetContent(i) is not null)
-        : workspaceRows.Count;
-    internal string MenuName => IsSuperChisSession ? (superChisDraftFirmwareInfo?.ShortSummary ?? Scan?.SuperChisFirmware?.ShortSummary ?? "")
-        : IsFixed ? ActiveMbc5Layout.GetContent(0)?.Title ?? ""
-        : IsGb ? GetSelectedGbcMenuLanguageMode() == GbcMenuLanguageMode.Chinese ? "MAX · 中文" : "MAX · English"
-        : gbaDraftMenu is not null ? gbaDraftMenuName
-        : IsMtpSession ? Scan?.MtpMenuFileName ?? ""
-        : currentScanResult?.ChdrDirectory is { } chdr ? chdr.MenuFileName ?? LocalizedText.T("client", "chdr_label", "CHDR v2")
-        : currentScanResult?.IsSimplifiedNsGbaMenuDetected == true ? "NS Lite"
-        : currentScanResult?.IsUniversalGbaMenuDetected == true ? ResolveInstalledNsMenuName(currentScanResult) : "LK";
+    internal string ImageExtension => ActiveWorkspace.ImageExtension;
+    internal int GameCount => ActiveWorkspace.GameCount;
+    internal string MenuName => ActiveWorkspace.MenuName;
 
     private static string ResolveInstalledNsMenuName(WaterCartScanResult scan)
     {
@@ -170,32 +161,24 @@ internal sealed partial class Form1
         return ResolveWorkspaceRowUsesDedicatedSave(row) != expectedDedicated;
     }
 
-    internal bool HasPendingWorkspaceChanges()
+    internal bool HasPendingWorkspaceChanges() => ActiveWorkspace.HasPendingChanges();
+
+    private bool HasStandardRowListPendingChanges()
     {
-        if (IsFlashGbxSession) return flashGbxDraftRom is not null;
-        if (IsSuperChisSession) return HasPendingSuperChisChanges();
-        if (IsFixed) return ActiveMbc5LayoutChanged;
         if (gbaDraftMenu is not null || gbcFreeMenuDraft.HasValue || gbcFontPreviewChanged ||
             gbaMenuRemoved || gbcFreeMenuHidden || HasPendingGbaWorkspaceClear() ||
             removedGbaGames.Count > 0 || gbaDeletedMappingOnly || gbaSingleGameRemoved ||
             HasPendingMenuHeaderTitleDraft() || mtpCoverPaths.Count > 0)
+        {
             return true;
-        if (IsMix)
-            return mixSnapshot is null ? mixGames.Count > 0 :
-                mixGames.Count != mixSnapshot.Games.Count ||
-                mixGames.Where((g, i) => g.Id != mixSnapshot.Games[i].Id ||
-                                         g.Enabled != mixSnapshot.Games[i].Enabled ||
-                                         g.OriginalOffset != mixSnapshot.Games[i].OriginalOffset ||
-                                         !string.Equals(g.Name, mixSnapshot.Games[i].Name, StringComparison.Ordinal) ||
-                                         g.Info != mixSnapshot.Games[i].Info).Any();
+        }
         if (workspaceRows.Any(r => r.PendingItem is not null || r.DisplayTitleOverride.Length > 0 ||
                                    r.HasCoverEdit || HasRowGbcDedicatedSaveChange(r)))
+        {
             return true;
+        }
         if (currentScanResult is { } scan)
         {
-            if (IsMtpSession)
-                return workspaceRows.Count != scan.Entries.Count ||
-                       workspaceRows.Where((r, i) => !ReferenceEquals(r.CartEntry, scan.Entries[i])).Any();
             var expected = GetWorkspaceBaseEntries(scan).ToArray();
             if (expected.Length != workspaceRows.Count ||
                 expected.Where((e, i) => !ReferenceEquals(e, workspaceRows[i].CartEntry)).Any())
@@ -213,149 +196,40 @@ internal sealed partial class Form1
     {
         if (scan.IsMtpMode)
         {
-            if (gbaDraftMenu == null) menuSelection = GbaMenuSelection.Universal;
-            workspaceRows.InsertRange(0, scan.Entries.Select(e => new WorkspaceListRow { CartEntry = e }));
+            WorkspaceModes.Mtp.LoadInstalled(scan);
             return;
         }
         RememberGbcProfileCapacity(scan);
-        if (IsMix)
-        {
-            if (mixSnapshot is not null) mixGames.InsertRange(0, mixSnapshot.Games.Select(game => game.Copy()));
-            return;
-        }
-        if (IsFixed)
-        {
-            if (scan.Mbc5FixedSlotRomImage is { } image && image.Length == ActiveMbc5Layout.ImageCapacityBytes)
-            {
-                var draft = ActiveMbc5Layout.Snapshot();
-                LoadMbc5ScanImage(image);
-                if (changed && draft.HasContent) ActiveMbc5Layout = draft;
-            }
-            return;
-        }
-        if (!IsGb && gbaDraftMenu is null)
-            menuSelection = HasScannedGbaMulticart()
-                ? scan.IsSimplifiedNsGbaMenuDetected ? GbaMenuSelection.Simplified :
-                  scan.IsUniversalGbaMenuDetected ? GbaMenuSelection.Universal : GbaMenuSelection.Legacy
-                : preferredGbaMenuSelection;
-        if (workspaceRows.Count != 0 && (IsSingle || !HasMenu && !IsVfhramWorkspace())) return;
-        if (IsSingle && !IsGb)
-        {
-            if (GetHeadAreaGame() is { } game) workspaceRows.Add(new() { CartEntry = game });
-            return;
-        }
-        IEnumerable<WaterCartEntry> installed = GetWorkspaceBaseEntries(scan);
-        if (gbaDraftMenu is not null) installed = installed.Where(e => e.StartBucket != 0);
-        workspaceRows.InsertRange(0, installed.Select(entry => new WorkspaceListRow { CartEntry = entry }));
+        ActiveWorkspace.LoadInstalled(scan);
     }
 
-    internal IEnumerable<GameRow> Rows()
+    internal IEnumerable<GameRow> Rows() => ActiveWorkspace.BuildRows();
+
+    private GameRow BuildStandardMenuRow()
     {
-        if (IsFlashGbxSession)
-        {
-            foreach (var r in BuildFlashGbxRows()) yield return r;
-            yield break;
-        }
         string pending = ShellText("待写入", "Pending");
         string installed = ShellText("卡内", "On cart");
         string platform = IsGb ? "GB/GBC" : "GBA";
-        if (CanHaveMenu)
-        {
-            if (IsSuperChisSession)
-            {
-                yield return BuildSuperChisMenuRow();
-            }
-            else if (IsFixed && ActiveMbc5Layout.GameOneExceedsMenuLimit)
-            {
-                yield return new(-1, ShellText("不可用", "Unavailable"), platform,
-                    ShellText("仅限单卡", "Single game only"), "", 0, "", "", "—",
-                    false, Empty: true, Disabled: true, SizeTooltip: Mbc5SingleGameHint, DetailTooltip: Mbc5SingleGameHint);
-            }
-            else
-            {
-                bool menuPending = gbaDraftMenu is not null || gbcFreeMenuDraft.HasValue || (IsFixed && changed) || HasPendingMenuHeaderTitleDraft();
-                string headerDisplay = GetCurrentMenuHeaderTitleDisplay() ?? "";
-                string menuHint = IsFixed
-                    ? Mbc5Text("menu_hint",
-                        IsMbc5MaxMode() ? "需使用匹配的16in1菜单" : "需使用匹配的3/4in1菜单",
-                        IsMbc5MaxMode() ? "Use a matching 16in1 menu" : "Use a matching 3/4in1 menu")
-                    : "";
-                yield return new(-1, HasMenu ? (menuPending ? pending : installed) : "—",
-                    platform, HasMenu ? MenuName : ShellText("选择菜单", "Choose menu"), headerDisplay,
-                    IsFixed ? ActiveMbc5Layout.GetContent(0)?.Data.Length ?? 0 : gbaDraftMenu?.Length ?? 0,
-                    "", menuHint, "0x000000", false, !HasMenu,
-                    SizeTooltip: menuHint, DetailTooltip: IsFixed ? Mbc5LayoutDescription() : "");
-            }
-        }
-        if (IsMix)
-        {
-            _ = EvaluateMixWorkspaceSummary();
-            for (int i = 0; i < mixGames.Count; i++)
-            {
-                var game = mixGames[i];
-                bool onCard = game.OriginalOffset >= 0;
-                bool valid = game.Info.CanPack;
-                string rowState = !valid ? ShellText("无效", "Invalid")
-                    : !game.Enabled ? ShellText("已停用", "Skipped")
-                    : onCard ? installed : pending;
-                bool hasHeaderData = game.IsNes && game.Data.Length >= 16;
-                string headerText = hasHeaderData && !string.Equals(game.HeaderMapperDisplay, game.MapperDisplay, StringComparison.Ordinal)
-                    ? $"{game.MapperDisplay} ({game.HeaderMapperDisplay})"
-                    : game.MapperDisplay;
-                string bankList = string.IsNullOrWhiteSpace(game.SaveBankList) || game.SaveBankList == "—"
-                    ? ""
-                    : $" · Bank {game.SaveBankList}";
-                string saveDisplay = game.Ram + bankList;
-                string allocation = game.Info.SaveBanks == 0 ? "—" : game.Info.Battery ? ShellText("独占", "Dedicated") : ShellText("共享", "Shared");
-                string sourceText = game.IsNes ? LocalizeMixMetadata(game.Info.MetadataSource) : "";
-                string warnTag = !valid ? (game.Info.Error ?? "") : !string.IsNullOrWhiteSpace(game.Info.Warning) ? LocalizeMixMetadata(game.Info.Warning) : "";
-                var patchParts = new List<string>();
-                if (allocation != "—") patchParts.Add(allocation);
-                if (sourceText.Length > 0) patchParts.Add(sourceText);
-                if (warnTag.Length > 0) patchParts.Add("⚠");
-                string nesSummary = hasHeaderData
-                    ? $"Mapper: {game.MapperDisplay} (Header: {game.HeaderMapperDisplay}) · PRG {game.Prg} · CHR {game.Chr}"
-                    : $"Mapper: {game.MapperDisplay} ({ShellText("原始头未读取", "Header unread")}) · PRG {game.Prg} · CHR {game.Chr}";
-                string detailTip = string.Join("\n", new[]
-                {
-                    $"{game.Platform} · {game.Name}",
-                    game.IsNes ? nesSummary : $"ROM: {game.RomBytes / 1048576d:0.##} MiB",
-                    $"RAM: {game.Ram} · SRAM Banks: {game.SaveBankList}",
-                    sourceText.Length > 0 ? $"Source: {sourceText}" : "",
-                    warnTag,
-                }.Where(s => !string.IsNullOrWhiteSpace(s)));
-                yield return new(i, rowState, game.Platform, game.Name, headerText,
-                    game.RomBytes, saveDisplay, string.Join(" · ", patchParts),
-                    onCard ? $"0x{game.OriginalOffset:X6}" : "—", onCard,
-                    SizeTooltip: warnTag, ShowCheck: true, IsChecked: game.Enabled, DetailTooltip: detailTip);
-            }
-            yield break;
-        }
-        if (IsFixed)
-        {
-            bool singleOnly = ActiveMbc5Layout.GameOneExceedsMenuLimit;
-            for (int slot = 1; slot < Mbc5VisibleSlotCount; slot++)
-            {
-                var definition = ActiveMbc5Layout.GetSlot(slot);
-                var content = ActiveMbc5Layout.GetContent(slot);
-                bool onCard = content is not null && ReferenceEquals(content, mbc5ScannedSaveLayout?.GetContent(slot));
-                string slotHint = !definition.Enabled
-                    ? Mbc5Text("merged_into_game3", "已并入游戏3", "Merged into Game 3")
-                    : singleOnly
-                        ? Mbc5SingleGameHint
-                        : slot == 3 && ActiveMbc5Layout.HasMenu && !IsMbc5MaxMode()
-                            ? Mbc5Text("game3_hint", "超过2M将占用第四槽", "Above 2 MiB occupies Game 4")
-                            : $"≤ {definition.CapacityBytes / 1048576d:0.##} MiB";
-                string tip = string.Join("\n", new[] { slotHint, content?.Source, Mbc5LayoutDescription() }.Where(s => !string.IsNullOrWhiteSpace(s)));
-                yield return new(slot - 1, !definition.Enabled ? ShellText("不可用", "Unavailable") : content is null ? "—" : onCard ? installed : pending,
-                    platform,
-                    content?.Title ?? (definition.Enabled ? ShellText("空槽位", "Empty slot") : ShellText("已并入游戏3", "Merged into Game 3")),
-                    "", content?.Data.Length ?? 0, content is null ? "" : FormatSaveTransferSize(content.SaveSizeBytes),
-                    slotHint, definition.Enabled ? $"0x{definition.OffsetBytes:X6}" : "—", onCard, content is null, !definition.Enabled,
-                    SizeTooltip: slotHint, DetailTooltip: tip);
-            }
-            yield break;
-        }
+        bool menuPending = gbaDraftMenu is not null || gbcFreeMenuDraft.HasValue || HasPendingMenuHeaderTitleDraft();
+        string headerDisplay = GetCurrentMenuHeaderTitleDisplay() ?? "";
+        return new(-1, HasMenu ? (menuPending ? pending : installed) : "—",
+            platform, HasMenu ? MenuName : ShellText("选择菜单", "Choose menu"), headerDisplay,
+            gbaDraftMenu?.Length ?? 0,
+            "", "", "0x000000", false, !HasMenu);
+    }
+
+    private GameRow BuildSingleAddablePlaceholderRow(string platformLabel)
+    {
+        string addHint = T("ui", "click_to_add_game", ShellText("点击添加游戏", "Click to add game"));
+        return new(0, T("status", "row_addable", ShellText("可添加", "Addable")),
+            platformLabel, addHint, "", 0, "", "", "", false, Empty: true, DetailTooltip: addHint);
+    }
+
+    private IEnumerable<GameRow> BuildStandardGameRows()
+    {
+        string pending = ShellText("待写入", "Pending");
+        string installed = ShellText("卡内", "On cart");
+        string platform = IsGb ? "GB/GBC" : "GBA";
         var capSummary = GetCapacitySummary();
         long runningBytes = capSummary.MenuReservedBytes;
         string overBadge = T("client", "desk_row_over_cap", " · Over");
@@ -448,18 +322,6 @@ internal sealed partial class Form1
                 HasSaveData: saveInfo.HasSaveData,
                 IsEmptySaveSlot: saveInfo.IsEmpty);
         }
-        if (IsSingle && workspaceRows.Count == 0 && !IsOfficialGba && !IsOfficialGbc)
-        {
-            string addHint = T("ui", "click_to_add_game", ShellText("点击添加游戏", "Click to add game"));
-            yield return new(0, T("status", "row_addable", ShellText("可添加", "Addable")),
-                IsGb ? "GB" : "GBA", addHint, "", 0, "", "", "", false, Empty: true, DetailTooltip: addHint);
-        }
-        else if (!IsSuperChisSession && !IsMtpSession && !IsGb && !IsSingle && !HasMenu && workspaceRows.Count == 1)
-        {
-            string disabledHint = ShellText("添加菜单后可加入游戏 2", "Add a menu to enable game 2");
-            yield return new(1, ShellText("不可用", "Unavailable"), "GBA", disabledHint,
-                "", 0, "", "", "", false, true, true, DetailTooltip: disabledHint);
-        }
     }
 
     private bool IsGbcDedicatedSaveAllocationSelectable(WorkspaceListRow row)
@@ -472,9 +334,11 @@ internal sealed partial class Form1
                row.CartEntry.HasBattery && row.CartEntry.RamBankCount > 0;
     }
 
-    internal GameOptions Options(int index)
+    internal GameOptions Options(int index) => ActiveWorkspace.GetOptions(index);
+
+    private GameOptions ComputeWorkspaceRowOptions(int index)
     {
-        if (IsSuperChisSession || (uint)index >= (uint)workspaceRows.Count)
+        if ((uint)index >= (uint)workspaceRows.Count)
             return new(false, false, false, false, false, false, false, false, false);
         var row = workspaceRows[index];
         var item = row.PendingItem;
@@ -507,144 +371,101 @@ internal sealed partial class Form1
             BatterylessRequiresSram: batterylessRequiresSram);
     }
 
-    internal void Edit(int index, string title, GameOptions? options)
+    internal void Edit(int index, string title, GameOptions? options) =>
+        ActiveWorkspace.Edit(index, title, options);
+
+    private void EditStandardWorkspaceRow(int index, string title, GameOptions? options)
     {
         title = title.Trim();
         if (title.Length == 0) throw new InvalidDataException(ShellText("标题不能为空。", "Enter a title."));
-        if (IsRtc || IsVfhramWorkspace()) throw new InvalidOperationException(ShellText("此卡型保留原游戏标题。", "This profile preserves the original title."));
-        if (IsMix)
+        if (IsVfhramWorkspace())
+            throw new InvalidOperationException(ShellText("此卡型保留原游戏标题。", "This profile preserves the original title."));
+        if ((uint)index >= (uint)workspaceRows.Count)
+            throw new InvalidOperationException(T("client", "desk_select_game_first", "Select a game first."));
+        var row = workspaceRows[index];
+        if (title != GetWorkspaceRowDisplayTitle(row))
         {
-            if ((uint)index >= (uint)mixGames.Count)
-                throw new InvalidOperationException(T("client", "desk_select_game_first", "Select a game first."));
-            mixGames[index].Name = title;
-        }
-        else if (IsFixed)
-        {
-            if (index < 0 || index + 1 >= ActiveMbc5Layout.NumberOfSlots || ActiveMbc5Layout.GetContent(index + 1) is not { } game)
-                throw new InvalidOperationException(T("client", "desk_select_game_first", "Select a game first."));
-            ValidateHeaderTitle(title, GameBoyRomHeaderService.GetFixedSlotWritableTitleLength(game.Data.Span));
-            var renamed = game.WithRomTitle(title.ToUpperInvariant());
-            if (!ActiveMbc5Layout.TrySet(index + 1, renamed, out var error))
-                throw new InvalidDataException(Mbc5ErrorMessage(error));
-            if (ActiveMbc5AppliedLayout?.GetContent(index + 1) is { } original &&
-                (ReferenceEquals(game, original) || mbc5TitleEditSources.TryGetValue(game, out var prior) && ReferenceEquals(prior, original)))
-                mbc5TitleEditSources.Add(renamed, original);
-        }
-        else
-        {
-            if ((uint)index >= (uint)workspaceRows.Count)
-                throw new InvalidOperationException(T("client", "desk_select_game_first", "Select a game first."));
-            var row = workspaceRows[index];
-            if (title != GetWorkspaceRowDisplayTitle(row))
+            if (!HasMenu)
             {
-                if (IsSuperChisSession)
+                ValidateHeaderTitle(title, IsGb ? row.PendingItem?.GameBoyRomTitleCapacity ??
+                    row.CartEntry?.HeaderGame?.GameBoyRomTitleCapacity ?? 11 : GbaRomHeaderTitle.Capacity);
+                title = title.ToUpperInvariant();
+                if (row.PendingItem is { } single) romHeaderTitleDrafts.AddOrUpdate(single, title);
+                row.DisplayTitleOverride = title;
+            }
+            else
+            {
+                string normalized = NormalizeWorkspaceMenuTitle(
+                    title, GetWorkspaceRowDisplayTitle(row), UsesGbcEnglishMenuTitleNormalization);
+                if (row.PendingItem is { } pendingMenuGame)
                 {
-                    if (row.PendingItem is { } pendingSc)
-                    {
-                        pendingSc.DisplayTitle = title;
-                        row.DisplayTitleOverride = string.Empty;
-                    }
-                    else
-                    {
-                        string? baseTitle = row.CartEntry?.DirectoryTitleOverride ?? row.CartEntry?.Title;
-                        row.DisplayTitleOverride = baseTitle is not null && string.Equals(title, baseTitle, StringComparison.Ordinal)
-                            ? string.Empty
-                            : title;
-                    }
-                }
-                else if (!IsMtpSession && !HasMenu && !IsVfhramWorkspace())
-                {
-                    ValidateHeaderTitle(title, IsGb ? row.PendingItem?.GameBoyRomTitleCapacity ??
-                        row.CartEntry?.HeaderGame?.GameBoyRomTitleCapacity ?? 11 : GbaRomHeaderTitle.Capacity);
-                    title = title.ToUpperInvariant();
-                    if (row.PendingItem is { } single) romHeaderTitleDrafts.AddOrUpdate(single, title);
-                    row.DisplayTitleOverride = title;
-                }
-                else if (!IsMtpSession && HasMenu && !IsVfhramWorkspace())
-                {
-                    string normalized = NormalizeWorkspaceMenuTitle(
-                        title, GetWorkspaceRowDisplayTitle(row), UsesGbcEnglishMenuTitleNormalization);
-                    if (row.PendingItem is { } pendingMenuGame)
-                    {
-                        pendingMenuGame.DisplayTitle = normalized;
-                        row.DisplayTitleOverride = string.Empty;
-                    }
-                    else
-                    {
-                        string? baseTitle = IsGb
-                            ? row.CartEntry?.Title
-                            : row.CartEntry?.MenuItem?.Title;
-                        if (baseTitle is not null && string.Equals(normalized, baseTitle, StringComparison.Ordinal))
-                            row.DisplayTitleOverride = string.Empty;
-                        else
-                            row.DisplayTitleOverride = normalized;
-                    }
+                    pendingMenuGame.DisplayTitle = normalized;
+                    row.DisplayTitleOverride = string.Empty;
                 }
                 else
                 {
-                    row.DisplayTitleOverride = title;
+                    string? baseTitle = IsGb
+                        ? row.CartEntry?.Title
+                        : row.CartEntry?.MenuItem?.Title;
+                    row.DisplayTitleOverride = baseTitle is not null && string.Equals(normalized, baseTitle, StringComparison.Ordinal)
+                        ? string.Empty
+                        : normalized;
                 }
             }
-            if (options is { } edit)
+        }
+        if (options is { } edit)
+        {
+            if (edit.CanEditSave)
             {
-                if (edit.CanEditSave)
-                {
-                    row.GbcDedicatedSaveAllocationOverride = edit.Dedicated;
-                    if (row.PendingItem is not null)
-                        row.PendingItem.GbcDedicatedSaveAllocationOverride = edit.Dedicated;
-                }
-                if (row.PendingItem is { } item && !IsGb)
-                {
-                    item.ApplyWaitcntPatch = edit.Waitcnt;
-                    bool wantsFlash = edit.Flash && edit.CanFlash;
-                    if (wantsFlash)
-                    {
-                        item.SkipFlashFor.Remove(Profile);
-                        if (item.ApplySramPatch)
-                            item.SkipSramFor.Add(Profile);
-                    }
-                    else
-                    {
-                        item.SkipFlashFor.Add(Profile);
-                        if (edit.CanSram)
-                        {
-                            if (edit.Sram) item.SkipSramFor.Remove(Profile);
-                            else item.SkipSramFor.Add(Profile);
-                        }
-                        else if (item.ApplySramPatch)
-                        {
-                            item.SkipSramFor.Add(Profile);
-                        }
-                    }
-                    bool sramActive = item.ApplySramPatch && !item.SkipSramFor.Contains(Profile);
-                    if (edit.BatterylessSupported)
-                    {
-                        bool canKeepBatteryless = !wantsFlash && (!edit.BatterylessRequiresSram || sramActive);
-                        if (edit.Batteryless && canKeepBatteryless)
-                            item.SkipBatterylessFor.Remove(Profile);
-                        else
-                            item.SkipBatterylessFor.Add(Profile);
-                    }
-                }
+                row.GbcDedicatedSaveAllocationOverride = edit.Dedicated;
+                if (row.PendingItem is not null)
+                    row.PendingItem.GbcDedicatedSaveAllocationOverride = edit.Dedicated;
             }
+            if (row.PendingItem is { } item && !IsGb)
+                ApplyGbaRowPatchOptions(item, edit);
         }
         RecalculateChangedState();
     }
 
-    internal bool CanReorder =>
-        !IsFlashGbxSession && !IsMtpSession && !IsFixed && !IsSingle && !IsRtc && !IsOfficialGba && !IsOfficialGbc &&
-        Profile != BurnProfileMode.Vfhram;
+    private void ApplyGbaRowPatchOptions(PendingRomImportItem item, GameOptions edit)
+    {
+        item.ApplyWaitcntPatch = edit.Waitcnt;
+        bool wantsFlash = edit.Flash && edit.CanFlash;
+        if (wantsFlash)
+        {
+            item.SkipFlashFor.Remove(Profile);
+            if (item.ApplySramPatch)
+                item.SkipSramFor.Add(Profile);
+        }
+        else
+        {
+            item.SkipFlashFor.Add(Profile);
+            if (edit.CanSram)
+            {
+                if (edit.Sram) item.SkipSramFor.Remove(Profile);
+                else item.SkipSramFor.Add(Profile);
+            }
+            else if (item.ApplySramPatch)
+            {
+                item.SkipSramFor.Add(Profile);
+            }
+        }
+        bool sramActive = item.ApplySramPatch && !item.SkipSramFor.Contains(Profile);
+        if (edit.BatterylessSupported)
+        {
+            bool canKeepBatteryless = !wantsFlash && (!edit.BatterylessRequiresSram || sramActive);
+            if (edit.Batteryless && canKeepBatteryless)
+                item.SkipBatterylessFor.Remove(Profile);
+            else
+                item.SkipBatterylessFor.Add(Profile);
+        }
+    }
+
+    internal bool CanReorder => ActiveWorkspace.CanReorder;
 
     internal bool CanSortGames => CanReorder && GameCount > 1;
 
-    internal string GetGameSortTitle(int index)
-    {
-        if (IsMix)
-            return index >= 0 && index < mixGames.Count ? mixGames[index].Name : string.Empty;
-        return index >= 0 && index < workspaceRows.Count
-            ? GetWorkspaceRowDisplayTitle(workspaceRows[index])
-            : string.Empty;
-    }
+    internal string GetGameSortTitle(int index) => ActiveWorkspace.GetSortTitle(index);
 
     internal bool IsGamesSortedByTitle(bool ascending)
     {
@@ -694,84 +515,21 @@ internal sealed partial class Form1
             return new GameSortResult(targetAscending, false, newSelected);
         }
 
-        bool movedWaterLinkSaveRow = !IsMix &&
-            UsesWaterLinkTargetMode(Profile) &&
-            currentScanResult is not null &&
-            orderedIndices.Where((oldIdx, newIdx) =>
-                oldIdx != newIdx &&
-                workspaceRows[oldIdx] is { PendingItem: null, CartEntry: { EntrySlot: >= 0 } wlEntry } &&
-                currentScanResult.WaterLinkSaveDataByEntrySlot.GetValueOrDefault(wlEntry.EntrySlot)).Any();
-
-        if (IsMix)
-        {
-            var sorted = orderedIndices.Select(i => mixGames[i]).ToArray();
-            mixGames.Clear();
-            mixGames.AddRange(sorted);
-        }
-        else
-        {
-            var sorted = orderedIndices.Select(i => workspaceRows[i]).ToArray();
-            workspaceRows.Clear();
-            workspaceRows.AddRange(sorted);
-        }
-
+        ActiveWorkspace.ApplySortedIndices(orderedIndices);
         RecalculateChangedState();
         AppendLog(Tf("client",
             targetAscending ? "log_sorted_az" : "log_sorted_za",
             targetAscending ? "Sorted {0} games by title (A → Z)." : "Sorted {0} games by title (Z → A).",
             count));
-        if (movedWaterLinkSaveRow)
-        {
-            AppendLog(T("client", "log_sorted_wl_save_note",
-                "Note: WaterLink SPI saves are bound to list slot numbers; back up existing saves before burning if reordered."));
-        }
 
         return new GameSortResult(targetAscending, true, newSelected);
     }
 
-    internal bool MoveTo(int fromIndex, int targetIndex)
-    {
-        if (!CanReorder) return false;
-        int count = GameCount;
-        if (fromIndex < 0 || fromIndex >= count) return false;
-        int clamped = Math.Clamp(targetIndex, 0, count - 1);
-        if (fromIndex == clamped) return false;
-        if (IsMix)
-        {
-            var item = mixGames[fromIndex];
-            mixGames.RemoveAt(fromIndex);
-            mixGames.Insert(clamped, item);
-        }
-        else
-        {
-            var item = workspaceRows[fromIndex];
-            workspaceRows.RemoveAt(fromIndex);
-            workspaceRows.Insert(clamped, item);
-        }
-        RecalculateChangedState();
-        return true;
-    }
+    internal bool MoveTo(int fromIndex, int targetIndex) =>
+        ActiveWorkspace.MoveTo(fromIndex, targetIndex);
 
-    internal bool CanDropToRow(GameRow? row, out string? rejectReason)
-    {
-        rejectReason = null;
-        if (IsOfficialGba || IsOfficialGbc)
-        {
-            rejectReason = T("client", "strat_rom_readonly_generic",
-                "This official cartridge has a read-only Mask ROM (export ROM and transfer saves only).");
-            return false;
-        }
-        if (row is { Disabled: true })
-        {
-            rejectReason = IsFixed
-                ? (ActiveMbc5Layout.GameOneExceedsMenuLimit
-                    ? Mbc5SingleGameHint
-                    : Mbc5Text("merged_into_game3", "该槽位已并入游戏3，无法放入 ROM。", "This slot is merged into Game 3 and cannot accept ROMs."))
-                : ShellText("请先添加合卡菜单，再拖入游戏 2。", "Add a multicart menu before dropping Game 2.");
-            return false;
-        }
-        return true;
-    }
+    internal bool CanDropToRow(GameRow? row, out string? rejectReason) =>
+        ActiveWorkspace.CanDropToRow(row, out rejectReason);
 
     internal void Move(int index, int direction)
     {
@@ -781,9 +539,7 @@ internal sealed partial class Form1
     }
 
     internal bool CanDeleteMappingOnly(int index) =>
-        !IsMtpSession && !IsFixed && !IsMix && !IsSingle && !IsRtc && !IsOfficialGba && !IsOfficialGbc &&
-        index >= 0 && index < workspaceRows.Count &&
-        workspaceRows[index] is { PendingItem: null, CartEntry: { CanDelete: true } };
+        ActiveWorkspace.CanDeleteMappingOnly(index);
 
     internal string DescribeDeleteMappingOnly(int index)
     {
@@ -818,46 +574,13 @@ internal sealed partial class Form1
                 entry.EntrySlot + 1, entry.Title, bucketText));
     }
 
-    internal void Remove(int index)
+    internal void Remove(int index) => ActiveWorkspace.Remove(index);
+
+    private void RemoveStandardGbaWorkspaceRow(int index)
     {
-        if (IsFixed)
+        if (index < 0)
         {
-            if (index < -1 || index + 1 >= ActiveMbc5Layout.NumberOfSlots)
-                throw new InvalidOperationException(T("client", "desk_select_remove", "Select an item to remove."));
-            if (!ActiveMbc5Layout.TrySet(index + 1, null, out var error)) throw new InvalidDataException(Mbc5ErrorMessage(error));
-        }
-        else if (IsMix)
-        {
-            if ((uint)index >= (uint)mixGames.Count)
-                throw new InvalidOperationException(T("client", "desk_select_remove", "Select an item to remove."));
-            mixGames.RemoveAt(index);
-        }
-        else if (index < 0)
-        {
-            if (IsSuperChisSession)
-            {
-                if (!HasSuperChisFirmwareDraft)
-                    throw new InvalidOperationException(ShellText("没有待移除的固件草稿。", "No pending firmware draft to remove."));
-                ClearSuperChisDraftFirmware();
-                return;
-            }
-            if (IsMtpSession)
-            {
-                if (gbaDraftMenu == null) throw new InvalidOperationException(MtpCartridgeSession.Text("mtp_keep_menu"));
-                gbaDraftMenu = null;
-                gbaDraftMenuName = "";
-                changed = true;
-                return;
-            }
-            if (IsGb)
-            {
-                if (GameCount > 1) throw new InvalidOperationException(ShellText("请先移除游戏 2 及以后的游戏。", "Remove games 2 and later first."));
-                gbcFreeMenuDraft = null;
-                gbcFreeMenuHidden = true;
-                gbcFontPreviewChanged = false;
-                ClearMenuHeaderTitleDrafts();
-            }
-            else if (gbaDraftMenu is not null)
+            if (gbaDraftMenu is not null)
             {
                 if (!HasScannedGbaMulticart() && GameCount > 1)
                     throw new InvalidOperationException(ShellText("请先移除游戏 2 及以后的游戏。", "Remove games 2 and later first."));
@@ -874,84 +597,44 @@ internal sealed partial class Form1
                 RecalculateChangedState();
                 return;
             }
-            else
-            {
-                if (GameCount > 1) throw new InvalidOperationException(ShellText("请先移除游戏 2 及以后的游戏。", "Remove games 2 and later first."));
-                gbaDraftMenu = null;
-                gbaMenuRemoved = true;
-                ClearMenuHeaderTitleDrafts(currentScanResult);
-                gbaSingleCartSource = workspaceRows.FirstOrDefault()?.CartEntry;
-                if (GameCount == 0) StageGbaWorkspaceClear();
-            }
+            if (GameCount > 1)
+                throw new InvalidOperationException(ShellText("请先移除游戏 2 及以后的游戏。", "Remove games 2 and later first."));
+            gbaDraftMenu = null;
+            gbaMenuRemoved = true;
+            ClearMenuHeaderTitleDrafts(currentScanResult);
+            gbaSingleCartSource = workspaceRows.FirstOrDefault()?.CartEntry;
+            if (GameCount == 0) StageGbaWorkspaceClear();
+            changed = true;
+            return;
         }
-        else
+        if ((uint)index >= (uint)workspaceRows.Count)
+            throw new InvalidOperationException(T("client", "desk_select_remove", "Select an item to remove."));
+        if (IsGbaConversionDraft() && workspaceRows[index].CartEntry is not null && workspaceRows[index].PendingItem is null)
+            gbaIncludeCartGameInDraft = false;
+        if (workspaceRows[index].CartEntry is { } entry)
         {
-            if ((uint)index >= (uint)workspaceRows.Count)
-                throw new InvalidOperationException(T("client", "desk_select_remove", "Select an item to remove."));
-            if (IsGbaConversionDraft() && workspaceRows[index].CartEntry is not null && workspaceRows[index].PendingItem is null)
-                gbaIncludeCartGameInDraft = false;
-            if (workspaceRows[index].CartEntry is { } entry && !IsGb)
-            {
-                if (IsMtpSession) mtpCoverPaths.Remove(entry);
-                else if (IsSuperChisSession) { }
-                else if (currentScanResult?.IsChdrDetected == true || entry.FoundInMenuConfig || entry.FoundInWlMapping) removedGbaGames.Add(entry);
-                else gbaSingleGameRemoved = true;
-            }
-            workspaceRows.RemoveAt(index);
-            if (IsRtc)
-            {
-                gbcImageData = null;
-                RecalculateChangedState();
-                return;
-            }
+            if (currentScanResult?.IsChdrDetected == true || entry.FoundInMenuConfig || entry.FoundInWlMapping)
+                removedGbaGames.Add(entry);
+            else
+                gbaSingleGameRemoved = true;
         }
+        workspaceRows.RemoveAt(index);
         changed = true;
     }
 
-    internal void Clear()
+    internal void Clear() => ActiveWorkspace.Clear();
+
+    private void ClearStandardGbaWorkspace()
     {
-        if (IsSuperChisSession)
-        {
-            superChisDraftFirmware = null;
-            superChisDraftFirmwareInfo = null;
-            superChisDraftFirmwareName = string.Empty;
-            workspaceRows.Clear();
-            changed = true;
-            return;
-        }
-        if (IsMtpSession)
-        {
-            mtpCoverPaths.Clear();
-            workspaceRows.Clear();
-            gbaDraftMenu = null;
-            changed = true;
-            return;
-        }
-        if (IsRtc)
-        {
-            workspaceRows.Clear();
-            gbcImageData = null;
-            RecalculateChangedState();
-            return;
-        }
-        if (!IsGb) StageGbaWorkspaceClear();
+        StageGbaWorkspaceClear();
         workspaceRows.Clear();
         mixGames.Clear();
-        if (IsFixed)
-        {
-            ActiveMbc5Layout.Clear();
-            changed = ActiveMbc5LayoutChanged;
-            return;
-        }
         gbaDraftMenu = gbcImageData = null;
         gbcFreeMenuDraft = null;
         gbcFontPreviewChanged = false;
         ClearMenuHeaderTitleDrafts();
         gbaSingleCartSource = null;
-        if (IsGb)
-            gbcFreeMenuHidden = true;
-        else
-            gbaSingleGameRemoved = gbaMenuRemoved = true;
+        gbaSingleGameRemoved = gbaMenuRemoved = true;
         changed = true;
     }
 
@@ -996,151 +679,41 @@ internal sealed partial class Form1
         changed = true;
     }
 
-    internal void ChooseMenu(int selection, string? file = null)
+    internal void ChooseMenu(int selection, string? file = null) =>
+        ActiveWorkspace.ChooseMenu(selection, file);
+
+    private void ChooseStandardGbaMenu(int selection, string? file, bool isMtp)
     {
         if (!CanHaveMenu) throw new InvalidOperationException(ShellText("请先选择合卡卡型。", "Select a multicart profile."));
-        if (IsFixed)
+        var selectionMode = selection switch { 0 => GbaMenuSelection.Universal, 1 => GbaMenuSelection.Simplified, _ => GbaMenuSelection.Legacy };
+        byte[] menu = file is null ? LoadBundledGbaMenuRom(UsesWlTargetPlanningMode(Profile), selectionMode, out _)
+            : isMtp ? File.ReadAllBytes(file) : LoadMenuRomForUpdate(file, UsesWlTargetPlanningMode(Profile), out _);
+        if (menu.Length > GbaCardWritePlan.HeadBytes || !WaterCartScanner.HasValidGbaHeader(menu))
+            throw new InvalidDataException(ShellText("请选择兼容的 GBA 菜单。", "Select a compatible GBA menu."));
+        menuSelection = GbaMenuRomService.HasSimplifiedNsMenuSignature(menu) ? GbaMenuSelection.Simplified :
+            GbaMenuRomService.SupportsCovers(menu) ? GbaMenuSelection.Universal : GbaMenuSelection.Legacy;
+        if (file is null)
+            SetGbaMenuPreference(menuSelection, persist: true);
+        bool wasConversion = !isMtp && !HasGbaListMenu();
+        ClearMenuHeaderTitleDrafts(currentScanResult);
+        gbaDraftMenu = menu;
+        gbaDraftMenuName = file is not null ? Path.GetFileName(file) : selection switch { 0 => "NS", 1 => "NS Lite", _ => "LK" };
+        if (!isMtp && GetSingleGameAtRisk() is not null)
         {
-            var menu = ReadMbc5File(file!, true, ActiveMbc5Layout.ImageCapacityBytes, IsMbc5MaxMode());
-            if (!ActiveMbc5Layout.TrySet(0, menu, out var error)) throw new InvalidDataException(Mbc5ErrorMessage(error));
+            workspaceRows.RemoveAll(row => !row.IsPending && row.CartEntry?.StartBucket == 0);
+            foreach (var row in workspaceRows.Where(row => row.CartEntry?.StartBucket == 0)) row.CartEntry = null;
+            gbaIncludeCartGameInDraft = false;
         }
-        else if (IsGb)
+        else if (wasConversion)
         {
-            SetGbcPreviewLanguage(selection);
-            return;
-        }
-        else
-        {
-            var selectionMode = selection switch { 0 => GbaMenuSelection.Universal, 1 => GbaMenuSelection.Simplified, _ => GbaMenuSelection.Legacy };
-            byte[] menu = file is null ? LoadBundledGbaMenuRom(UsesWlTargetPlanningMode(Profile), selectionMode, out _)
-                : IsMtpSession ? File.ReadAllBytes(file) : LoadMenuRomForUpdate(file, UsesWlTargetPlanningMode(Profile), out _);
-            if (menu.Length > GbaCardWritePlan.HeadBytes || !WaterCartScanner.HasValidGbaHeader(menu))
-                throw new InvalidDataException(ShellText("请选择兼容的 GBA 菜单。", "Select a compatible GBA menu."));
-            menuSelection = GbaMenuRomService.HasSimplifiedNsMenuSignature(menu) ? GbaMenuSelection.Simplified :
-                GbaMenuRomService.SupportsCovers(menu) ? GbaMenuSelection.Universal : GbaMenuSelection.Legacy;
-            if (file is null)
-                SetGbaMenuPreference(menuSelection, persist: true);
-            bool wasConversion = !IsMtpSession && !HasGbaListMenu();
-            ClearMenuHeaderTitleDrafts(currentScanResult);
-            gbaDraftMenu = menu;
-            gbaDraftMenuName = file is not null ? Path.GetFileName(file) : selection switch { 0 => "NS", 1 => "NS Lite", _ => "LK" };
-            if (!IsMtpSession && GetSingleGameAtRisk() is not null)
-            {
-                workspaceRows.RemoveAll(row => !row.IsPending && row.CartEntry?.StartBucket == 0);
-                foreach (var row in workspaceRows.Where(row => row.CartEntry?.StartBucket == 0)) row.CartEntry = null;
-                gbaIncludeCartGameInDraft = false;
-            }
-            else if (wasConversion)
-            {
-                gbaIncludeCartGameInDraft = workspaceRows.Any(row =>
-                    row.CartEntry is { } e && (e.FoundInMenuConfig || e.FoundInWlMapping) && row.PendingItem is null);
-            }
+            gbaIncludeCartGameInDraft = workspaceRows.Any(row =>
+                row.CartEntry is { } e && (e.FoundInMenuConfig || e.FoundInWlMapping) && row.PendingItem is null);
         }
         changed = true;
     }
 
-    internal WorkspaceCapacitySummary GetCapacitySummary()
-    {
-        if (IsFlashGbxSession) return BuildFlashGbxCapacitySummary();
-        if (IsSuperChisSession) return BuildSuperChisCapacitySummary();
-        if (IsMtpSession)
-        {
-            long raw = workspaceRows.Sum(r => r.PendingItem?.FileSizeBytes ?? (r.CartEntry is { } e ? KnownGbaSourceLength(e) : 0L));
-            long pending = workspaceRows.Where(r => r.PendingItem is not null && r.CartEntry is null).Sum(r => r.PendingItem!.FileSizeBytes);
-            long cap = (long)(Scan?.MtpStorageTotalBytes ?? 0UL);
-            return new(raw, raw, 0L, cap, UsesAlignmentBuckets: false, PendingBytes: pending);
-        }
-        if (IsMix)
-        {
-            long raw = mixGames.Where(g => g.Enabled).Sum(g => (long)g.RomBytes);
-            long pending = mixGames.Where(g => g.Enabled && g.OriginalOffset < 0).Sum(g => (long)g.RomBytes);
-            long cap = currentScanResult is { Geometry: { IsCfiWindowBlank: false, DeviceSizeBytes: > 0 } g }
-                ? g.DeviceSizeBytes : FcMbcxCodec.CapacityBytes;
-            return new(raw, raw, 0L, cap, UsesAlignmentBuckets: false, PendingBytes: pending);
-        }
-        if (IsFixed)
-        {
-            long raw = Enumerable.Range(1, ActiveMbc5Layout.NumberOfSlots - 1)
-                .Sum(i => (long)(ActiveMbc5Layout.GetContent(i)?.Data.Length ?? 0));
-            long pending = Enumerable.Range(1, ActiveMbc5Layout.NumberOfSlots - 1)
-                .Where(i => ActiveMbc5Layout.GetContent(i) is { } c && !ReferenceEquals(c, mbc5ScannedSaveLayout?.GetContent(i)))
-                .Sum(i => (long)(ActiveMbc5Layout.GetContent(i)?.Data.Length ?? 0));
-            long menu = HasMenu ? Mbc5EightMiBLayout.MiB : 0L;
-            return new(raw, menu + raw, menu, ActiveMbc5Layout.ImageCapacityBytes, UsesAlignmentBuckets: false, PendingBytes: pending);
-        }
-        if (IsRtc)
-        {
-            long raw = workspaceRows.Sum(r => r.PendingItem?.FileSizeBytes ?? (r.CartEntry is { } e ? GetCartEntryAllocatedSizeBytes(e) : 0L));
-            long pending = workspaceRows.Where(r => r.PendingItem is not null).Sum(r => r.PendingItem!.FileSizeBytes);
-            long cap = currentScanResult is { Geometry: { IsCfiWindowBlank: false, DeviceSizeBytes: > 0 } g }
-                ? g.DeviceSizeBytes : SelectedGbcImageCapacity();
-            return new(raw, raw, 0L, cap, UsesAlignmentBuckets: false, PendingBytes: pending);
-        }
-        if (IsGb)
-        {
-            long menu = HasMenu ? 0x100000L : 0L;
-            long raw = workspaceRows.Sum(r => r.PendingItem?.FileSizeBytes ?? (r.CartEntry is { } e ? GetCartEntryAllocatedSizeBytes(e) : 0L));
-            long alloc = menu + workspaceRows.Sum(r => (long)GetWorkspaceRowAllocatedSizeBytes(r));
-            long cap = currentScanResult is { Geometry: { IsCfiWindowBlank: false, DeviceSizeBytes: > 0 } g }
-                ? g.DeviceSizeBytes : (32L << 20);
-            long pendingBytes;
-            long? contiguousBytes = null;
-            if (currentScanResult is { IsBeggarMaxGbcMode: true } && GetWorkspaceUsageSummary() is { } maxUsage)
-            {
-                pendingBytes = Math.Max(0L, maxUsage.Pending);
-                contiguousBytes = maxUsage.LargestContiguousFree.HasValue
-                    ? Math.Max(0L, maxUsage.LargestContiguousFree.Value)
-                    : null;
-            }
-            else
-            {
-                pendingBytes = workspaceRows
-                    .Where(r => r.PendingItem is not null && r.CartEntry is null)
-                    .Sum(r => (long)GetPendingAllocatedSizeBytes(r.PendingItem!));
-            }
-            return new(raw, alloc, menu, cap, UsesAlignmentBuckets: HasMenu,
-                PendingBytes: pendingBytes, LargestContiguousFreeBytes: contiguousBytes);
-        }
-        if (IsSingle)
-        {
-            long raw = workspaceRows.Sum(r => r.PendingItem?.FileSizeBytes ?? (r.CartEntry is { } e ? KnownGbaSourceLength(e) : 0L));
-            long pending = workspaceRows.Where(r => r.PendingItem is not null).Sum(r => r.PendingItem!.FileSizeBytes);
-            long cap = currentScanResult is { Geometry: { IsCfiWindowBlank: false, DeviceSizeBytes: > 0 } g }
-                ? g.DeviceSizeBytes : (32L << 20);
-            return new(raw, raw, 0L, cap, UsesAlignmentBuckets: false, PendingBytes: pending);
-        }
-        else
-        {
-            long menu = HasMenu ? WaterCartScanner.BucketSizeBytes : 0L;
-            long raw = workspaceRows.Sum(r => r.PendingItem?.FileSizeBytes ?? (r.CartEntry is { } e ? KnownGbaSourceLength(e) : 0L));
-            long alloc = menu + workspaceRows.Sum(r => (long)GetWorkspaceRowAllocatedSizeBytes(r));
-            long cap = currentScanResult is { Geometry: { IsCfiWindowBlank: false, DeviceSizeBytes: > 0 } g }
-                ? g.DeviceSizeBytes : ((long)CapacityMiB << 20);
-            long pendingBytes;
-            long? contiguousBytes = null;
-            if (currentScanResult is { Geometry.DeviceSizeBytes: > 0 } && GetWorkspaceUsageSummary() is { } gbaUsage)
-            {
-                // 非 GBC MAX 下 WorkspaceUsageSummary.Pending / LargestContiguousFree 单位均为 4 MiB 桶数
-                pendingBytes = Math.Max(0L, (long)gbaUsage.Pending * WaterCartScanner.BucketSizeBytes);
-                contiguousBytes = gbaUsage.LargestContiguousFree.HasValue
-                    ? Math.Max(0L, (long)gbaUsage.LargestContiguousFree.Value * WaterCartScanner.BucketSizeBytes)
-                    : null;
-            }
-            else
-            {
-                pendingBytes = workspaceRows
-                    .Where(r => r.PendingItem is not null && r.CartEntry is null)
-                    .Sum(r => (long)GetPendingAllocatedSizeBytes(r.PendingItem!));
-            }
-            var saveUsage = GetWorkspaceSaveUsageSummary();
-            return new(raw, alloc, menu, cap, UsesAlignmentBuckets: HasMenu,
-                PendingBytes: pendingBytes,
-                LargestContiguousFreeBytes: contiguousBytes,
-                SaveSlotsUsed: saveUsage?.Used,
-                SaveSlotsTotal: saveUsage?.Total,
-                SaveSlotsFree: saveUsage?.Free);
-        }
-    }
+    internal WorkspaceCapacitySummary GetCapacitySummary() =>
+        ActiveWorkspace.GetCapacitySummary();
 
     private string FormatOfficialGbaSaveLabel()
     {
@@ -1176,9 +749,7 @@ internal sealed partial class Form1
         return string.Join(" · ", parts);
     }
 
-    internal bool CanBatchMatchCovers =>
-        !IsGb && !IsMix && !IsSingle && !IsSuperChisSession && Profile != BurnProfileMode.WaterLinkChdr &&
-        (IsMtpSession || menuSelection != GbaMenuSelection.Legacy);
+    internal bool CanBatchMatchCovers => ActiveWorkspace.CanBatchMatchCovers;
 
     internal string GetGbaGameCode(int index)
     {

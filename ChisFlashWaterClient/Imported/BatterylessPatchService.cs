@@ -367,6 +367,7 @@ public sealed class BatterylessPatchService
 #endif
         var candidatePaths = new[]
         {
+            ChisFlashWaterClient.Services.AppAssetPaths.ResolveBundledPath("Assets", assetFileName),
             Path.Combine(AppContext.BaseDirectory, "Assets", assetFileName),
             Path.Combine(AppContext.BaseDirectory, assetFileName),
             Path.Combine(assemblyDirectory, "Assets", assetFileName),

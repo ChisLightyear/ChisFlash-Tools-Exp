@@ -4,60 +4,55 @@ ChisFlash Water manages games, menus and saves on ChisFlash cartridges. Chis Mul
 
 ## Download
 
-**[Download ChisFlash Water Client 2.046 r52 for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r52/ChisFlash-Water-2.046-r52-Beta-win-x64.zip)**
+**[Download ChisFlash Water Client 2.046 r53 for Windows x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r53/ChisFlash-Water-2.046-r53-Beta-win-x64.zip)**
 
-**Android** · [ARM64 APK](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r52/ChisFlash-Water-2.046-r52-Beta-android-arm64.apk)
+**Android** · [ARM64 APK](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r53/ChisFlash-Water-2.046-r53-Beta-android-arm64.apk)
 
-**Windows** · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r52/ChisFlash-Water-2.046-r52-Beta-win-arm64.zip)
+**Windows** · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r53/ChisFlash-Water-2.046-r53-Beta-win-arm64.zip)
 
-**Linux** · [x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r52/ChisFlash-Water-2.046-r52-Beta-linux-x64.tar.gz) · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r52/ChisFlash-Water-2.046-r52-Beta-linux-arm64.tar.gz) · [ARM32 (ARMv7)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r52/ChisFlash-Water-2.046-r52-Beta-linux-arm.tar.gz)
+**Linux** · [x64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r53/ChisFlash-Water-2.046-r53-Beta-linux-x64.tar.gz) · [ARM64](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r53/ChisFlash-Water-2.046-r53-Beta-linux-arm64.tar.gz) · [ARM32 (ARMv7)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r53/ChisFlash-Water-2.046-r53-Beta-linux-arm.tar.gz)
 
-**macOS** · [Intel](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r52/ChisFlash-Water-2.046-r52-Beta-osx-x64.tar.gz) · [Apple silicon](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r52/ChisFlash-Water-2.046-r52-Beta-osx-arm64.tar.gz)
+**macOS** · [Intel](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r53/ChisFlash-Water-2.046-r53-Beta-osx-x64.tar.gz) · [Apple silicon](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/download/v2.046-r53/ChisFlash-Water-2.046-r53-Beta-osx-arm64.tar.gz)
 
-[Release notes for r52](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r52) · [Previous release (r51)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r51) · [r50](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r50) · [Changelog](CHANGELOG.txt)
+[Release notes for r53](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r53) · [Previous release (r52)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r52) · [r51](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r51) · [Changelog](CHANGELOG.txt)
 
 [Download the English GBA game index (CSV)](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/raw/refs/heads/main/docs/gba-game-index.csv) — look up games by four-character code, title and version.
 
 ## Latest update
 
-**Water Client 2.046 r52 · December 29, 2026**
+**Water Client 2.046 r53 · December 30, 2026**
 
-- **3-layer modular NOR write engine & dual Bacon CH347 support**:
-  - Separated planning, hardware backend, and execution (`NorWritePlan`, `INorFlashBackend`, `NorFlashWriteEngine`), and added support for both ChisBread mainline Bacon and Beggar Bacon CH347 SPI programmers on desktop (`win-x64` ships `CH347DLLA64.DLL`) and Android USB OTG.
-- **Modular on-demand libretro emulator preview**:
-  - Preview multicart menus and single ROMs with optional libretro cores (`mGBA` / `SameBoy`), including audio playback, pause/resume static-live switching without restarting the core, live menu switching, cover updates, and **Set as Cover** from the current frame. Cores are **not bundled** and are downloaded only on demand (falling back to Skia static preview when missing).
-- **SuperChis 128 MiB management & 4 MiB MBC30 RTC**:
-  - Full SuperChis block 0 firmware update/export, zero-erase append TOC directory management, 128/64/32 KiB FRAM export, and burn preflight safeguards; expanded GBC MBC30 RTC single-game support to 4 MiB; fixed post-burn rescan leaving GBC RTC workspaces pending.
-- **Bug fixes, peripherals & full i18n cleanup**:
-  - Restored full 128 KiB automatic save export on ChisFlash 1.1 cartridges, fixed multi-file drag-and-drop sorting, restored cartridge dropdown & Resources menu dividers, added cover CSV missing-column protection with opt-in creation, added live official GBA gyro monitoring/calibration/rumble pulse & cart removal detection, and added an **About & Acknowledgements** dialog (`LICENSES/NOTICE.txt` bundled).
-  - Symmetrically expanded `zh_CN.ini` / `en_US.ini` to **2,815 keys** (zero duplicates, zero missing keys, zero CJK in `en_US.ini`), cleaned hardcoded Chinese strings/fallbacks across desktop, Android, shared core, and `GbaMultiMenuBuilder`, and added automated `LocalizationChecks`.
+- **FlashGBX custom config library mode & bundled CH347 driver installer**:
+  - Sync the official FlashGBX config library or import custom `.txt` scripts on desktop and Android, auto-match cartridges by Flash ID & CFI, and flash/backup AGB & DMG cartridges across Carbonate, chisburner, WaterLink, GB-Link, LK flashers, and Bacon. Windows `win-x64` bundles `Drivers/CH347` with one-click driver installation.
+- **One-click title A–Z / Z–A sorting, non-blocking ROM header repair & save fixes**:
+  - Sort multicart queues naturally by title first letter (punctuation → numbers → English → Chinese Hanyu Pinyin) by clicking the `Game / Menu` header or sort button. Unpadded or modified GB/GBC/GBA ROMs now show a detailed health warning with one-click staged header & checksum repair (with batch apply, never touching original files). Restored full `128 KiB` default save export and `!flash` Bank 0 reset on `1.0V / 1.2V / 1.2L` AG32 virtual-save carts.
+- **macOS `.app` bundle seal & Apple Silicon `.NET 9` crash fix**:
+  - Adopted strict Apple TN2206 bundle layout (`Contents/Resources` for read-only assets, `~/Library/Application Support/ChisFlashWaterClient` for mutable `covers` / `Assets/Fonts` / `Cores`), added full `CodeResources` + Mach-O 3-slot ad-hoc sealing (`MacBundleAdHocSigner`) and post-update quarantine cleanup/re-signing, and disabled macOS single-file compression & ReadyToRun (`DOTNET_ReadyToRun=0`) to eliminate random `AccessViolationException` crashes on Apple Silicon.
+- **Standalone `ChisFlash.Session` & 9 polymorphic `IWorkspaceMode` behavior blocks**:
+  - Extracted a Skia-version-agnostic `ChisFlash.Session` class library, retired `ChisFlash.SourceBridge` (removing 14,500+ lines of dead legacy WinForms code), refactored workspace cascades into 9 dedicated `IWorkspaceMode` blocks, and expanded automated verification to **2,065 offline checks** (including 6,000-step chaos fuzzing).
 
-The desktop client passed **1,919 offline checks** (`ChisFlash.DesktopChecks`) and real-hardware verification on GBA 1.0V, GBA 1.1V RTC, official GBA gyro, SuperChis 128 MiB, 1.0G `CHM1` fragment-managed multicart, and GBC 32 MiB `MBCX · RTC` (including full 4 MiB MBC30 flash/readback and original *Pokémon Yellow* restore). Android Release built with 0 warnings / 0 errors and is signed with the existing release key (on-device Android OTG and Raspberry Pi OS verification pending).
-
-Download the package for your system and extract the entire folder. On Windows, run `ChisFlash.Desktop.exe`. On Linux, run `./ChisFlash.Desktop`. On macOS, open `ChisFlash Water.app` (unsigned / not notarized). On Android, install the `.apk` (Android 8.0+ / API 26+, ARM64).
+Download the package for your system and extract the entire folder. On Windows, run `ChisFlash.Desktop.exe`. On Linux, run `./ChisFlash.Desktop`. On macOS, open `ChisFlash Water.app` (ad-hoc signed; if Gatekeeper blocks a browser download, run `xattr -dr com.apple.quarantine "/Applications/ChisFlash Water.app"` once). On Android, install the `.apk` (Android 8.0+ / API 26+, ARM64).
 
 <details>
 <summary>中文</summary>
 
-- **三层模块化 NOR 写入引擎与双版本 Bacon CH347 支持**：
-  - 拆分规划、硬件后端与执行层（`NorWritePlan`、`INorFlashBackend`、`NorFlashWriteEngine`），桌面端（`win-x64` 附带 `CH347DLLA64.DLL`）与 Android USB OTG 均已支持 ChisBread 主线 Bacon 与叫花培根两类 CH347 SPI 烧录器。
-- **积木化按需下载 libretro 模拟器核心预览**：
-  - 支持在烧录前预览合卡菜单与单游戏 ROM，内置音频输出、静态/动态暂停切换（不重启核心）、实时换菜单、更新封面与「当前帧设为封面」；默认**不打包核心**，首次点击按需下载，未下载时自动降级为 Skia 静态预览。
-- **SuperChis 128 MiB 全管理与 4 MiB MBC30 RTC**：
-  - 支持块 0 固件更新/导出、零擦除追加目录管理、128/64/32 KiB FRAM 导出及烧录预检保护；放宽 GBC MBC30 RTC 单游戏上限至 4 MiB；修复 GBC RTC 烧录后自动重扫残留「待写入」状态的问题。
-- **反馈问题修复、外设增强与全仓双语清零**：
-  - 修复 ChisFlash 1.1 默认「自动」导出存档被截断为 64 KiB 的回归（恢复完整 128 KiB）、多文件拖拽排序、烧录卡下拉与「资源」菜单分组分隔线、封面 CSV 缺列保护与询问后新建标准模板；新增正版 GBA 陀螺仪实时监控/零点校准/震动点动、拔卡检测与「关于与致谢」弹窗（交付包附带 `LICENSES/NOTICE.txt`）。
-  - `zh_CN.ini` / `en_US.ini` 对称补全至 **2,815 个键**（0 重复、0 缺键、`en_US.ini` 0 中文残留），清空桌面、安卓、共享核心与 `GbaMultiMenuBuilder` 的残留硬编码中文与中文 fallback，并加入 `LocalizationChecks` 自动检查。
+- **FlashGBX 自定义配置库模式与 CH347 一键装驱动**：
+  - 桌面端与 Android 均支持在线同步官方 FlashGBX 配置库或导入自定义 `.txt` 脚本，按 Flash ID 与 CFI 自动探测匹配，覆盖碳酸钙、chisburner、水线、GB-Link、LK 系与双版 Bacon 的 AGB/DMG 烧录与无损存档探测；Windows `win-x64` 附带 `Drivers/CH347` 一键驱动安装。
+- **合卡首字母一键排序、ROM 头部非阻断修复与虚拟存档修正**：
+  - 点击「游戏 / 菜单」列表头或排序按钮即可按首字母 `A↓Z` / `Z↑A` 智能排序（支持标点、自然数字、英文与汉语拼音混排）；导入未补齐尾部或头校验异常的 GB/GBC/GBA 改版 ROM 时不再一刀切拦截，支持在临时副本上一键修复头部并重算校验和（支持同批套用，绝不修改原文件）；修复 `1.0V / 1.2V / 1.2L` AG32 虚拟存档默认完整导出 `128 KiB` 及读写后 `!flash` Bank 0 复位。
+- **macOS 端「已损坏」与 Apple Silicon 启动随机闪退根治**：
+  - 按 Apple TN2206 规范将只读资源迁入 `Contents/Resources`、可写目录隔离至 `~/Library/Application Support/ChisFlashWaterClient`，补齐跨平台 `CodeResources` + Mach-O 三槽完整包封签与自动更新后去隔离重签，并关闭 `osx-*` 单文件压缩与 ReadyToRun（`DOTNET_ReadyToRun=0`），彻底消除 `.NET 9` 在 Apple Silicon 上的 `AccessViolationException` 崩溃。
+- **独立 `ChisFlash.Session` 引擎与九大 `IWorkspaceMode` 工作区行为积木**：
+  - 抽离无特定 Skia 版本绑定的 `ChisFlash.Session` 类库，退役 `SourceBridge` 并净清退 1.45 万余行旧死代码，将会话层跨模式分支收口为 9 块独立工作区行为积木，全仓离线检查扩充至 **2,065 项**（含 6,000 步混沌猴子压测）。
 
-桌面版通过 **1,919 项离线检查**（`ChisFlash.DesktopChecks`），并完成 GBA 1.0V、GBA 1.1V RTC、正版陀螺仪、SuperChis 128 MiB、1.0G `CHM1` 碎片管理及 GBC 32 MiB `MBCX · RTC`（含 4 MiB MBC30 全量烧录回读与原卡《宝可梦 黄》无损还原）实卡验证；Android Release 构建 0 警告 0 错误并沿用正式签名密钥（Android OTG 真机与树莓派仍待实测）。
-
-请按系统选择对应安装包。Windows 运行 `ChisFlash.Desktop.exe`，Linux 运行 `./ChisFlash.Desktop`，macOS 打开 `ChisFlash Water.app`（未签名/公证），Android 侧载安装 `.apk`（Android 8.0+ / API 26+，ARM64）。
+请按系统选择对应安装包。Windows 运行 `ChisFlash.Desktop.exe`，Linux 运行 `./ChisFlash.Desktop`，macOS 打开 `ChisFlash Water.app`（已完成完整包 Ad-hoc 封签；浏览器下载首次若遇未公证隔离提示，执行一次 `xattr -dr com.apple.quarantine "/Applications/ChisFlash Water.app"` 即可），Android 侧载安装 `.apk`（Android 8.0+ / API 26+，ARM64）。
 
 </details>
 
 <details>
 <summary>Previous versions / 历史版本</summary>
 
+- [v2.046-r52](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r52)
 - [v2.046-r51](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r51)
 
 - [v2.046-r50](https://github.com/ChisLightyear/ChisFlash-Tools-Exp/releases/tag/v2.046-r50)

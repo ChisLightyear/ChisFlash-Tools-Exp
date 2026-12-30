@@ -10,29 +10,17 @@ internal sealed partial class Form1
 {
     private WaterCartScanResult? GetEntireNorEraseScanSnapshot() => HasActiveScanResult() ? currentScanResult : null;
 
-    internal string DescribeWrite()
-    {
-        if (IsFlashGbxSession) return DescribeFlashGbxWrite();
-        if (IsSuperChisSession) return DescribeSuperChisWrite();
-        if (IsMtpSession)
-        {
-            var mtp = RequireMtpScan();
-            if (!changed) throw new InvalidOperationException(T("log", "workspace_no_changes", "No pending changes."));
-            int remove = mtp.Entries.Count - workspaceRows.Count(r => !r.IsPending);
-            return MtpCartridgeSession.Text("mtp_confirm", GameCount, remove, workspaceRows.Count(r => r.IsPending && Sidecar(r.PendingItem!) != null));
-        }
-        return BuildBurnConfirmationMessage(WritableScan());
-    }
+    internal string DescribeWrite() => ActiveWorkspace.DescribeWrite();
 
     private bool NeedsFullLayout() => HasMenu && GameCount > 0 && (IsGbaConversionDraft() ||
         !UsesWlTargetPlanningMode(Profile) && workspaceRows.Any(row => row.CartEntry?.WlRecord is { } record &&
             !record.PhysicalBuckets.SequenceEqual(Enumerable.Range(row.CartEntry.StartBucket, record.LogicalBucketCount))));
 
-    internal void Burn(CancellationToken token, bool? keepCurrentGbaGame = null)
+    internal void Burn(CancellationToken token, bool? keepCurrentGbaGame = null) =>
+        ActiveWorkspace.Burn(token, keepCurrentGbaGame);
+
+    private void BurnStandardRowListWorkspace(CancellationToken token, bool? keepCurrentGbaGame)
     {
-        if (IsFlashGbxSession) { BurnFlashGbx(token); return; }
-        if (IsSuperChisSession) { BurnSuperChis(token); return; }
-        if (IsMtpSession) { BurnMtp(token); return; }
         var scan = WritableScan();
         var kind = GetRequiredSelectedProgrammerKind();
         string name = RequirePort();
@@ -61,41 +49,9 @@ internal sealed partial class Form1
             LoadInstalled(scan);
             return;
         }
-        if (IsMix)
-        {
-            if (currentScanResult?.IsVfhram == true)
-                throw new InvalidOperationException(ShellText("VFHRAM 保留系统区，不允许使用 MIX 模式写入。",
-                    "VFHRAM reserves a system area and cannot be written using MIX mode."));
-            var expected = RequireMix();
-            using var io = new FcIo(this, name, token);
-            io.EnsureNorPresent();
-            mixSnapshot = FcCardEngine.Write(io, expected, mixGames, !expected.IsFc, token, MixProgress);
-            mixGames.Clear();
-            mixGames.AddRange(mixSnapshot.Games.Select(game => game.Copy()));
-            changed = false;
-            return;
-        }
         if (HasTitleOnlyChange())
         {
             WriteTitles(scan, kind, token);
-            changed = false;
-            return;
-        }
-        if (IsFixed || IsRtc)
-        {
-            if (currentScanResult?.IsVfhram == true)
-                throw new InvalidOperationException(ShellText("VFHRAM 保留系统区，不允许使用固定槽或完整镜像模式写入。",
-                    "VFHRAM reserves a system area and cannot be written using fixed-slot or full-image modes."));
-            byte[] image = IsFixed ? ActiveMbc5Layout.BuildImage() : BuildGbcImage();
-            WriteGbcImageOnDevice(name, scan, image, token, isRtcSingleGame: IsRtc, sourceRomBytes: IsRtc ? gbcImageData?.Length : null);
-            if (IsFixed)
-            {
-                scan.Mbc5FixedSlotRomImage = image;
-                mbc5ScannedSaveLayout = ActiveMbc5AppliedLayout = ActiveMbc5Layout.Snapshot();
-                if (ActiveMbc5Layout.GetContent(0) is { Data.Length: >= 0x4020 } menu && !Mbc5MaxMenuIdentity.IsKnownExtendedMenu(menu.Data.Span))
-                    Services.AppConfigService.RememberFixedSlotMenu(Mbc5MaxMenuIdentity.GetStandardMenuIdentity(menu.Data.Span));
-            }
-            else CompleteRtcBurnPostState();
             changed = false;
             return;
         }

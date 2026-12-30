@@ -4,11 +4,16 @@
 <dict>
   <key>CFBundleIdentifier</key><string>org.chisflash.water.desktop</string>
   <key>CFBundleName</key><string>ChisFlash Water</string>
+  <key>CFBundleDisplayName</key><string>ChisFlash Water</string>
   <key>CFBundleIconFile</key><string>ChisFlash-Cartridge.icns</string>
   <key>CFBundleExecutable</key><string>ChisFlash.Desktop</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>@ClientRevision@</string>
   <key>CFBundleShortVersionString</key><string>@VersionPrefix@</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>LSEnvironment</key>
+  <dict>
+    <key>DOTNET_ReadyToRun</key><string>0</string>
+  </dict>
 </dict>
 </plist>

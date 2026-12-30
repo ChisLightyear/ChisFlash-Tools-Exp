@@ -505,7 +505,8 @@ public static class WaterLegacyMenuRepairBuilder
     {
         if (GbaMenuSync.TryGetSyncedMenuPath(GbaMenuSync.LkAsset) is string synced)
             yield return synced;
-        yield return Path.Combine(AppContext.BaseDirectory, "Assets", "lk_multimenu.gba");
+        foreach (string p in Services.AppAssetPaths.EnumerateBundledCandidates("Assets", "lk_multimenu.gba"))
+            yield return p;
         yield return Path.Combine(AppContext.BaseDirectory, "lk_multimenu.gba");
         yield return Path.Combine(AppContext.BaseDirectory, "lk_multimenu_for_chisflash_01_02G.gba");
 

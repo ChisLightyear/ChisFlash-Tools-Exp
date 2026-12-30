@@ -186,7 +186,7 @@ internal static class GbaMenuSync
 
     internal static string? GetBundledTag()
     {
-        string path = Path.Combine(AppContext.BaseDirectory, "Assets", "menu-version.txt");
+        string path = AppAssetPaths.ResolveBundledPath("Assets", "menu-version.txt");
         return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
     }
 
@@ -404,7 +404,7 @@ internal static class GbaMenuSync
         if (desired.Count == 0) return null;
 
         string root = cacheRoot ?? CacheRoot;
-        string bundledDir = bundledAssetsDirOverride ?? Path.Combine(AppContext.BaseDirectory, "Assets");
+        string bundledDir = bundledAssetsDirOverride ?? AppAssetPaths.ResolveBundledPath("Assets");
         var bundledVersion = ParseVersion(bundledTagOverride ?? GetBundledTag());
         var catalog = LoadCatalog(root);
 
@@ -454,7 +454,7 @@ internal static class GbaMenuSync
             throw new InvalidOperationException(LocalizedText.T("ui", "sync_gba_menu_empty", "No published release contains valid GBA menu files."));
 
         string root = cacheRoot ?? CacheRoot;
-        string bundledDir = Path.Combine(AppContext.BaseDirectory, "Assets");
+        string bundledDir = AppAssetPaths.ResolveBundledPath("Assets");
         var catalog = LoadCatalog(root);
         var toDownload = assets.Select(asset =>
         {
@@ -537,7 +537,7 @@ internal static class GbaMenuSync
         string? bundledAssetsDirOverride = null)
     {
         string root = cacheRoot ?? CacheRoot;
-        string bundledDir = bundledAssetsDirOverride ?? Path.Combine(AppContext.BaseDirectory, "Assets");
+        string bundledDir = bundledAssetsDirOverride ?? AppAssetPaths.ResolveBundledPath("Assets");
         string? bundledTag = GetBundledTag();
         var merged = new Dictionary<string, GbaMenuCatalogEntry>(StringComparer.OrdinalIgnoreCase);
 

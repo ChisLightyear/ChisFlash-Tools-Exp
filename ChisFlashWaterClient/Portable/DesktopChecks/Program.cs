@@ -667,6 +667,7 @@ CheckCapacityOverflowDetection(window, args);
     FlashGbxChecks.Run(Check, window, temp.FullName);
     LocalizationChecks.Run(Check, temp.FullName);
     ChaosFuzzChecks.Run(Check, window, temp.FullName);
+    WorkspaceModesAndMacBundleChecks.Run(Check, temp.FullName);
 
     Console.WriteLine($"PASS · {checks} 项桌面离线检查 · {Environment.OSVersion.Platform}");
 }

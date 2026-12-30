@@ -7,7 +7,7 @@ public static class SaveTypeRuleConfigService
     private static DateTime cachedLastWriteTimeUtc = DateTime.MinValue;
 
     public static string ConfigPath =>
-        Path.Combine(AppContext.BaseDirectory, "save_types.ini");
+        AppAssetPaths.ResolveBundledPath("save_types.ini");
 
     public static IReadOnlyList<SaveTypePatternRule> LoadRules()
     {

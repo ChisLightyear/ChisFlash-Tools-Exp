@@ -1072,7 +1072,8 @@ public static class WaterMagicUpgradeBuilder
     {
         if (GbaMenuSync.TryGetSyncedMenuPath(GbaMenuSync.WlAsset) is string synced)
             yield return synced;
-        yield return Path.Combine(AppContext.BaseDirectory, "Assets", "wl_magic_menu.gba");
+        foreach (string p in Services.AppAssetPaths.EnumerateBundledCandidates("Assets", "wl_magic_menu.gba"))
+            yield return p;
         yield return Path.Combine(AppContext.BaseDirectory, "wl_magic_menu.gba");
         yield return Path.Combine(AppContext.BaseDirectory, "lk_multimenu_wl.gba");
 

@@ -10,30 +10,24 @@ internal sealed partial class Form1
 {
     internal sealed record PreviewMenuChoice(string Label, string Key, bool IsCustom, int GbaMenuIndex = -1, int GbcLanguageIndex = -1);
 
-    internal (IReadOnlyList<PreviewMenuChoice> Items, int SelectedIndex) BuildPreviewMenuChoices()
+    internal (IReadOnlyList<PreviewMenuChoice> Items, int SelectedIndex) BuildPreviewMenuChoices() =>
+        ActiveWorkspace.BuildPreviewMenuChoices();
+
+    private (IReadOnlyList<PreviewMenuChoice> Items, int SelectedIndex) BuildGbcLanguagePreviewMenuChoices()
     {
         string currentName = MenuName ?? string.Empty;
-        if (IsFixed)
-        {
-            string label = string.IsNullOrWhiteSpace(currentName) ? "MBC5 Menu" : currentName;
-            return (
-            [
-                new PreviewMenuChoice(label, "fixed_current", IsCustom: false),
-                new PreviewMenuChoice(T("client", "desk_custom_menu", "Custom menu…"), "custom", IsCustom: true),
-            ], 0);
-        }
+        int idx = currentName.Contains("中文", StringComparison.OrdinalIgnoreCase) ||
+                  currentName.Contains("zh", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+        return (
+        [
+            new PreviewMenuChoice("English", "gbc_en", IsCustom: false, GbcLanguageIndex: 0),
+            new PreviewMenuChoice("中文", "gbc_zh", IsCustom: false, GbcLanguageIndex: 1),
+        ], idx);
+    }
 
-        if (IsGb)
-        {
-            int idx = currentName.Contains("中文", StringComparison.OrdinalIgnoreCase) ||
-                      currentName.Contains("zh", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
-            return (
-            [
-                new PreviewMenuChoice("English", "gbc_en", IsCustom: false, GbcLanguageIndex: 0),
-                new PreviewMenuChoice("中文", "gbc_zh", IsCustom: false, GbcLanguageIndex: 1),
-            ], idx);
-        }
-
+    private (IReadOnlyList<PreviewMenuChoice> Items, int SelectedIndex) BuildGbaCatalogPreviewMenuChoices()
+    {
+        string currentName = MenuName ?? string.Empty;
         var gbaMenus = AvailableGbaMenus();
         var list = new List<PreviewMenuChoice>(gbaMenus.Count + 1);
         int matched = -1;
@@ -53,26 +47,8 @@ internal sealed partial class Form1
         return (list, matched);
     }
 
-    internal bool CanLaunchEmulatorPreview(int selectedIndex, bool preferSelectedGame = false)
-    {
-        if (IsMix || IsVfhramWorkspace())
-            return false;
-        if (IsSuperChisSession)
-            return preferSelectedGame && selectedIndex >= 0 && selectedIndex < workspaceRows.Count &&
-                   workspaceRows[selectedIndex].PendingItem is not null;
-        if (preferSelectedGame && selectedIndex >= 0 && selectedIndex < workspaceRows.Count)
-        {
-            if (IsFixed) return ActiveMbc5Layout.GetContent(selectedIndex + 1) is not null;
-            return workspaceRows[selectedIndex].PendingItem is not null;
-        }
-        if (IsFixed)
-            return ActiveMbc5Layout.GetContent(0) is not null || (selectedIndex >= 0 && ActiveMbc5Layout.GetContent(selectedIndex + 1) is not null);
-        if (IsRtc)
-            return gbcImageData is not null || (workspaceRows.Count > 0 && workspaceRows[0].PendingItem is not null);
-        if (HasMenu)
-            return true;
-        return workspaceRows.Count > 0 && workspaceRows[0].PendingItem is not null;
-    }
+    internal bool CanLaunchEmulatorPreview(int selectedIndex, bool preferSelectedGame = false) =>
+        !IsVfhramWorkspace() && ActiveWorkspace.CanLaunchEmulatorPreview(selectedIndex, preferSelectedGame);
 
     /// <summary>
     /// 纯离线构建虚拟预览 ROM 镜像（零设备访问、零串口操作、不改写原始 ROM）。
@@ -81,31 +57,17 @@ internal sealed partial class Form1
     internal PreviewCartridgeImage BuildPreviewCartridgeImage(
         int selectedIndex,
         bool preferSelectedGame = false,
-        CancellationToken token = default)
+        CancellationToken token = default) =>
+        ActiveWorkspace.BuildPreviewCartridgeImage(selectedIndex, preferSelectedGame, token);
+
+    private PreviewCartridgeImage BuildStandardRowListPreviewImage(
+        int selectedIndex,
+        bool preferSelectedGame,
+        CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-
-        if (IsMix)
-            throw new NotSupportedException(ShellText("MIX 模式暂不支持模拟器预览。", "Emulator preview is not supported in MIX mode yet."));
         if (IsVfhramWorkspace())
             throw new NotSupportedException(ShellText("VFHRAM 模式暂不支持模拟器预览。", "Emulator preview is not supported in VFHRAM mode yet."));
-        if (IsSuperChisSession && (!preferSelectedGame || selectedIndex < 0 || selectedIndex >= workspaceRows.Count ||
-                                   workspaceRows[selectedIndex].PendingItem is null))
-            throw new NotSupportedException(ShellText(
-                "SuperChis 暂不支持合卡菜单预览；请选择待写入的本地 GBA ROM 进行单游戏预览。",
-                "SuperChis does not support multicart menu preview; select a pending local GBA ROM to preview it."));
-
-        if (IsFixed)
-            return BuildFixedSlotPreviewImage(selectedIndex, preferSelectedGame);
-
-        if (IsRtc)
-        {
-            byte[] rom = gbcImageData ?? (workspaceRows.Count > 0 && workspaceRows[0].PendingItem is { } rtcPending
-                ? PrepareOfflineSingleGameRom(rtcPending, token)
-                : throw new InvalidOperationException(ShellText("当前没有可离线预览的 ROM。", "No local ROM is available for offline preview.")));
-            string title = workspaceRows.Count > 0 ? GetWorkspaceRowDisplayTitle(workspaceRows[0]) : "GBC";
-            return new PreviewCartridgeImage(PreviewPlatform.Gbc, title, rom, "preview.gbc", false);
-        }
 
         if (preferSelectedGame || !HasMenu)
         {

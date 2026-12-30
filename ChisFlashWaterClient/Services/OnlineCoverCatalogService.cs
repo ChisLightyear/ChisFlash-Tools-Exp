@@ -205,6 +205,8 @@ public static class OnlineCoverCatalogService
 
     public static string GetDefaultCoversDirectory()
     {
+        if (AppAssetPaths.IsMacAppBundle)
+            return AppAssetPaths.GetMutableSubdirectory("covers");
 #if CLIENT_SINGLE_EXE
         string baseDirectory = Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory;
 #else

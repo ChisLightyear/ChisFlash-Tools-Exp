@@ -31,7 +31,7 @@ namespace ChisFlashWaterClient.AndroidApp;
     Resource = "@xml/device_filter")]
 public sealed class MainActivity : AvaloniaMainActivity<App>
 {
-    public const string BundledAssetsVersion = "2.046-r52";
+    public const string BundledAssetsVersion = "2.046-r53";
 
     public const int RequestRomTreeCode = 4001;
     public const int RequestSaveTreeCode = 4002;
@@ -308,7 +308,7 @@ public sealed class MainActivity : AvaloniaMainActivity<App>
             if (!string.IsNullOrWhiteSpace(info?.VersionName)) return info.VersionName;
         }
         catch { }
-        return "2.046 r52";
+        return "2.046 r53";
     }
 
     public bool HasPersistedTreePermission(Android.Net.Uri uri)

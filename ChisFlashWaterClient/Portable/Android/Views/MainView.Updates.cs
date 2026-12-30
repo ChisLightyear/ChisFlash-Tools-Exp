@@ -18,7 +18,7 @@ public sealed partial class MainView
 
     private Task ShowReleaseNotesOnFirstLaunchAsync()
     {
-        string version = App.Activity?.GetDisplayVersion() ?? "2.046 r52";
+        string version = App.Activity?.GetDisplayVersion() ?? "2.046 r53";
         if (AppConfigService.HasSeenReleaseNotes(version)) return Task.CompletedTask;
         string key = "release_notes_" + version.Replace(" Beta", "", StringComparison.OrdinalIgnoreCase).Trim().Replace(' ', '_');
         string notes = LocalizedText.T("updates", key, string.Empty);
@@ -94,7 +94,7 @@ public sealed partial class MainView
             if (showUpToDate)
                 AddLog(TM("upd_checking", "Checking for updates…"));
 
-            string displayVer = App.Activity?.GetDisplayVersion() ?? "2.046 r52";
+            string displayVer = App.Activity?.GetDisplayVersion() ?? "2.046 r53";
             Version? currentVersion = ClientReleaseUpdate.ParseVersion(displayVer);
             if (currentVersion is null)
             {

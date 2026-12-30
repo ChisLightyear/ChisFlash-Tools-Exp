@@ -1,4 +1,28 @@
-﻿2.046 r52 - 2026-12-29
+﻿2.046 r53 - 2026-12-30
+
+- Added FlashGBX custom config library mode (`FlashGbxConfigCatalog`, `FlashGbxFlasherEngine`, `FlashGbxProgrammerBlocks`) across desktop and Android: supports online library sync, `.txt` profile import, Flash ID & CFI auto-matching, AGB/DMG Flash programming, and non-destructive save auto-detection across Carbonate (native LK + Chis fallback), chisburner, WaterLink, GB-Link, GBxCart RW, GBFlash, Joey Jr, Game Bub, and Bacon programmers. Bundled WCH CH347 USB SPI drivers (`Drivers/CH347`) with one-click administrator installation (`Ch347DriverService`) on Windows `win-x64`.
+- Improved multicart workflow & ROM compatibility:
+  - Added one-click A–Z / Z–A game title sorting (`GameTitleNaturalComparer`: punctuation → natural numbers → English → Chinese Hanyu Pinyin with GB2312 fallback) via clickable `Game / Menu` column header, toolbar button, menus, Android queue bar, and offline Builder.
+  - Replaced hard-blocking GB/GBC and GBA header/size import errors (such as unpadded translation hacks with oversized `0x148` codes) with non-blocking health inspection + interactive staged repair (`RepairHeaderAndChecksums` / `RepairGbaHeader`) with a batch-apply checkbox, never modifying the user's original ROM files.
+  - Fixed `1.0V / 1.2V / 1.2L` AG32 virtual-save default export size to full `128 KiB` with post-transfer `!flash` Bank 0 reset, and aligned DMG SRAM transfers to 4,096 B chunks.
+- Fixed macOS `.app` bundle launch failures (`amfid -423`) and `.NET 9` Apple Silicon random startup `AccessViolationException` crashes (`dotnet/runtime #123324`):
+  - Reorganized `ChisFlash Water.app` to strict Apple TN2206 layout (`Contents/MacOS` holds only `ChisFlash.Desktop`; read-only assets live in `Contents/Resources` via `AppAssetPaths`; user-writable `covers`, `Assets/Fonts`, and `Cores` are isolated under `~/Library/Application Support/ChisFlashWaterClient`).
+  - Added cross-platform `MacBundleAdHocSigner` sealing `Contents/_CodeSignature/CodeResources` (SHA-1 + SHA-256) and Mach-O `LC_CODE_SIGNATURE` special slots `-1..-3` while preserving `.NET` JIT `execSegFlags`, plus automatic `com.apple.quarantine` removal and `codesign` re-sealing during in-app updates (`DesktopUpdateInstaller`).
+  - Disabled single-file compression and ReadyToRun on `osx-*` (`-p:EnableCompressionInSingleFile=false -p:PublishReadyToRun=false` and `Info.plist` `DOTNET_ReadyToRun=0`).
+- Completed Route A & Route B engine modularization: extracted standalone `ChisFlash.Session` (`net9.0`) decoupled from host SkiaSharp ABI (`2.88` vs `3.119`) via `ISessionGraphicsBackend`, retired `ChisFlash.SourceBridge` and removed 14,500+ lines of dead legacy WinForms code, refactored workspace waterfalls into 9 polymorphic `IWorkspaceMode` behavior blocks, and expanded `ChisFlash.DesktopChecks` to 2,065 checks (including an 8-suite, 6,000-step Chaos & Monkey Fuzzing harness).
+
+- 新增 FlashGBX 自定义配置库模式（`FlashGbxConfigCatalog`、`FlashGbxFlasherEngine`、`FlashGbxProgrammerBlocks`，桌面端与 Android 同步支持）：支持在线同步官方库、导入 `.txt` 配置、Flash ID 与 CFI 自动探测匹配、AGB/DMG 扇区与整片擦写及无损存档自动探测，覆盖碳酸钙（原生 LK + 旧协议回退）、chisburner、水线、GB-Link、GBxCart RW、GBFlash、Joey Jr、Game Bub 与双版 Bacon 烧录器；Windows `win-x64` 随包附带 WCH CH347 USB SPI 驱动（`Drivers/CH347`）与一键提权安装入口。
+- 优化合卡整理体验与改版 ROM 兼容性：
+  - 新增合卡列表按名称首字母一键 `A↓Z` / `Z↑A` 排序（`GameTitleNaturalComparer`：标点 → 自然数字 → 英文 → 汉语拼音及 GB2312 兜底），支持点击「游戏 / 菜单」列表头、工具栏按钮、菜单及 Android 队列栏快速切换。
+  - 将 GB/GBC 与 GBA 导入时的头部/容量硬拦截升级为非阻断健康体检弹窗（兼容《塞尔达传说 大地/时空之章》汉化版等未补齐尾部的 ROM），支持在临时工作区副本上一键修复头部并重算校验和（含同批一键套用勾选框，绝不修改用户原文件）。
+  - 修复 `1.0V / 1.2V / 1.2L`（AG32 虚拟存档）默认导出存档大小为完整 `128 KiB` 并在读写后复位 `!flash` Bank 0；DMG SRAM 传输对齐至 4,096 B 分块。
+- 根治 macOS `.app` 报「已损坏」（`amfid -423`）与 `.NET 9` Apple Silicon 启动随机 `AccessViolationException` 闪退（`dotnet/runtime #123324`）：
+  - 按 Apple TN2206 规范重组 `.app` 目录结构：`Contents/MacOS` 仅保留主程序 `ChisFlash.Desktop`，只读资源迁入 `Contents/Resources`（经 `AppAssetPaths` 读取），可写目录隔离至 `~/Library/Application Support/ChisFlashWaterClient`。
+  - 新增跨平台 `MacBundleAdHocSigner` 生成完整 `Contents/_CodeSignature/CodeResources` 并写入 Mach-O `LC_CODE_SIGNATURE` 三槽哈希（保留 `.NET` JIT `execSegFlags`），应用内自动更新落盘后自动去隔离并执行 `codesign` 重签。
+  - `osx-*` 发布关闭单文件压缩与 ReadyToRun（`-p:EnableCompressionInSingleFile=false -p:PublishReadyToRun=false` 及 `Info.plist` `DOTNET_ReadyToRun=0`）。
+- 完成路线 A + 路线 B 积木化重构：抽离独立 `ChisFlash.Session` 类库并通过 `ISessionGraphicsBackend` 解耦桌面/安卓 SkiaSharp 版本差异，退役 `ChisFlash.SourceBridge` 并净清退 1.45 万余行旧 WinForms 死代码；将会话层跨模式瀑布分支拆分为九大 `IWorkspaceMode` 行为积木，桌面离线检查扩充至 2,065 项（含 8 组 6,000 步混沌猴子压测）。
+
+2.046 r52 - 2026-12-29
 
 - Added a 3-layer modular NOR write engine (`NorWritePlan`, `INorFlashBackend`, `NorFlashWriteEngine`) and dual Bacon CH347 SPI programmer support (ChisBread mainline and Beggar Bacon) on both desktop (`CH347DLLA64.DLL` on `win-x64`) and Android USB OTG (`AndroidUsbCh347Manager`).
 - Added modular, on-demand libretro emulator core preview (`Portable/Preview`, `EmulatorPreviewDialog`, and Android `MainView.Preview`) with audio playback, pause/resume static-live switching without restarting the core, live menu switching, cover updates, and Set as Cover from the current frame. Emulator cores are not bundled and are downloaded only on request (falling back to Skia static preview when missing).

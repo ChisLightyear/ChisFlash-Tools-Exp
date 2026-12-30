@@ -6,7 +6,10 @@ namespace GbaMultiMenuBuilder.Services
     internal static partial class GbcFontService
     {
         internal static string? SelectedFont { get; set; }
-        private static string ExternalFontBaseDirectory => AppContext.BaseDirectory;
+        private static string ExternalFontBaseDirectory =>
+            ChisFlashWaterClient.Services.AppAssetPaths.IsMacAppBundle
+                ? ChisFlashWaterClient.Services.AppAssetPaths.UserMutableDataDirectory
+                : AppContext.BaseDirectory;
         public static string GetBuiltInFontsDirectory() => Path.Combine(ExternalFontBaseDirectory, "Assets", "Fonts");
 
         private static IEnumerable<string> EnumerateBuiltInFontDirectories()
@@ -15,6 +18,11 @@ namespace GbaMultiMenuBuilder.Services
                 yield return directory;
             yield return GetBuiltInFontsDirectory();
             yield return Path.Combine(ExternalFontBaseDirectory, "fonts");
+            if (ChisFlashWaterClient.Services.AppAssetPaths.IsMacAppBundle)
+            {
+                yield return ChisFlashWaterClient.Services.AppAssetPaths.ResolveBundledPath("Assets", "Fonts");
+                yield return Path.Combine(AppContext.BaseDirectory, "Assets", "Fonts");
+            }
         }
 
         public static GbcFontGlyphCacheResult BuildGlyphCacheDetailed(IEnumerable<int> codepoints, string fontPath)

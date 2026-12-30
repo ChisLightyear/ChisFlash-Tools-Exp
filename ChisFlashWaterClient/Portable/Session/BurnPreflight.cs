@@ -64,25 +64,12 @@ internal sealed partial class Form1
         }
     }
 
-    internal bool TryValidateWorkspaceCapacityForBurn(bool keepCurrentGbaGame, out string errorMessage)
+    internal bool TryValidateWorkspaceCapacityForBurn(bool keepCurrentGbaGame, out string errorMessage) =>
+        ActiveWorkspace.TryValidateCapacityForBurn(keepCurrentGbaGame, out errorMessage);
+
+    private bool TryValidatePendingReplacementFits(out string errorMessage)
     {
         errorMessage = string.Empty;
-        if (IsMtpSession)
-        {
-            var summary = GetCapacitySummary();
-            if (summary.IsOverCapacity)
-            {
-                errorMessage = T("client", "multicart_exceeds_nor", "The multicart list exceeds the detected NOR capacity.");
-                return false;
-            }
-            return true;
-        }
-        if (IsSuperChisSession)
-            return TryValidateSuperChisWorkspaceForBurn(out errorMessage);
-
-        var scan = currentScanResult;
-        if (scan is null) return true;
-
         var snapshot = CreateWorkspaceSnapshot();
         try
         {
@@ -91,68 +78,29 @@ internal sealed partial class Form1
                 if (row.PendingItem is { ReplacementCapacityBytes: > 0 } item)
                     EnsureReplacementRomFits(item, GetEstimatedPreparedRomLengthBytes(item, item.FileSizeBytes, Profile));
             }
+            return true;
         }
         catch (InvalidOperationException ex)
         {
             errorMessage = ex.Message;
             return false;
         }
+    }
 
+    private bool TryValidateStandardRowListCapacityForBurn(bool keepCurrentGbaGame, out string errorMessage)
+    {
+        errorMessage = string.Empty;
+        var scan = currentScanResult;
+        if (scan is null) return true;
+        if (!TryValidatePendingReplacementFits(out errorMessage))
+            return false;
+
+        var snapshot = CreateWorkspaceSnapshot();
         // P1-06: 与 Programming.Burn 使用同一有效规划几何，避免 CFI 空白绕过容量检查。
         var effectiveScan = (scan.Geometry.IsCfiWindowBlank || scan.Geometry.DeviceSizeBytes <= 0 || scan.Geometry.SectorSizeBytes <= 0)
             ? PlanningScan(scan)
             : scan;
         int effectiveCapacity = effectiveScan.Geometry.DeviceSizeBytes;
-
-        if (IsFixed)
-        {
-            int targetImageBytes = ActiveMbc5Layout.ImageCapacityBytes;
-            if (effectiveCapacity > 0 && targetImageBytes > effectiveCapacity)
-            {
-                errorMessage = T("error", "gbc_image_too_large", "The ROM exceeds the detected NOR capacity.");
-                return false;
-            }
-            return true;
-        }
-
-        if (IsRtc)
-        {
-            if (gbcImageData is null)
-            {
-                errorMessage = ShellText("请先导入要烧录的 GB/GBC 游戏 ROM。", "Import a GB/GBC ROM before burning.");
-                return false;
-            }
-            if (gbcImageData.Length > GbcRtcRomValidator.MaximumGameBytes ||
-                (effectiveCapacity > 0 && gbcImageData.Length > effectiveCapacity))
-            {
-                errorMessage = T("error", "gbc_image_too_large", "The ROM exceeds the detected NOR capacity.");
-                return false;
-            }
-            return true;
-        }
-
-        if (IsMix)
-        {
-            var invalidChecked = mixGames.Where(g => g.Enabled && !g.Info.CanPack).ToArray();
-            if (invalidChecked.Length > 0)
-            {
-                errorMessage = ShellText(
-                    $"有 {invalidChecked.Length} 个已勾选游戏格式/配置无效，请取消勾选或移除后再烧录。",
-                    $"{invalidChecked.Length} checked game(s) have invalid format or configuration. Uncheck or remove them before burning.");
-                return false;
-            }
-            try
-            {
-                int mixCap = effectiveCapacity > 0 ? Math.Min(effectiveCapacity, FcMbcxCodec.CapacityBytes) : FcMbcxCodec.CapacityBytes;
-                _ = FcMbcxCodec.Plan(mixGames, mixCap, preserveLocations: mixSnapshot?.IsFc == true);
-                return true;
-            }
-            catch (Exception ex) when (ex is InvalidDataException or InvalidOperationException)
-            {
-                errorMessage = ex.Message;
-                return false;
-            }
-        }
 
         if (scan.IsVfhram) return true;
 
@@ -329,14 +277,34 @@ internal sealed partial class Form1
 
     internal string BuildBurnConfirmationMessage(WaterCartScanResult scan, bool keepCurrentGbaGame = true)
     {
+        if (IsFlashGbxSession)
+            return ActiveWorkspace.BuildBurnConfirmation(scan, string.Empty, keepCurrentGbaGame);
         string detail = $"{PortName} · {ProfileName(Profile)}\n{scan.ChipName}  {scan.RawNorIdHex}\n";
         if (Profile == BurnProfileMode.GbcUnselected)
             throw new InvalidOperationException(ProfileName(Profile));
         if (!changed)
             throw new InvalidOperationException(T("log", "workspace_no_changes", "No pending changes."));
-        if (IsSuperChisSession)
-            return DescribeSuperChisWrite();
+        return ActiveWorkspace.BuildBurnConfirmation(scan, detail, keepCurrentGbaGame);
+    }
 
+    private string BuildTitleOnlyBurnConfirmation(WaterCartScanResult scan, string detail)
+    {
+        if (HasInstalledMenuTitleOnlyChange())
+        {
+            string menuTitle = (IsGb ? GetGbcFreeMenuTitleDraft(scan) : GetInstalledGbaMenuTitleDraft(scan))!;
+            detail += ShellText($"将把卡内菜单 ROM 头改名为 {menuTitle}，并擦写头部所在扇区。",
+                $"Rename the on-cartridge menu ROM header to {menuTitle} and rewrite its flash sector.");
+        }
+        else
+        {
+            detail += ShellText("将仅擦写标题所在扇区。", "Rewrite only the sectors containing edited ROM titles.");
+        }
+        return NormalizeDialogText(detail + ShellText($"\n工作区共 {GameCount} 个游戏。继续将把变更写入卡带。",
+            $"\n{GameCount} games in the workspace. Apply changes to this cartridge?"));
+    }
+
+    private string BuildStandardRowListBurnConfirmation(WaterCartScanResult scan, string detail, bool keepCurrentGbaGame)
+    {
         var snapshot = CreateWorkspaceSnapshot();
         var pendingRows = snapshot.Where(r => r.PendingItem is not null).Select(r => r.PendingItem!).ToArray();
         bool eraseGbcMenu = ShouldEraseGbcFreeMenu(snapshot);
@@ -350,77 +318,12 @@ internal sealed partial class Form1
             BuildChdrDirectoryDraft(scan);
             detail += LocalizedText.T("client", "chdr_confirm",
                 "Commit the CHDR directory changes. Removed entries will disappear from the menu. ROM data and save slots are retained.");
-            return detail + ShellText($"\n工作区共 {GameCount} 个游戏。继续将把变更写入卡带。", $"\n{GameCount} games in the workspace. Apply changes to this cartridge?");
+            return NormalizeDialogText(detail + ShellText($"\n工作区共 {GameCount} 个游戏。继续将把变更写入卡带。",
+                $"\n{GameCount} games in the workspace. Apply changes to this cartridge?"));
         }
         if (HasTitleOnlyChange())
-        {
-            if (HasInstalledMenuTitleOnlyChange())
-            {
-                string menuTitle = (IsGb ? GetGbcFreeMenuTitleDraft(scan) : GetInstalledGbaMenuTitleDraft(scan))!;
-                detail += ShellText($"将把卡内菜单 ROM 头改名为 {menuTitle}，并擦写头部所在扇区。",
-                    $"Rename the on-cartridge menu ROM header to {menuTitle} and rewrite its flash sector.");
-            }
-            else if (IsFixed)
-            {
-                detail += ShellText("将仅重写标题所在扇区，不进行整片 NOR 擦除。",
-                    "Only the title sector(s) will be rewritten; the full NOR will not be erased.");
-                detail += "\n\n" + BuildMbc5FirmwareMatchNotice();
-            }
-            else
-            {
-                detail += ShellText("将仅擦写标题所在扇区。", "Rewrite only the sectors containing edited ROM titles.");
-            }
-            return detail + ShellText($"\n工作区共 {GameCount} 个游戏。继续将把变更写入卡带。", $"\n{GameCount} games in the workspace. Apply changes to this cartridge?");
-        }
-        if (IsMix)
-        {
-            if (currentScanResult?.IsVfhram == true)
-                throw new InvalidOperationException(ShellText("VFHRAM 保留系统区，不允许使用 MIX 模式写入。",
-                    "VFHRAM reserves a system area and cannot be written using MIX mode."));
-            var mix = RequireMix();
-            if (!mix.IsFc)
-                detail += (mix.Warning ?? "") + ShellText("\n将重建 MIX v2 目录并覆盖原卡内容。", "\nConvert to MIX v2 and replace the current contents.");
-            var newMix = mixGames.Where(g => g.Enabled && g.OriginalOffset < 0).ToArray();
-            int uncheckedCount = mixGames.Count(g => !g.Enabled);
-            if (newMix.Length > 0)
-                detail += "\n" + ShellText($"待写入游戏（{newMix.Length} 个）：", $"Pending games ({newMix.Length}):") + "\n" +
-                          string.Join("\n", newMix.Select(g => $"- [{g.Platform}] {g.Name} ({FormatMiBSize(g.RomBytes)})"));
-            if (uncheckedCount > 0)
-                detail += "\n" + ShellText($"未勾选游戏（{uncheckedCount} 个）不会写入卡带。",
-                    $"{uncheckedCount} unchecked game(s) will not be written.");
-            int checkedTotal = mixGames.Count(g => g.Enabled);
-            return detail + ShellText($"\n将写入 {checkedTotal} 个已勾选游戏。继续将把变更写入卡带。",
-                $"\n{checkedTotal} checked game(s) will be written. Apply changes to this cartridge?");
-        }
-        if (IsFixed || IsRtc)
-        {
-            if (currentScanResult?.IsVfhram == true)
-                throw new InvalidOperationException(ShellText("VFHRAM 保留系统区，不允许使用固定槽或完整镜像模式写入。",
-                    "VFHRAM reserves a system area and cannot be written using fixed-slot or full-image modes."));
-            detail += IsRtc
-                ? ShellText("将仅擦写源 ROM 覆盖的 NOR 区域（标准 MBC3 ≤2 MiB / MBC30 ≤4 MiB），独立 SRAM 保留。",
-                    "Erase and write only the NOR region covered by the source ROM (MBC3 ≤2 MiB / MBC30 ≤4 MiB). Separate SRAM is preserved.")
-                : ShellText("将完整擦写 NOR，覆盖卡内所有游戏。独立 SRAM 保留。", "Erase the entire NOR and replace all games. Separate SRAM is preserved.");
-            if (IsFixed)
-            {
-                detail += "\n\n" + BuildMbc5FirmwareMatchNotice();
-                var slotLines = Enumerable.Range(1, ActiveMbc5Layout.NumberOfSlots - 1)
-                    .Select(slot => (Slot: slot, Content: ActiveMbc5Layout.GetContent(slot)))
-                    .Where(x => x.Content is not null)
-                    .Select(x => $"- Slot {x.Slot:00}: {x.Content!.Title} ({FormatMiBSize(x.Content.Data.Length)})")
-                    .ToArray();
-                if (slotLines.Length > 0)
-                    detail += "\n" + string.Join("\n", slotLines);
-            }
-            if (IsRtc)
-            {
-                if (gbcImageData is not null)
-                    detail += "\n" + ShellText($"目标镜像大小：{FormatMiBSize(SelectedGbcImageCapacity())}（源 ROM：{FormatMiBSize(gbcImageData.Length)}）",
-                        $"Target image: {FormatMiBSize(SelectedGbcImageCapacity())} (source ROM: {FormatMiBSize(gbcImageData.Length)})");
-                detail += "\n" + RtcHeaderNotice(InspectRtcGame(gbcImageData));
-            }
-            return detail + ShellText($"\n工作区共 {GameCount} 个游戏。继续将把变更写入卡带。", $"\n{GameCount} games in the workspace. Apply changes to this cartridge?");
-        }
+            return BuildTitleOnlyBurnConfirmation(scan, detail);
+
         if (scan.IsVfhram)
         {
             detail += ShellText("将当前游戏列表写入 VFHRAM？本次只写映射分区中的新游戏和 A/B 目录，保留现有菜单、救援和存档。",
@@ -564,15 +467,11 @@ internal sealed partial class Form1
         return string.Join("\n", lines);
     }
 
-    internal BurnPreflightPlan PrepareBurnPreflight(bool? keepCurrentGbaGame = null)
-    {
-        if (IsMtpSession)
-        {
-            string mtpMsg = DescribeWrite();
-            return new BurnPreflightPlan(true, "", "", T("dialog", "apply_workspace_confirm_title", "Apply Workspace Changes"),
-                mtpMsg, false, "", "", null);
-        }
+    internal BurnPreflightPlan PrepareBurnPreflight(bool? keepCurrentGbaGame = null) =>
+        ActiveWorkspace.PrepareBurnPreflight(keepCurrentGbaGame);
 
+    private BurnPreflightPlan PrepareStandardHardwareBurnPreflight(IWorkspaceMode mode, bool? keepCurrentGbaGame)
+    {
         var scan = WritableScan();
         if (scan.IsWriteProtected)
             throw new InvalidOperationException(ShellText("当前卡带处于写保护状态。", "The current cartridge is write-protected."));
@@ -583,10 +482,10 @@ internal sealed partial class Form1
 
         var conversionOption = keepCurrentGbaGame is null ? BuildGbaConversionChoiceOption(scan) : null;
         bool effectiveKeep = keepCurrentGbaGame ?? true;
-        if (!TryValidateWorkspaceCapacityForBurn(effectiveKeep, out string capacityError))
+        if (!mode.TryValidateCapacityForBurn(effectiveKeep, out string capacityError))
         {
             // 若仅因保留原单卡导致超容，仍允许弹出 M30 选择框让用户决定是否放弃旧游戏。
-            bool canRetryWithoutOld = conversionOption is not null && TryValidateWorkspaceCapacityForBurn(false, out _);
+            bool canRetryWithoutOld = conversionOption is not null && mode.TryValidateCapacityForBurn(false, out _);
             if (!canRetryWithoutOld)
             {
                 AppendLog(Tf("log", "workspace_capacity_exceeded_detail",
@@ -613,8 +512,8 @@ internal sealed partial class Form1
 
         var snapshot = CreateWorkspaceSnapshot();
         bool eraseGbcMenu = ShouldEraseGbcFreeMenu(snapshot);
-        bool requiresGbcEnglishConfirm = !IsFixed && !IsRtc && !IsMix && !scan.IsVfhram &&
-            scan.IsBeggarMaxGbcMode && !eraseGbcMenu && HasMenu && !HasTitleOnlyChange() &&
+        bool requiresGbcEnglishConfirm = mode.Kind == WorkspaceModeKind.GbcFree && !scan.IsVfhram &&
+            scan.IsBeggarMaxGbcMode && !eraseGbcMenu && mode.HasMenu && !HasTitleOnlyChange() &&
             GetSelectedGbcMenuLanguageMode() == GbcMenuLanguageMode.English;
         bool hasPending = snapshot.Any(r => r.PendingItem is not null);
         string title = hasPending
